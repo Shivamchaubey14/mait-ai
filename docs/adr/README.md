@@ -13,3 +13,4 @@ Format: `NNNN-short-title.md`, using [`template.md`](template.md).
 | [0001](0001-monorepo-over-three-repositories.md) | Monorepo over three repositories | Accepted |
 | [0002](0002-inventory-gating-via-database-locks.md) | Enforce the inventory invariant with database locks | Accepted |
 | [0003](0003-client-generated-idempotency-keys.md) | Client-generated UUIDs as idempotency keys | Accepted |
+| [0004](0004-live-deploys-by-self-hosted-runner.md) | Live deploys by a self-hosted runner on the office server | Accepted |
