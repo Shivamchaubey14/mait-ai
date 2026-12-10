@@ -62,7 +62,13 @@ if ($busy) {
     Write-Host "[3/4] Port $port already in use -- backend already running, not starting another." -ForegroundColor Yellow
 } else {
     Write-Host "[3/4] Starting Django (waitress) on 0.0.0.0:$port ..." -ForegroundColor Magenta
-    $djangoCmd = "`$env:DJANGO_SETTINGS_MODULE='config.settings.dev'; Set-Location '$backend'; " +
+    # No Redis on this PC: use an in-memory cache, or every login fails with a 500 (dev.py).
+    $cacheEnv = ''
+    if (-not (Get-NetTCPConnection -LocalPort 6379 -State Listen -ErrorAction SilentlyContinue)) {
+        Write-Host "      Redis is not running -- using an in-memory cache for this session." -ForegroundColor DarkYellow
+        $cacheEnv = "`$env:DEV_LOCMEM_CACHE='1'; "
+    }
+    $djangoCmd = "`$env:DJANGO_SETTINGS_MODULE='config.settings.dev'; $cacheEnv" + "Set-Location '$backend'; " +
                  "& '$waitress' --listen=0.0.0.0:$port --threads=12 config.wsgi:application"
     Start-Process powershell.exe -ArgumentList '-NoExit', '-NoProfile', '-Command', $djangoCmd
 }
