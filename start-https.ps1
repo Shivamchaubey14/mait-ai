@@ -116,6 +116,28 @@ if ($otpFixed -eq '*') {
     Write-Host "OTP mode : console ($otpProvider) -- codes print in the Mait Django tab, no SMS." -ForegroundColor Yellow
 }
 
+# --- Bring the server up to date with the code in this folder ------------------------
+# This folder is updated by pasting a newer copy over it. Before Django starts, make the
+# Python packages match the new code, so a paste is all an update needs.
+#   1. packages: reinstalled only when backend\requirements changed since the last start
+function Invoke-Checked([string]$what, [scriptblock]$cmd) {
+    & $cmd
+    if ($LASTEXITCODE -ne 0) { Write-Error "$what failed (exit code $LASTEXITCODE). Django was not started."; exit 1 }
+}
+$env:DJANGO_SETTINGS_MODULE = 'config.settings.dev'
+Push-Location $backend
+try {
+    $reqFiles = Get-ChildItem (Join-Path $backend 'requirements') -Filter *.txt | Sort-Object Name
+    $reqHash = ($reqFiles | ForEach-Object { (Get-FileHash $_.FullName -Algorithm SHA256).Hash }) -join ''
+    $stamp = Join-Path $backend '.venv\requirements.sha256'
+    if (-not (Test-Path $stamp) -or (Get-Content $stamp -Raw).Trim() -ne $reqHash) {
+        Write-Host "Packages : requirements changed -- installing (needs internet, once)..." -ForegroundColor Magenta
+        Invoke-Checked 'Installing Python packages' { & $py -m pip install --disable-pip-version-check -q -r requirements\dev.txt }
+        Set-Content -Path $stamp -Value $reqHash -Encoding ascii
+    }
+
+} finally { Pop-Location }
+
 # --- Tabs -----------------------------------------------------------------------------
 # Tab 1: Django, served by waitress (loopback only). waitress rather than `runserver`: it has a
 # real connection queue and a thread pool, so a burst of simultaneous sign-ins is handled instead
