@@ -57,6 +57,20 @@ What is **not** deployed by this pipeline: the mobile app (build an APK with
 `npx eas-cli build --platform android --profile preview`), Caddy's own configuration (a change
 to `infra/caddy/Caddyfile` takes effect when `start_all` is next run), and anything in `.env`.
 
+## Updating without the pipeline (paste and start)
+
+If GitHub is unreachable, a newer copy of the folder can be pasted over `D:\mait-ai` and
+started with `start_all`. Close the Mait tabs first, since Windows will not overwrite files
+a running server holds open. `start-https.ps1` then brings the server up to date before
+Django starts:
+
+1. **Packages:** if `backend\requirements\*.txt` changed since the last start, it reinstalls
+   them once (the hash is kept in `backend\.venv\requirements.sha256`).
+2. **Database:** if the code has migrations the database lacks, it dumps the database to
+   `D:\mait-ai-backups\before-update-<time>.sql` and then applies them.
+
+If either step fails, Django is not started and the window says why.
+
 ## Safety
 
 * The repository is public. The deploy workflow has **no `pull_request` trigger** and the job
