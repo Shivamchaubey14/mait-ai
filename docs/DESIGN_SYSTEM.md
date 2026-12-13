@@ -283,6 +283,11 @@ bug in the portal rather than a fact about the row.
 reserved for alerts and highlighted series, so a yellow line always means "look here" — which is
 also why yellow is never used as an ordinary series colour.
 
+**The dashboard map** takes its colours from tokens too: `--map-backdrop` around the state,
+`--map-land` for the districts, `--map-border` for their outlines and `--map-point` for the AI
+dots. Leaflet paints a canvas and needs plain values, so `map.js` reads the tokens with
+`getComputedStyle` when it draws. A colour written into the script would escape the palette.
+
 ## Coloured screen pattern (zonal manager and store keeper apps)
 
 Built across September 2026 on the zonal manager's app (Zone, Indents, Stock, History, Profile,
