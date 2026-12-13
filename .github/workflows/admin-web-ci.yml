@@ -63,9 +63,10 @@ jobs:
 
   e2e:
     name: Cypress E2E
-    # Runs on merge, where a live API is available to exercise the upload and dashboard
-    # flows end to end.
-    if: github.event_name == 'push'
+    # Runs on merge, against a running portal and API: set the repository variable
+    # E2E_BASE_URL to one (Settings -> Secrets and variables -> Actions -> Variables). Without
+    # it the job is skipped instead of failing against a server that is not there.
+    if: github.event_name == 'push' && vars.E2E_BASE_URL != ''
     runs-on: ubuntu-latest
     needs: quality
     steps:
@@ -82,7 +83,7 @@ jobs:
       - name: Cypress
         run: npm run test:e2e -- --headless
         env:
-          CYPRESS_BASE_URL: http://localhost:8080
+          CYPRESS_BASE_URL: ${{ vars.E2E_BASE_URL }}
 
       - name: Upload failure artifacts
         if: failure()
