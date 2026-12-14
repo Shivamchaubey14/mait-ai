@@ -283,6 +283,11 @@ secondary (`Export`) and at most one green primary. Never two greens.
 **Empty and partial states** are written out, not left blank: `No Mait assigned`,
 `Cannot record events`, `Waiting — phone offline`. A blank cell in an admin table reads as a
 bug in the portal rather than a fact about the row.
+A photo whose file is gone gets the same treatment: a pale tile reading `Photo not available`
+where the image would be, never the browser's broken-image icon.
+
+When a panel head carries more than one thing on its right, such as a count beside a button,
+wrap them in `.panel__actions` so they share one line and the head's spacing.
 
 **Charts** — themed from the chart tokens, in order: `--chart-1` green, `--chart-2` ink,
 `--chart-3` blue, `--chart-4` pale green, `--chart-5` pale ink. `--chart-alert` is yellow and is
