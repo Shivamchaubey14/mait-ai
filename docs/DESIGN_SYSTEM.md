@@ -273,6 +273,12 @@ secondary (`Export`) and at most one green primary. Never two greens.
   blocked. Full width, above the content it qualifies.
 - **Progress bar** — for a proportion that has a target: coverage, leaderboard standing.
   Green when on track, yellow when behind.
+- **Detail dialog**: a record opened over its list (the verification evidence, for one). The
+  bar holds the title, the record's pill and the close button at the far right; it never
+  scrolls. Below it a padded body (`--space-5`, `--space-4` on phones) scrolls on its own, so
+  nothing meets the dialog's edge or is cut off. The body is panel cards: three columns from
+  1100px with the decision column staying in view, two on tablets with the decision full width
+  below, one on phones.
 
 **Empty and partial states** are written out, not left blank: `No Mait assigned`,
 `Cannot record events`, `Waiting — phone offline`. A blank cell in an admin table reads as a
