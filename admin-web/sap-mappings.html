@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SAP Mappings · Mait AI Admin</title>
+    <meta name="robots" content="noindex, nofollow" />
+    <link rel="icon" href="assets/favicon.png" />
+    <link rel="stylesheet" href="assets/css/portal.css" />
+    <link rel="stylesheet" href="assets/css/sap-mappings.css" />
+  </head>
+
+  <body>
+    <div class="shell" data-page="sap-mappings">
+      <main class="content">
+        <header class="topbar">
+          <div>
+            <h1 class="topbar__title">SAP Mappings</h1>
+            <p class="topbar__meta">How each demand product becomes a SAP material, and the file it lands in</p>
+          </div>
+          <div class="topbar__actions">
+            <button class="btn btn--primary" id="add" type="button">
+              <svg class="btn__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                   stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+              Add mapping
+            </button>
+            <button class="btn btn--logout" id="account" type="button">Log out</button>
+          </div>
+        </header>
+
+        <div id="alert-region" role="alert" aria-live="polite"></div>
+
+        <!-- The three output files and their SAP header constants. Click Edit to change the
+             constants or the ordered material-code columns. -->
+        <section class="panel panel--flush">
+          <div class="panel__head panel__head--flush">
+            <h2 class="panel__title">Output files</h2>
+            <p class="field__hint">One .xlsx per category in the generated ZIP</p>
+          </div>
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th scope="col">Category</th>
+                  <th scope="col">Order type</th>
+                  <th scope="col">VKORG</th>
+                  <th scope="col">VTWEG</th>
+                  <th scope="col">SPART</th>
+                  <th scope="col">Sheet</th>
+                  <th scope="col">File name</th>
+                  <th class="table__num" scope="col">Columns</th>
+                  <th scope="col"></th>
+                </tr>
+              </thead>
+              <tbody id="category-rows" aria-busy="true"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- The product -> material links the demand lines are matched through. -->
+        <section class="panel panel--flush">
+          <div class="panel__head panel__head--flush">
+            <h2 class="panel__title">Product mappings</h2>
+            <div class="search-inline">
+              <input class="input" id="search" type="search" placeholder="Search product, code or material…" />
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th scope="col">Demand product</th>
+                  <th scope="col">Code</th>
+                  <th scope="col">Category</th>
+                  <th scope="col">SAP material</th>
+                  <th scope="col">Description</th>
+                  <th scope="col">Status</th>
+                  <th scope="col"></th>
+                </tr>
+              </thead>
+              <tbody id="mapping-rows" aria-busy="true"></tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <!-- Mapping editor -->
+    <dialog class="sap-dialog" id="mapping-dialog" aria-labelledby="mapping-dialog-title" tabindex="-1">
+      <form id="mapping-form" method="dialog">
+        <h2 class="sap-dialog__title" id="mapping-dialog-title">Add mapping</h2>
+        <input type="hidden" id="m-id" />
+        <div class="field">
+          <label class="field__label" for="m-name">Demand product name</label>
+          <input class="input field__control" id="m-name" required />
+          <p class="field__hint">Exactly as it reads in the SUGAM demand (case/space/punctuation ignored)</p>
+        </div>
+        <div class="sap-dialog__row">
+          <div class="field">
+            <label class="field__label" for="m-code">Product code (optional)</label>
+            <input class="input field__control" id="m-code" />
+          </div>
+          <div class="field">
+            <label class="field__label" for="m-category">Category</label>
+            <select class="input field__control" id="m-category">
+              <option value="CATTLE_FEED">Cattle Feed</option>
+              <option value="GHEE">Ghee</option>
+              <option value="AI">AI Service</option>
+            </select>
+          </div>
+        </div>
+        <div class="sap-dialog__row">
+          <div class="field">
+            <label class="field__label" for="m-material">SAP material code</label>
+            <input class="input field__control" id="m-material" required />
+            <p class="field__hint">Must be one of the category's columns</p>
+          </div>
+          <div class="field">
+            <label class="field__label" for="m-desc">SAP material description</label>
+            <input class="input field__control" id="m-desc" />
+          </div>
+        </div>
+        <div class="field">
+          <label class="field__label" for="m-notes">Notes</label>
+          <input class="input field__control" id="m-notes" />
+        </div>
+        <label class="check">
+          <input class="check__box" id="m-active" type="checkbox" checked />
+          <span class="check__label">Active (included when generating)</span>
+        </label>
+        <div class="sap-dialog__actions">
+          <button class="btn" type="button" id="mapping-cancel">Cancel</button>
+          <button class="btn btn--primary" type="submit" id="mapping-save">Save mapping</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Category editor -->
+    <dialog class="sap-dialog" id="category-dialog" aria-labelledby="category-dialog-title" tabindex="-1">
+      <form id="category-form" method="dialog">
+        <h2 class="sap-dialog__title" id="category-dialog-title">Edit category</h2>
+        <input type="hidden" id="c-id" />
+        <div class="sap-dialog__row">
+          <div class="field">
+            <label class="field__label" for="c-order-type">Order type</label>
+            <input class="input field__control" id="c-order-type" />
+          </div>
+          <div class="field">
+            <label class="field__label" for="c-spart">SPART (division)</label>
+            <input class="input field__control" id="c-spart" />
+          </div>
+        </div>
+        <div class="sap-dialog__row">
+          <div class="field">
+            <label class="field__label" for="c-vkorg">VKORG</label>
+            <input class="input field__control" id="c-vkorg" />
+          </div>
+          <div class="field">
+            <label class="field__label" for="c-vtweg">VTWEG</label>
+            <input class="input field__control" id="c-vtweg" />
+          </div>
+        </div>
+        <div class="sap-dialog__row">
+          <div class="field">
+            <label class="field__label" for="c-sheet">Sheet name</label>
+            <input class="input field__control" id="c-sheet" />
+          </div>
+          <div class="field">
+            <label class="field__label" for="c-filename">File name</label>
+            <input class="input field__control" id="c-filename" />
+          </div>
+        </div>
+        <div class="field">
+          <label class="field__label" for="c-columns">Material-code columns</label>
+          <textarea class="input field__control" id="c-columns" rows="3"></textarea>
+          <p class="field__hint">Comma or newline separated, in order — the quantity columns of this file</p>
+        </div>
+        <div class="sap-dialog__actions">
+          <button class="btn" type="button" id="category-cancel">Cancel</button>
+          <button class="btn btn--primary" type="submit" id="category-save">Save category</button>
+        </div>
+      </form>
+    </dialog>
+
+    <script src="assets/vendor/jquery-3.7.1.min.js"></script>
+    <script src="assets/js/api.js"></script>
+    <script src="assets/js/ui.js"></script>
+    <script src="assets/js/controls.js"></script>
+    <script src="assets/js/shell.js"></script>
+    <script src="assets/js/sap-mappings.js"></script>
+  </body>
+</html>

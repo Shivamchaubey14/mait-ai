@@ -22,8 +22,8 @@
 
         <div>
           <h1 class="auth__headline">
-            Oversight for <span data-stat="members">105k</span> members and
-            <span data-stat="maits">3,110</span> Maits
+            Oversight for <span data-stat="members">105k+</span> members, 2000+ MPPs and
+            <span data-stat="maits">62+</span> Maits
           </h1>
           <p class="auth__note">Admin access only. Field staff sign in on the app with an OTP.</p>
         </div>
@@ -69,6 +69,10 @@
             />
           </div>
 
+          <p class="auth__forgot">
+            <a class="auth__forgot-link" href="forgot-password.html">Forgot password?</a>
+          </p>
+
           <button class="auth__submit" type="submit" id="submit">
             <span id="submit-label">Sign in</span>
             <span aria-hidden="true">→</span>
@@ -78,6 +82,43 @@
             Repeated failures are rate limited. Contact Shwetdhara IT if you are locked out.
           </p>
         </form>
+
+        <!--
+          The second door, and deliberately not a second form. Django's admin is a different
+          application on the same host — it edits the database directly, with none of this
+          portal's zone scoping or audit trail in the way — so it is a superuser's tool, not
+          an office admin's. It sits outside the form, in Ink rather than green, with the
+          warning said plainly: one primary action per screen, and this is not it.
+
+          `href` is the root-relative path, which is already correct behind nginx. login.js
+          rewrites it to the API's own origin on the development path, where the portal is
+          static-served on a different port from Django.
+        -->
+        <div class="auth__alt">
+          <p class="auth__alt-rule"><span>Or, for the database itself</span></p>
+
+          <a class="auth__alt-link" id="django-admin" href="/admin/">
+            <span class="auth__alt-icon" aria-hidden="true">
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path
+                  d="M12 3 4 6v6c0 4.4 3.4 8.2 8 9 4.6-.8 8-4.6 8-9V6zM9.5 12l1.8 1.8 3.5-3.6"
+                />
+              </svg>
+            </span>
+            <span class="auth__alt-text">
+              <span class="auth__alt-title">Superuser login</span>
+              <span class="auth__alt-sub">Django admin — full database access, no zone limits</span>
+            </span>
+            <span class="auth__alt-go" aria-hidden="true">→</span>
+          </a>
+        </div>
       </section>
     </main>
 
@@ -87,6 +128,9 @@
     -->
     <script src="assets/vendor/jquery-3.7.1.min.js"></script>
     <script src="assets/js/api.js"></script>
+    <!-- For the section list alone: sign-in has to know where this account can actually
+         land, and the sidebar's own order is the answer. Nothing of the shell renders here. -->
+    <script src="assets/js/shell.js"></script>
     <script src="assets/js/login.js"></script>
   </body>
 </html>

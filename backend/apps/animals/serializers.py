@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from apps.masterdata.models import Member, NonMember
 
 from .models import Animal, AnimalType, BreedConfig
+
+# The same ceiling a proof photo has. A handset camera writes two to four megabytes; anything
+# far past that is a phone misconfigured, not a picture of a cow.
+MAX_PHOTO_BYTES = 8 * 1024 * 1024
 
 
 class BreedConfigSerializer(serializers.ModelSerializer):
@@ -19,7 +24,16 @@ class BreedConfigSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = BreedConfig
-        fields = ["code", "name", "name_hi", "animal_type", "rate", "display_order"]
+        fields = [
+            "code",
+            "name",
+            "name_hi",
+            "animal_type",
+            "rate",
+            "non_member_rate",
+            "display_order",
+            "is_sex_sorted",
+        ]
         read_only_fields = fields
 
 
@@ -41,19 +55,24 @@ class BreedConfigWriteSerializer(serializers.ModelSerializer):
             "name_hi",
             "animal_type",
             "rate",
+            "non_member_rate",
             "display_order",
             "is_active",
+            "is_sex_sorted",
         ]
 
     def validate(self, attrs):
         code = (attrs.get("code") or "").strip().upper()
-        animal_type = attrs.get("animal_type")
         if self.instance is None:
             if not code:
                 raise serializers.ValidationError({"code": "A code is required."})
-            if BreedConfig.objects.filter(code=code, animal_type=animal_type).exists():
+            # Globally unique, not per animal type: straws, indents and stock all key on the
+            # bare code and never record the animal type, so a cow breed and a buffalo breed
+            # sharing one code pools their stock and makes every lookup ambiguous. See the
+            # ``uniq_breed_code`` constraint and migration 0009.
+            if BreedConfig.objects.filter(code=code).exists():
                 raise serializers.ValidationError(
-                    {"code": "This breed is already listed for that animal type."}
+                    {"code": "This code is already used by another breed. Codes must be unique."}
                 )
             attrs["code"] = code
         return attrs
@@ -71,7 +90,16 @@ class AnimalSerializer(serializers.ModelSerializer):
 
     animal_type_display = serializers.CharField(source="get_animal_type_display", read_only=True)
     owner_name = serializers.SerializerMethodField()
+    # Both are annotations (apps.animals.queries), not columns. The defaults cover the one
+    # caller that has neither: the freshly created animal echoed back from POST /animals/,
+    # which by definition has no history yet.
     ai_event_count = serializers.IntegerField(read_only=True, default=0)
+    last_ai_at = serializers.DateTimeField(read_only=True, default=None)
+    # Whether she may be served today (`ai_events.rules`): one semen, then 21 days, and never
+    # while pregnant. Sent with every animal so the phone can say so before a straw is drawn —
+    # offline too, from the copy in its pack.
+    next_ai_block = serializers.SerializerMethodField()
+    next_ai_on = serializers.SerializerMethodField()
 
     class Meta:
         model = Animal
@@ -85,10 +113,32 @@ class AnimalSerializer(serializers.ModelSerializer):
             "animal_type_display",
             "breed",
             "ear_tag_no",
+            "photo_url",
             "ai_event_count",
+            "last_ai_at",
+            "next_ai_block",
+            "next_ai_on",
             "created_at",
         ]
         read_only_fields = fields
+
+    def _next(self, obj):
+        from apps.ai_events.rules import next_service
+
+        return next_service(
+            last_served_at=getattr(obj, "last_served_at", None),
+            open_count=getattr(obj, "open_ai_count", 0) or 0,
+            pregnant_until=getattr(obj, "pregnant_until", None),
+        )
+
+    def get_next_ai_block(self, obj) -> str:
+        """'' when she may be served today; else `open`, `too_soon` or `pregnant`."""
+        return self._next(obj).block
+
+    @extend_schema_field(serializers.DateField(allow_null=True))
+    def get_next_ai_on(self, obj):
+        """The first day she may be served, where something holds her back until then."""
+        return self._next(obj).from_day
 
     def get_owner_name(self, obj) -> str:
         owner = obj.owner
@@ -106,8 +156,17 @@ class AnimalCreateSerializer(serializers.Serializer):
 
     member_code = serializers.CharField(required=False, allow_blank=True)
     non_member_id = serializers.IntegerField(required=False, allow_null=True)
+    # Optional, unlike the AI event's: the portal registers animals too, and it has no handset
+    # to mint one. Sent by the app on every registration, and it is what makes a retry after a
+    # dropped response a no-op rather than a second identical cow (ADR 0003).
+    client_uuid = serializers.UUIDField(required=False, allow_null=True)
     animal_type = serializers.ChoiceField(choices=AnimalType.choices)
-    breed = serializers.CharField(max_length=30)
+    # Optional: step 4 of the capture flow registers the animal in front of the Mait from what
+    # they can see — cow or buffalo, and the tag if she carries one. Her breed is a judgement
+    # they often cannot make, and asking anyway would fill the column with guesses. The breed
+    # asked for later in the flow is the straw's, which is a different fact about a different
+    # thing.
+    breed = serializers.CharField(max_length=30, required=False, allow_blank=True)
     ear_tag_no = serializers.CharField(
         max_length=20, required=False, allow_blank=True, allow_null=True
     )
@@ -148,12 +207,15 @@ class AnimalCreateSerializer(serializers.Serializer):
 
     def validate_breed(self, value: str) -> str:
         """
-        The breed must be one the admin has configured.
+        Blank, or one the admin has configured.
 
         Free text here would make the dashboard's breed breakdown meaningless within a
-        month — "Gir", "gir" and "GIR" would all be different breeds.
+        month — "Gir", "gir" and "GIR" would all be different breeds. Blank is not free text:
+        it is the honest record of a breed nobody established.
         """
-        code = value.strip().upper()
+        code = (value or "").strip().upper()
+        if not code:
+            return ""
         if not BreedConfig.objects.filter(code__iexact=code, is_active=True).exists():
             raise serializers.ValidationError("Unknown breed. Use a code from /config/breeds/.")
         return code
@@ -183,9 +245,32 @@ class AnimalCreateSerializer(serializers.Serializer):
             member=owner if owner_type == Animal.OwnerType.MEMBER else None,
             non_member=owner if owner_type == Animal.OwnerType.NON_MEMBER else None,
             animal_type=validated_data["animal_type"],
-            breed=validated_data["breed"],
+            breed=validated_data.get("breed", ""),
             ear_tag_no=validated_data.get("ear_tag_no"),
+            # Stored so a retry after a lost response is recognised as one. Null from the
+            # portal, which has no handset to mint a key and no queue to retry from.
+            client_uuid=validated_data.get("client_uuid"),
         )
+
+
+class AnimalPhotoSerializer(serializers.Serializer):
+    """
+    Her portrait, taken at registration.
+
+    No GPS and no timestamp, unlike a proof photo: this is not evidence of anything that
+    happened, it is how a Mait recognises the animal on the next visit. Most animals in this
+    data carry no ear tag, and "the black one at the back" is not a record.
+    """
+
+    photo = serializers.ImageField()
+
+    def validate_photo(self, value):
+        if value.size > MAX_PHOTO_BYTES:
+            raise serializers.ValidationError(
+                f"The photo is {value.size // 1024 // 1024} MB. "
+                f"Keep it under {MAX_PHOTO_BYTES // 1024 // 1024} MB."
+            )
+        return value
 
 
 class AnimalUpdateSerializer(serializers.Serializer):

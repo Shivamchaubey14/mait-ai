@@ -10,9 +10,23 @@ import React from 'react';
 import { fireEvent, screen, waitFor } from '@testing-library/react-native';
 
 import LoginScreen from '../LoginScreen';
+
+// The "is this number registered?" check runs as the tenth digit lands. Answered here as
+// registered so it does not consume the fetch responses each test queues for send/verify.
+const mockRegistered = { value: true };
+jest.mock('@api/endpoints', () => {
+  const actual = jest.requireActual('@api/endpoints');
+  // One trigger for every render, as the real hook gives — a new one each render would
+  // re-run the check forever.
+  const trigger = () => ({ unwrap: () => Promise.resolve({ registered: mockRegistered.value }) });
+  return { ...actual, useCheckMobileMutation: () => [trigger, {}] };
+});
 import i18n from '@/i18n';
 import { jsonResponse, problemResponse, renderWithStore } from '@/test-utils';
+import { colors } from '@theme/tokens';
 
+/** The code screen arrives behind the transition card, which commits half a second in. */
+const CODE_SCREEN = { timeout: 3000 };
 const MOBILE = '9795402473';
 
 describe('LoginScreen', () => {
@@ -37,6 +51,16 @@ describe('LoginScreen', () => {
     expect(global.fetch).not.toHaveBeenCalled();
   });
 
+  it('says at once when the number is not registered, and will not send', async () => {
+    mockRegistered.value = false;
+    renderWithStore(<LoginScreen />);
+    fireEvent.changeText(screen.getByTestId('login-mobile'), MOBILE);
+
+    await waitFor(() => expect(screen.getByTestId('login-not-registered')).toBeTruthy());
+    expect(screen.getByTestId('login-send-otp')).toBeDisabled();
+    mockRegistered.value = true;
+  });
+
   it('strips non-digits so a pasted number still works', () => {
     renderWithStore(<LoginScreen />);
     fireEvent.changeText(screen.getByTestId('login-mobile'), '+91 97954-02473');
@@ -53,7 +77,23 @@ describe('LoginScreen', () => {
     renderWithStore(<LoginScreen />);
     typeMobileAndSend();
 
-    await waitFor(() => expect(screen.getByTestId('login-otp')).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId('login-otp')).toBeTruthy(), CODE_SCREEN);
+  });
+
+  it('announces the code screen with the transition card on the way there', async () => {
+    (global.fetch as jest.Mock).mockResolvedValue(
+      jsonResponse({ detail: 'sent', expires_in_seconds: 300 }),
+    );
+    renderWithStore(<LoginScreen />);
+    typeMobileAndSend();
+
+    // Up before the code screen arrives, naming where the Mait is going.
+    await waitFor(() =>
+      expect(screen.getByTestId('route-card-title')).toHaveTextContent('Enter your code'),
+    );
+    expect(screen.queryByTestId('login-otp')).toBeNull();
+
+    await waitFor(() => expect(screen.getByTestId('login-otp')).toBeTruthy(), CODE_SCREEN);
   });
 
   it('tells the user their code was wrong', async () => {
@@ -63,16 +103,16 @@ describe('LoginScreen', () => {
 
     renderWithStore(<LoginScreen />);
     typeMobileAndSend();
-    await waitFor(() => screen.getByTestId('login-otp'));
+    await waitFor(() => screen.getByTestId('login-otp'), CODE_SCREEN);
 
     fireEvent.changeText(screen.getByTestId('login-otp'), '000000');
     fireEvent.press(screen.getByTestId('login-verify'));
 
-    // Surfaced as the design's notice card rather than a generic banner, and it says how
-    // many attempts remain — the number is what decides whether to try again or resend.
+    // Surfaced inline under the cells rather than as a generic banner, and it says how many
+    // attempts remain — the number is what decides whether to try again or resend.
     await waitFor(() => expect(screen.getByTestId('otp-notice-wrong')).toBeTruthy());
     expect(screen.getByText(/That code is not right/i)).toBeTruthy();
-    expect(screen.getByText(/attempts left/i)).toBeTruthy();
+    expect(screen.getByText(/tries left/i)).toBeTruthy();
   });
 
   it('distinguishes an expired code from a wrong one', async () => {
@@ -82,7 +122,7 @@ describe('LoginScreen', () => {
 
     renderWithStore(<LoginScreen />);
     typeMobileAndSend();
-    await waitFor(() => screen.getByTestId('login-otp'));
+    await waitFor(() => screen.getByTestId('login-otp'), CODE_SCREEN);
 
     fireEvent.changeText(screen.getByTestId('login-otp'), '123456');
     fireEvent.press(screen.getByTestId('login-verify'));
@@ -97,7 +137,7 @@ describe('LoginScreen', () => {
 
     renderWithStore(<LoginScreen />);
     typeMobileAndSend();
-    await waitFor(() => screen.getByTestId('login-otp'));
+    await waitFor(() => screen.getByTestId('login-otp'), CODE_SCREEN);
 
     fireEvent.changeText(screen.getByTestId('login-otp'), '123456');
     fireEvent.press(screen.getByTestId('login-verify'));
@@ -128,7 +168,7 @@ describe('LoginScreen', () => {
 
     const { store } = renderWithStore(<LoginScreen />);
     typeMobileAndSend();
-    await waitFor(() => screen.getByTestId('login-otp'));
+    await waitFor(() => screen.getByTestId('login-otp'), CODE_SCREEN);
 
     fireEvent.changeText(screen.getByTestId('login-otp'), '123456');
     fireEvent.press(screen.getByTestId('login-verify'));
@@ -168,7 +208,7 @@ describe('LoginScreen', () => {
 
     renderWithStore(<LoginScreen />);
     typeMobileAndSend();
-    await waitFor(() => screen.getByTestId('login-otp'));
+    await waitFor(() => screen.getByTestId('login-otp'), CODE_SCREEN);
 
     fireEvent.changeText(screen.getByTestId('login-otp'), '123456');
     fireEvent.press(screen.getByTestId('login-verify'));
@@ -196,14 +236,12 @@ describe('LoginScreen', () => {
     expect(screen.getByText(i18n.t('auth.noPasswordTitle'))).toBeTruthy();
   });
 
-  it('explains what to do when a number does not work', () => {
-    // 93% of Maits arrive from SAP with no mobile number at all, so this is the most
-    // likely first experience, not an edge case.
+  it('asks for the number as a question rather than titling the screen', () => {
+    // The screen has one field. A user arriving for the first time needs to be told what to
+    // put in it, not what the screen is called.
     renderWithStore(<LoginScreen />);
-    expect(screen.getByText(i18n.t('auth.numberNotWorkingTitle'))).toBeTruthy();
-    expect(screen.getByText(i18n.t('auth.numberNotWorkingBody'))).toBeTruthy();
-    // The IT department is who to call — there is no MPP Operator role.
-    expect(i18n.t('auth.numberNotWorkingBody')).toMatch(/IT department/i);
+    expect(screen.getByText(i18n.t('auth.mobileQuestion'))).toBeTruthy();
+    expect(screen.getByText(i18n.t('auth.heroSubtitle'))).toBeTruthy();
   });
 
   it('offers a language toggle on the screen itself', async () => {
@@ -215,8 +253,16 @@ describe('LoginScreen', () => {
     fireEvent.press(screen.getByTestId('language-hi'));
     // The hero subtitle is unique on the screen; the heading text also appears as an
     // accessibility label and would match twice.
-    await waitFor(() => expect(screen.getByText(/छह चरणों में/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/कोड भेजा जाएगा/)).toBeTruthy());
     await i18n.changeLanguage('en');
+  });
+
+  it('spells both languages out in their own script', async () => {
+    // Two-letter codes are the one thing a user who cannot read the interface still cannot
+    // read. This control is the first thing on the screen for that user.
+    renderWithStore(<LoginScreen />);
+    expect(screen.getByText('English')).toBeTruthy();
+    expect(screen.getByText('हिन्दी')).toBeTruthy();
   });
 
   it('does not reveal whether a number is registered', async () => {
@@ -230,7 +276,33 @@ describe('LoginScreen', () => {
     fireEvent.changeText(screen.getByTestId('login-mobile'), '9999999999');
     fireEvent.press(screen.getByTestId('login-send-otp'));
 
-    await waitFor(() => expect(screen.getByTestId('login-otp')).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId('login-otp')).toBeTruthy(), CODE_SCREEN);
     expect(screen.queryByTestId('login-error')).toBeNull();
+  });
+});
+
+describe('LoginScreen in colour', () => {
+  it('draws the number field blue while it fills and green once it can be sent', () => {
+    renderWithStore(<LoginScreen />);
+
+    expect(screen.getByTestId('login-phone-field')).toHaveStyle({ borderColor: colors.info });
+    expect(screen.queryByTestId('login-mobile-valid')).toBeNull();
+
+    fireEvent.changeText(screen.getByTestId('login-mobile'), '9876543210');
+
+    expect(screen.getByTestId('login-phone-field')).toHaveStyle({
+      borderColor: colors.primary,
+      backgroundColor: colors.primaryWash,
+    });
+    expect(screen.getByTestId('login-mobile-valid')).toBeTruthy();
+    expect(screen.getByText('10/10')).toBeTruthy();
+  });
+
+  it('puts the no-password notice in yolk', () => {
+    renderWithStore(<LoginScreen />);
+
+    expect(screen.getByTestId('login-no-password')).toHaveStyle({
+      backgroundColor: colors.secondaryWash,
+    });
   });
 });

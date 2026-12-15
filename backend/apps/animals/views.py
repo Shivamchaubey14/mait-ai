@@ -2,25 +2,31 @@
 
 from __future__ import annotations
 
-from django.db.models import Count
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import mixins, status, viewsets
+from rest_framework.decorators import action
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 
+from apps.accounts.models import PortalSection
 from apps.core.exceptions import RecordInUse
 from apps.core.models import AuditLog
-from apps.core.permissions import IsAdmin, IsAdminOrMaitReadOnly, IsMait
+from apps.core.permissions import IsAdmin, IsAdminOrMaitReadOnly, IsMait, in_section
 from apps.core.services import record_audit
 
 from .models import Animal, BreedConfig
+from .queries import with_ai_history
 from .serializers import (
     AnimalCreateSerializer,
+    AnimalPhotoSerializer,
     AnimalSerializer,
     AnimalUpdateSerializer,
     BreedConfigSerializer,
     BreedConfigWriteSerializer,
 )
+from .storage import store_animal_photo
 
 
 @extend_schema(tags=["animals"])
@@ -39,7 +45,9 @@ class BreedAdminViewSet(viewsets.ModelViewSet):
     """
 
     serializer_class = BreedConfigWriteSerializer
-    permission_classes = [IsAdmin]
+    # Products maintains the list; Rates reads it to price each breed's straw, so an admin
+    # given one of the two screens must not be refused the catalogue behind it.
+    permission_classes = [IsAdmin, in_section(PortalSection.PRODUCTS, PortalSection.RATES)]
     queryset = BreedConfig.objects.all().order_by("animal_type", "display_order", "name")
     filter_backends = [DjangoFilterBackend]
     filterset_fields = ["animal_type", "is_active"]
@@ -119,13 +127,11 @@ class AnimalViewSet(
         mait = getattr(self.request.user, "mait_profile", None)
         if mait is None:
             return Animal.objects.none()
-        return (
+        return with_ai_history(
             (
                 Animal.objects.filter(member__mpp__mait=mait)
                 | Animal.objects.filter(non_member__mpp__mait=mait)
-            )
-            .select_related("member", "non_member")
-            .annotate(ai_event_count=Count("ai_events"))
+            ).select_related("member", "non_member")
         )
 
     def get_serializer_class(self):
@@ -151,6 +157,10 @@ class AnimalViewSet(
         responses={201: AnimalSerializer},
     )
     def create(self, request, *args, **kwargs):
+        replayed = self._replay(request.data.get("client_uuid"))
+        if replayed is not None:
+            return Response(AnimalSerializer(replayed).data, status=status.HTTP_200_OK)
+
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         animal = serializer.save()
@@ -163,6 +173,60 @@ class AnimalViewSet(
             meta={"animal_type": animal.animal_type, "breed": animal.breed},
         )
         return Response(AnimalSerializer(animal).data, status=status.HTTP_201_CREATED)
+
+    def _replay(self, client_uuid):
+        """
+        The animal this ``client_uuid`` already registered, if there is one.
+
+        The same rule the AI event has (``AIEventViewSet._replay``), for the same reason: the
+        offline queue retries blindly, because it cannot tell "never arrived" from "arrived
+        and the response was lost" (ADR 0003). Answering with the animal that already exists
+        turns that retry into a no-op instead of a second identical cow on the farmer's
+        roster — which the Mait would then have to choose between, with nothing to tell them
+        apart.
+
+        Scoped to what the caller may see, so one Mait's key cannot fish another's animal out
+        of the database.
+        """
+        if not client_uuid:
+            return None
+        try:
+            return self.get_queryset().filter(client_uuid=client_uuid).first()
+        except (DjangoValidationError, ValueError, TypeError):
+            # Not a UUID at all. Let the serializer produce the readable field error.
+            return None
+
+    @extend_schema(
+        summary="Attach her portrait",
+        description=(
+            "Multipart: `photo`. Taken when the animal is registered, so the Mait recognises "
+            "her on the next visit — most animals here carry no ear tag.\n\n"
+            "Separate from registration rather than part of it: the animal must exist even "
+            "if the upload fails, because the capture flow is standing on her id and a "
+            "village connection is the least reliable thing in it."
+        ),
+        request=AnimalPhotoSerializer,
+        responses={200: AnimalSerializer},
+    )
+    @action(detail=True, methods=["patch"], parser_classes=[MultiPartParser, FormParser])
+    def photo(self, request, pk=None):
+        animal = self.get_object()
+
+        serializer = AnimalPhotoSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        # Outside any transaction: the upload takes as long as the village connection takes.
+        animal.photo_url = store_animal_photo(animal, serializer.validated_data["photo"])
+        animal.save(update_fields=["photo_url", "updated_at"])
+
+        record_audit(
+            action=AuditLog.Action.UPDATE,
+            entity_type="animal",
+            entity_id=animal.id,
+            request=request,
+            meta={"photo": True},
+        )
+        return Response(AnimalSerializer(animal).data)
 
     @extend_schema(
         summary="Correct a breed or add an ear tag",

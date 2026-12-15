@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Download SUGAM Format · Mait AI Admin</title>
+    <meta name="robots" content="noindex, nofollow" />
+    <link rel="icon" href="assets/favicon.png" />
+    <!-- sugam.css imports reports.css (→ forms.css → portal.css) for the query-builder look, and
+         adds the Download progress bar. -->
+    <link rel="stylesheet" href="assets/css/sugam.css" />
+  </head>
+
+  <body>
+    <div class="shell" data-page="sugam">
+      <main class="content">
+        <header class="topbar">
+          <div>
+            <h1 class="topbar__title">Download SUGAM Format</h1>
+            <p class="topbar__meta">Choose a date range and download the demand workbook</p>
+          </div>
+          <div class="topbar__actions">
+            <button class="btn btn--logout" id="account" type="button">Log out</button>
+          </div>
+        </header>
+
+        <div id="alert-region" role="alert" aria-live="polite"></div>
+
+        <!-- The whole screen is the range: one demand workbook, built from a window of AI events
+             and laid out in the dairy's own SUGAM column order. -->
+        <section class="panel query" aria-labelledby="query-title">
+          <div class="query__head">
+            <span class="query__mark" aria-hidden="true">
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M4 4h16v16H4zM4 10h16M4 16h16M10 4v16M15 4v16" />
+              </svg>
+            </span>
+            <div>
+              <h2 class="panel__title" id="query-title">Choose a date range</h2>
+              <p class="field__hint">Every finalised AI event in the window goes into the file</p>
+            </div>
+          </div>
+
+          <form id="sugam-form" class="form-grid" novalidate>
+            <div class="field field--iconed">
+              <label class="field__label" for="date-from">
+                <span class="field__icon field__icon--date" aria-hidden="true">
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M4 5h16v16H4zM4 9h16M8 3v4M16 3v4M8 14h5" />
+                  </svg>
+                </span>
+                From
+              </label>
+              <input class="input field__control" id="date-from" type="date" />
+              <p class="field__hint">The first day of events to include</p>
+            </div>
+
+            <div class="field field--iconed">
+              <label class="field__label" for="date-to">
+                <span class="field__icon field__icon--date" aria-hidden="true">
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M4 5h16v16H4zM4 9h16M8 3v4M16 3v4M11 14h5" />
+                  </svg>
+                </span>
+                To
+              </label>
+              <input class="input field__control" id="date-to" type="date" />
+              <!-- The last day is the one the demand is raised on: it lands in the Demand Date
+                   column on every row, which is what the office keys the file in under. -->
+              <p class="field__hint">The last day — and the demand date on every row</p>
+            </div>
+
+            <div class="form-actions">
+              <button class="btn btn--primary" type="submit" id="download">
+                <svg
+                  class="btn__icon"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M12 4v12m0 0-5-5m5 5 5-5M4 20h16" />
+                </svg>
+                <span id="download-label">Download SUGAM</span>
+              </button>
+              <p class="field__hint">Leave From blank to go back to the first event on record</p>
+            </div>
+
+            <!-- The bar is indeterminate first — the server builds the whole workbook before a
+                 byte is sent — and becomes a percentage once the file starts arriving. Hidden
+                 until a download is running. -->
+            <div class="sugam__progress" id="sugam-progress" hidden>
+              <div class="sugam__bar is-indeterminate" id="sugam-bar">
+                <div class="sugam__fill" id="sugam-fill"></div>
+              </div>
+              <p class="sugam__status" id="sugam-status">Preparing the workbook…</p>
+            </div>
+          </form>
+        </section>
+
+        <!-- Said plainly, so the shape of the file is known before it is opened. -->
+        <div class="notice">
+          <span class="notice__icon" aria-hidden="true"></span>
+          <div>
+            <p class="notice__title">How the file is ordered</p>
+            <p class="notice__body">
+              Eligible members come first — the ones whose insemination charge the dairy settles
+              against the milk it already owes them — then members below the milk bar and
+              non-members beneath. Every row carries the window's last day as its demand date. A
+              completed event reads as <strong>Approved</strong>, a cancelled one as
+              <strong>Rejected</strong> with its reason. Every download is logged against your
+              account.
+            </p>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <script src="assets/vendor/jquery-3.7.1.min.js"></script>
+    <script src="assets/js/api.js?v=20261028"></script>
+    <script src="assets/js/ui.js"></script>
+    <script src="assets/js/controls.js"></script>
+    <script src="assets/js/shell.js"></script>
+    <script src="assets/js/sugam.js?v=20261028"></script>
+  </body>
+</html>

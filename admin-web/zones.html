@@ -1,0 +1,521 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Zones · Mait AI Admin</title>
+    <meta name="robots" content="noindex, nofollow" />
+    <link rel="icon" href="assets/favicon.png" />
+    <!-- zones.css pulls in forms.css, which imports portal.css. -->
+    <link rel="stylesheet" href="assets/css/zones.css" />
+  </head>
+
+  <body>
+    <div class="shell" data-page="zones">
+      <main class="content">
+        <header class="topbar">
+          <div>
+            <h1 class="topbar__title">Zones</h1>
+            <p class="topbar__meta"><span id="zone-count">—</span></p>
+          </div>
+          <div class="topbar__actions">
+            <button class="btn btn--primary" id="add" type="button">Add a zone</button>
+            <button class="btn btn--logout" id="account" type="button">Log out</button>
+          </div>
+        </header>
+
+        <div id="alert-region" role="alert" aria-live="polite"></div>
+
+        <!-- Blue, because this explains a rule rather than flagging a backlog: what a zone is
+             for, and the one constraint that shapes every decision on this screen. -->
+        <div class="notice notice--info">
+          <span class="notice__icon" aria-hidden="true"></span>
+          <div>
+            <p class="notice__title">
+              A zone is a group of BMC/MCCs, and it decides what an account sees.
+            </p>
+            <p class="notice__body">
+              The chilling centres come from the SAP master data — they cannot be typed in here.
+              Each one belongs to a single zone, so adding it to a second means taking it out of the
+              first. Give an account its zone on
+              <a href="users.html">Users &amp; roles</a>; an account with no zone sees the whole
+              network.
+            </p>
+          </div>
+        </div>
+
+        <!-- The unassigned count is a working figure, not an error: a chilling centre appears
+             the moment SAP first mentions it and somebody has to place it afterwards. It sits
+             here rather than in a card because it is the one number that says whether this
+             screen still has work outstanding. -->
+        <section class="tiles" aria-label="Summary">
+          <article class="tile tile--good">
+            <p class="tile__label">
+              <span class="tile__icon" aria-hidden="true">
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15" />
+                </svg>
+              </span>
+              Zones
+            </p>
+            <p class="tile__value" data-kpi="zones">—</p>
+            <p class="tile__foot" data-kpi="zones-foot"></p>
+          </article>
+          <article class="tile tile--info">
+            <p class="tile__label">
+              <span class="tile__icon" aria-hidden="true">
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M4 21V9l8-5 8 5v12M9 21v-6h6v6" />
+                </svg>
+              </span>
+              BMC/MCCs placed
+            </p>
+            <p class="tile__value" data-kpi="placed">—</p>
+            <p class="tile__foot" data-kpi="placed-foot"></p>
+          </article>
+          <article class="tile">
+            <p class="tile__label">
+              <span class="tile__icon" aria-hidden="true">
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path
+                    d="M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6M3 20a6 6 0 0 1 12 0M17 11a3 3 0 1 0 0-6M21 20a6 6 0 0 0-4-5.6"
+                  />
+                </svg>
+              </span>
+              Members covered
+            </p>
+            <p class="tile__value" data-kpi="members">—</p>
+            <p class="tile__foot" data-kpi="members-foot"></p>
+          </article>
+
+          <!-- The people, beside the places. A zone is only a line on a map until somebody
+               is standing inside it, and the foot line carries the one thing that stops a
+               manager working: no number, so no code, so no app. -->
+          <article class="tile">
+            <p class="tile__label">
+              <span class="tile__icon" aria-hidden="true">
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M7 3h10v18H7zM11 18h2M9 7h6" />
+                </svg>
+              </span>
+              Zonal managers
+            </p>
+            <p class="tile__value" data-kpi="managers">—</p>
+            <p class="tile__foot" data-kpi="managers-foot"></p>
+          </article>
+        </section>
+
+        <!-- The editor. Same shape as the product and access editors: a head that says which
+             record is open, the fields the panel exists for, and a save that names what it
+             will change. -->
+        <section class="panel editor zone-editor" id="editor" aria-labelledby="editor-title" hidden>
+          <div class="editor__head">
+            <span class="zone-editor__mark" id="editor-mark" aria-hidden="true">
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15" />
+              </svg>
+            </span>
+            <div class="editor__who">
+              <h2 class="editor__name" id="editor-title">Add a zone</h2>
+              <p class="editor__code" id="editor-meta">Name it, then tick the centres it covers</p>
+            </div>
+            <span id="editor-state"></span>
+          </div>
+
+          <!-- Not a <form>: saving and deleting are two different decisions. -->
+          <div class="form-grid">
+            <div class="field field--iconed">
+              <label class="field__label" for="code">
+                <span class="field__icon field__icon--code" aria-hidden="true">
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M8 4l-4 8 4 8M16 4l4 8-4 8" />
+                  </svg>
+                </span>
+                Code
+              </label>
+              <input
+                class="input field__control"
+                id="code"
+                type="text"
+                maxlength="20"
+                autocomplete="off"
+                placeholder="ZONE1"
+              />
+              <p class="field__hint" id="code-hint">Set once and never changed</p>
+            </div>
+
+            <div class="field field--iconed">
+              <label class="field__label" for="name">
+                <span class="field__icon field__icon--label" aria-hidden="true">
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M20.6 13.4 12 22l-9-9V3h10zM7.5 7.5h.01" />
+                  </svg>
+                </span>
+                Name
+              </label>
+              <input
+                class="input field__control"
+                id="name"
+                type="text"
+                maxlength="100"
+                placeholder="Bahraich Zone"
+              />
+              <p class="field__hint">What everyone reads on their dashboard</p>
+            </div>
+
+            <div class="field field--iconed field--wide">
+              <label class="field__label" for="description">
+                <span class="field__icon field__icon--label" aria-hidden="true">
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M4 6h16M4 12h16M4 18h10" />
+                  </svg>
+                </span>
+                Note
+              </label>
+              <input
+                class="input field__control"
+                id="description"
+                type="text"
+                maxlength="255"
+                placeholder="Optional — who runs it, or why it is grouped this way"
+              />
+            </div>
+
+            <div class="field field--iconed field--wide">
+              <span class="field__label">
+                <span class="field__icon field__icon--pages" aria-hidden="true">
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M4 21V9l8-5 8 5v12M9 21v-6h6v6" />
+                  </svg>
+                </span>
+                BMC/MCCs in this zone
+                <span class="field__count" id="plant-count">—</span>
+              </span>
+
+              <div class="access__quick">
+                <input
+                  class="input zone-editor__search"
+                  id="plant-search"
+                  type="search"
+                  placeholder="Search by name or code"
+                  aria-label="Search the BMC/MCC list"
+                />
+                <button class="btn btn--good-outline" type="button" id="pick-free">
+                  Tick every free one
+                </button>
+                <button class="btn btn--soft" type="button" id="pick-none">Clear</button>
+              </div>
+
+              <div class="access zone-plants" id="plant-grid" role="group" aria-label="BMC/MCCs">
+                <p class="empty-state">Loading the BMC/MCC list…</p>
+              </div>
+              <p class="field__hint" id="plant-diff">—</p>
+            </div>
+          </div>
+
+          <div class="form-actions">
+            <button class="btn btn--primary" id="save" type="button">Save zone</button>
+            <button class="btn btn--soft" id="cancel" type="button">Cancel</button>
+            <button class="btn btn--danger-outline" id="remove" type="button" hidden>Delete</button>
+            <p class="field__hint" id="editor-status">—</p>
+          </div>
+        </section>
+
+        <section class="panel" aria-labelledby="list-title">
+          <div class="panel__head">
+            <h2 class="panel__title" id="list-title">Zones</h2>
+          </div>
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th scope="col">Zone</th>
+                  <th scope="col">BMC/MCC</th>
+                  <th scope="col" class="table__num">MPPs</th>
+                  <th scope="col" class="table__num">Members</th>
+                  <th scope="col" class="table__num">Accounts</th>
+                  <th scope="col">Status</th>
+                  <th scope="col" class="table__action">Action</th>
+                </tr>
+              </thead>
+              <tbody id="rows" aria-busy="true">
+                <tr class="skeleton" aria-hidden="true">
+                  <td><span class="skeleton__bar"></span></td>
+                  <td><span class="skeleton__bar"></span></td>
+                  <td><span class="skeleton__bar"></span></td>
+                  <td><span class="skeleton__bar"></span></td>
+                  <td><span class="skeleton__bar"></span></td>
+                  <td><span class="skeleton__bar"></span></td>
+                  <td><span class="skeleton__bar"></span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- The number editor. One field, because one field is all this screen writes about a
+             person: which zone they see is the table above, which screens they open is Users
+             & roles, and this is the number a sign-in code is sent to. -->
+        <section
+          class="panel editor manager-editor"
+          id="manager-panel"
+          aria-labelledby="mx-name"
+          hidden
+        >
+          <div class="editor__head">
+            <span class="editor__avatar" id="mx-initials" aria-hidden="true">—</span>
+            <div class="editor__who">
+              <h2 class="editor__name" id="mx-name">—</h2>
+              <p class="editor__code" id="mx-username">—</p>
+            </div>
+            <span id="mx-state"></span>
+          </div>
+
+          <div class="form-grid">
+            <div class="field field--iconed">
+              <label class="field__label" for="mx-mobile">
+                <span class="field__icon field__icon--mobile" aria-hidden="true">
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M7 2h10v20H7zM11 18h2" />
+                  </svg>
+                </span>
+                Mobile number
+              </label>
+              <input
+                class="input field__control"
+                id="mx-mobile"
+                type="tel"
+                inputmode="numeric"
+                maxlength="10"
+                autocomplete="off"
+                placeholder="9876543210"
+              />
+              <p class="field__hint" id="mx-app">—</p>
+            </div>
+
+            <div class="field field--iconed">
+              <span class="field__label">
+                <span class="field__icon field__icon--pages" aria-hidden="true">
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15" />
+                  </svg>
+                </span>
+                Zones they run
+              </span>
+              <p class="field__hint" id="mx-zones">—</p>
+            </div>
+          </div>
+
+          <div class="form-actions">
+            <button class="btn btn--primary" id="mx-save" type="button">Save number</button>
+            <button class="btn btn--soft" id="mx-cancel" type="button">Cancel</button>
+            <p class="field__hint" id="mx-status">—</p>
+          </div>
+        </section>
+
+        <section class="panel" aria-labelledby="managers-title">
+          <div class="panel__head">
+            <h2 class="panel__title" id="managers-title">Who runs these zones</h2>
+            <span class="panel__count" data-count="managers">—</span>
+          </div>
+
+          <!-- Blue, because this states a rule rather than flagging a backlog: what the
+               number in the table below actually does. -->
+          <div class="notice notice--info">
+            <span class="notice__icon" aria-hidden="true"></span>
+            <div>
+              <p class="notice__title">A zone and a mobile number together make the app open.</p>
+              <p class="notice__body">
+                A zonal manager works away from a desk, so they sign in on a handset with a code
+                sent to this number — the zone is what they see there, and it is the one above.
+                Neither alone is enough: no number means no code, and an account with no zone stays
+                a portal login. Which screens they open is still
+                <a href="users.html">Users &amp; roles</a>.
+              </p>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th scope="col">Manager</th>
+                  <th scope="col">Zone</th>
+                  <th scope="col">Mobile</th>
+                  <!-- Beside the number, because it is the answer to it: whether that number
+                       actually opens the app. Six columns rather than seven so this one is
+                       still on screen on a 1280 laptop, where a seventh pushed it off the
+                       edge and left the screen's whole point behind a sideways scroll. -->
+                  <th scope="col">App</th>
+                  <th scope="col">Last sign-in</th>
+                  <th scope="col">Decisions</th>
+                </tr>
+              </thead>
+              <tbody id="manager-rows" aria-busy="true">
+                <tr class="skeleton" aria-hidden="true">
+                  <td><span class="skeleton__bar"></span></td>
+                  <td><span class="skeleton__bar"></span></td>
+                  <td><span class="skeleton__bar"></span></td>
+                  <td><span class="skeleton__bar"></span></td>
+                  <td><span class="skeleton__bar"></span></td>
+                  <td><span class="skeleton__bar"></span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- What they have actually done. The same audit rows the Audit log screen reads,
+             narrowed to these people and written as sentences — so "who runs Bahraich" and
+             "what have they been doing in it" are one screen rather than two. -->
+        <section class="panel" aria-labelledby="activity-title">
+          <div class="panel__head">
+            <h2 class="panel__title" id="activity-title">What they have done</h2>
+            <span class="panel__count" data-count="activity">—</span>
+          </div>
+
+          <!-- Built from the managers above rather than from a list in this file, and each
+               chip carries the count it will show — the same bargain the Audit log screen
+               makes with its action chips. -->
+          <section class="filters zone-activity__filters" aria-label="Filter the activity">
+            <select class="select" id="activity-days" aria-label="Window">
+              <option value="7">Last 7 days</option>
+              <option value="30" selected>Last 30 days</option>
+              <option value="90">Last 90 days</option>
+            </select>
+            <!-- Decisions by default. A manager who works in the portal signs in and out
+                 several times a day, and the two approvals somebody came to read are then
+                 buried in ninety sign-ins. The full trail is one tap away, and the Audit log
+                 screen is still where the whole grid lives. -->
+            <span
+              class="zone-activity__who"
+              id="activity-kind"
+              role="group"
+              aria-label="Which actions"
+            >
+              <button class="chip is-active" type="button" data-kind="decisions">Decisions</button>
+              <button class="chip" type="button" data-kind="all">Everything</button>
+            </span>
+            <span class="zone-activity__who" id="activity-who" role="group" aria-label="Manager">
+            </span>
+          </section>
+
+          <div class="zone-activity" id="activity" aria-busy="true"></div>
+        </section>
+
+        <!-- Whatever is in no zone at all. Its own panel rather than a line on the one above,
+             because until it is empty the zone rows do not add up to the network total — and a
+             dashboard that quietly loses events is one nobody can reconcile. -->
+        <section class="panel panel--warning" id="unplaced-panel" aria-labelledby="unplaced-title">
+          <div class="panel__head">
+            <h2 class="panel__title" id="unplaced-title">
+              <span class="panel__icon" aria-hidden="true">
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M12 3 2 20h20zM12 9v5M12 17.5v.5" />
+                </svg>
+              </span>
+              In no zone yet
+            </h2>
+            <span class="panel__count" data-count="unplaced">—</span>
+          </div>
+          <div id="unplaced"></div>
+        </section>
+      </main>
+    </div>
+
+    <!--
+      Vendor scripts are served locally, never from a CDN. This portal renders member PII,
+      and a third-party script on the page can read everything the page can — see README.md.
+    -->
+    <script src="assets/vendor/jquery-3.7.1.min.js"></script>
+    <script src="assets/js/api.js"></script>
+    <script src="assets/js/ui.js"></script>
+    <script src="assets/js/controls.js"></script>
+    <script src="assets/js/shell.js"></script>
+    <script src="assets/js/zones.js"></script>
+  </body>
+</html>

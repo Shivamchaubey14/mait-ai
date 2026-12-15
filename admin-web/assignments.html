@@ -6,7 +6,9 @@
     <title>Assignments · Mait AI Admin</title>
     <meta name="robots" content="noindex, nofollow" />
     <link rel="icon" href="assets/favicon.png" />
-    <link rel="stylesheet" href="assets/css/assignments.css" />
+    <!-- Versioned so a browser holding the pre-coverage stylesheet fetches this one (Django's
+         static serve sets no Cache-Control). Bump on any change to the file. -->
+    <link rel="stylesheet" href="assets/css/assignments.css?v=20261105" />
   </head>
 
   <body>
@@ -294,12 +296,44 @@
                   <th scope="col">Mobile</th>
                   <th scope="col">MPPs covered</th>
                   <th scope="col">State</th>
-                  <th scope="col">Edit</th>
+                  <th scope="col" class="table__action">Edit</th>
                 </tr>
               </thead>
-              <tbody id="rows">
-                <tr>
-                  <td class="table__empty" colspan="5">Loading…</td>
+              <tbody id="rows" aria-busy="true">
+                <tr class="skeleton-row" aria-hidden="true">
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                </tr>
+                <tr class="skeleton-row" aria-hidden="true">
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                </tr>
+                <tr class="skeleton-row" aria-hidden="true">
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                </tr>
+                <tr class="skeleton-row" aria-hidden="true">
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                </tr>
+                <tr class="skeleton-row" aria-hidden="true">
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
                 </tr>
               </tbody>
             </table>
@@ -328,6 +362,7 @@
     <script src="assets/js/controls.js"></script>
     <script src="assets/js/shell.js"></script>
     <script src="assets/js/mait-editor.js"></script>
-    <script src="assets/js/assignments.js"></script>
+    <!-- Versioned for the same reason as the stylesheet above. Bump on any change to the file. -->
+    <script src="assets/js/assignments.js?v=20261105"></script>
   </body>
 </html>

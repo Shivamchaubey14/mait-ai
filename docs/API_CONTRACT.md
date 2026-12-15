@@ -57,9 +57,69 @@ returns `429` with `Retry-After`.
 | POST | `/auth/login/` | Username/password login for Admin accounts | Public |
 | POST | `/auth/otp/send/` | Send login OTP to a Mait's registered mobile | Public |
 | POST | `/auth/otp/verify/` | Verify OTP, issue JWT access + refresh | Public |
+| POST | `/auth/password/reset/request/` | `{"username"}` — send a reset OTP to the number on that Admin account. Always `200` with the same body, whether or not the account exists or has a number. Maits are never eligible. Throttled `password_reset_request` | Public |
+| POST | `/auth/password/reset/verify/` | `{"username", "otp", "new_password"}` — verify the reset OTP and set the password (`new_password` ≥ 10 chars). A wrong username, a wrong code and an expired one are indistinguishable. Throttled `password_reset_verify` | Public |
 | POST | `/auth/refresh/` | Exchange refresh token for a new access token | Public |
 | POST | `/auth/logout/` | Blacklist current refresh token | JWT |
 | GET | `/auth/me/` | Current user's profile & role | JWT |
+
+### Who the OTP door admits
+
+Three kinds of account, and no others: a **Mait**, a **store keeper** whose store is open, and
+a **zonal manager** — an Admin with a live zone *and* a mobile number. An office Admin with no
+zone is not resolved at all, and neither is a Super Admin. The rule lives in one place,
+`OTPSendView._resolve_field_user`, and Super OTP applies the same one.
+
+### Super OTP — a code from the office when the SMS does not arrive, at every step
+
+Added 2026-09-11 (`accounts.SuperOTP`). Stands in for every SMS template — sign-in, the farmer
+check, online and cash payment — and is accepted by `verify_otp` itself, so each step's own
+verify endpoint takes it unchanged. For a farmer step the office calls **the farmer**, on the
+number on her record, never the Mait who asked.
+
+| Method | Endpoint | Description | Auth |
+| --- | --- | --- | --- |
+| POST | `/farmers/otp/office/` | `{member_code \| non_member_id, reason?}` — her check code did not reach her. Her number comes off her record. `400` until `/farmers/otp/send/` has been tried for her within the hour | Mait |
+| POST | `/payments/{ai_event_id}/otp/office/` | Her payment code did not reach her. `409` once the payment is authorised; `404` for another Mait's event | Mait |
+
+Sign-in:
+
+| Method | Endpoint | Description | Auth |
+| --- | --- | --- | --- |
+| POST | `/auth/otp/super/request/` | `{"mobile_no", "reason"?}` — ask the office for a code. Always `200` with the same body, registered or not. Throttled `super_otp_request` | Public |
+| POST | `/auth/otp/verify/` | Unchanged shape. A live office code for the number is checked first; a wrong one answers `otp-invalid` naming the office, five answer `otp-attempts-exceeded` | Public |
+| GET | `/admin/super-otp/?state=open\|all` | Asks waiting and codes live (or everything): who, the number on file, the reason, and `sms` — whether their last sign-in SMS was delivered. Never the code. Zone-scoped | Admin · `super-otp` |
+| POST | `/admin/super-otp/{id}/issue/` | Generate the code for an ask. `201` with `code` — **the only response that carries it**, `Cache-Control: no-store`. Revokes any earlier code for the person; `409` if they can no longer sign in | Admin · `super-otp` |
+| POST | `/admin/super-otp/issue-for-number/` | `{"mobile_no"}` — the same, for somebody who phoned. `409` for a number nobody signs in with, `404` outside the admin's zone (checked before anything is revoked) | Admin · `super-otp` |
+| POST | `/admin/super-otp/{id}/decline/` | `{"reason"?}` | Admin · `super-otp` |
+| GET | `/admin/otp-pipeline/?days=1\|7\|30&purpose=&stage=&verdict=&search=` | Every code read back through made → gateway accepted → typed in → used, with `arrived` (`yes` only when somebody typed into it — the gateway reports acceptance, never delivery), the funnel, the gateway's last twenty sends, and each Super OTP ask with a `verdict` (`justified` / `early` / `arrived` / `not_tried` / `not_needed`) judged on the SMS before it — **for information only**. Zone-scoped | Admin · `otp-pipeline` |
+
+A code works once, for `SUPER_OTP_EXPIRY_SECONDS` (600), with `SUPER_OTP_MAX_ATTEMPTS` (5)
+wrong tries; an ask nobody answers leaves the queue after `SUPER_OTP_REQUEST_TTL_HOURS` (24).
+
+### No signal at all — the farmer check by phone (`accounts.field_codes`)
+
+For a Mait with no data where they stand, who can neither ask from the app nor have a typed code
+checked. They phone the office by voice; the office generates the farmer's code on the portal and
+calls **her** on the number on her record, exactly as above; the phone checks what she reads out
+against a per-Mait, per-day key it carries in the offline pack (`field_keys`, seven days of
+them); and the capture carries the code to the server, which matches it against the row the
+office wrote.
+
+| Method | Endpoint | Description | Auth |
+| --- | --- | --- | --- |
+| POST | `/admin/super-otp/field-code/` | `{"mait", "member_code"?, "farmer_mobile"?, "farmer_name"?}` — `mait` is the Mait's sign-in number or vendor code; exactly one of `member_code` (at that Mait's MPPs) or `farmer_mobile` (a non-member, possibly registered on the phone and not yet synced). `201` with `code` and `number_on_file` (hers), `Cache-Control: no-store`. Good until midnight; asking again for the same farmer that day returns the same code. `404` for no such Mait or one outside the zone, `409` for one who can no longer sign in | Admin · `super-otp` |
+
+The code is `HMAC-SHA256(day key, "farmer_verify|<her 10 digits>")`, first four bytes
+big-endian, modulo 10⁶; the day key is `HMAC-SHA256(SECRET_KEY, "maitai.field-code.v1|<mait
+id>|<YYYY-MM-DD>")`. Both sides pin one value in their tests. These codes are left out of the
+SMS check (`consume`), so a farmer's own SMS code keeps working the same day.
+
+On `POST /ai-events/`, `office_code` + `office_code_day` (together or not at all) are matched
+against the office's rows for that Mait, her number and that day. The event is created either
+way — the insemination happened — and carries `farmer_check`: `office_call` when the office gave
+that code (its row is marked used), `office_call_unmatched` when nobody did. Blank for a check
+the server did itself.
 
 ## 9.2 Master data upload (admin)
 
@@ -73,8 +133,32 @@ returns `429` with `Retry-After`.
 | GET | `/admin/uploads/{id}/errors/` | Downloadable row-level error report | Admin |
 | GET | `/admin/uploads/assignment-template/` | Download the Mait ↔ MPP sheet, already filled in | Admin |
 | POST | `/admin/uploads/assignments/` | Upload the edited assignment sheet | Admin |
+| POST | `/admin/uploads/procurement/` | Upload the SAP Member-wise Procurement report (daily/ongoing pours). Reads the raw ZRPAYTM columns too (`Milk Producer Code`, `Gross Value`, period from `Key`). Keeps the cycle **open** for eligibility | Admin |
+| POST | `/admin/uploads/procurement-final/` | Same sheet, sent as the cycle's **final payment** (ZRPAYTM). Marks its rows settled, so that cycle's milk stops counting toward current AI eligibility — the open (next) cycle decides instead | Admin |
 
-**The assignment sheet is a round trip, not a form.** It is handed out already carrying every
+### A master upload inserts. It never overwrites.
+
+Re-uploading a master adds whatever is new in it and leaves every record already on file
+exactly as it was — the same file uploaded twice writes nothing the second time.
+
+SAP is where a record is born, not the authority on it forever afterwards. By the time a
+master is uploaded again the office has corrected mobile numbers over the phone, fixed
+spellings on the Maits screen and moved coverage on Assignment. The importer used to upsert,
+so a refresh silently undid all of that and reported a clean import while doing it — and a
+Mait whose corrected number was overwritten simply stopped being able to sign in.
+
+* `success_rows` is what was **added**. `skipped_rows` is what was **already on record**.
+  Neither is an error, and a re-upload of an unchanged master is all skips and no failures.
+* A row is still rejected for the reasons it always was — a blank key, a duplicate inside one
+  file, an MPP that does not exist. The collection point on a member row is resolved *before*
+  the skip is decided, so a broken file is still reported as broken on a re-upload.
+* Because nothing existing is written, an import takes no locks on the rows the app is
+  reading. It is safe to upload a master in the middle of a working day.
+* Correcting a record that already exists is a job for the screen that owns it — the Maits
+  screen, Assignment, Users & roles — not for a file.
+
+**The assignment sheet is the one exception, because changing an existing record is the only
+thing it does.** It is handed out already carrying every
 MPP and whoever covers it, so an admin edits the handful of rows that changed instead of
 retyping three thousand. It runs the same pipeline as the SAP masters — queued, polled for
 progress, partial success, row-level errors — and its headers are the ones the importer reads
@@ -83,8 +167,74 @@ back, so a file downloaded and returned unedited is a no-op.
 Only the assignment moves. MPPs are never created here: they come from SAP, and an unknown
 code is reported as a bad row rather than quietly brought into existence. A Mait *may* be
 created when the row names them, since a new Sahayak has to start somewhere. A blank Sahayak
-column unassigns the MPP, and a blank mobile leaves the one on record alone — clearing it
-would lock a working Mait out of the app.
+column unassigns the MPP.
+
+Even here the Mait record itself is left alone: the name and mobile in the sheet identify who
+a code belongs to and create one who is genuinely new, but they no longer write over an
+existing roster entry. The number is corrected on the Maits screen far more often than the
+sheet is regenerated, and a stale cell coming back in would put the old one back.
+
+### Is she already on file?
+
+`POST /non-members/check/` answers while the Mait is still typing, so a farmer who should not
+be registered as a non-member is caught before she is asked for cash. Send one of `aadhar_no`
+or `mobile_no`; the reply is `{available, blocking, kind, detail}`.
+
+`blocking` is the field that matters. An Aadhaar match **is** the same person, so the form must
+stop. A mobile match is a question — a household often has one phone — so it is surfaced as a
+warning the Mait can read and continue past. `detail` names the farmer it clashed with, because
+the Mait's next move is to go and find her.
+
+It answers with the same rule `POST /non-members/` enforces, from one implementation
+(`masterdata/identity.py`). A form that promised an answer the create then contradicted would be
+worse than no inline check.
+
+`POST /non-members/` also accepts a `client_uuid`, because a farmer is now registered in a
+village with no signal and the queue retries that write blindly (ADR 0003). A repeat returns
+`200` with the farmer who already exists rather than a second one who can be charged again.
+
+**With no signal**, `GET /non-members/roster/?mpp__mpp_code=` is what the form falls back on: a
+name, a mobile number and `member`/`non_member` for each farmer at that collection point,
+cached on the handset. It warns about a number already on the books when the server cannot be
+asked. It carries no Aadhaar and never will — twelve digits is small enough that a downloaded
+set is brute-forceable whatever it was hashed with.
+
+### Her herd, at registration
+
+`POST /non-members/` accepts three figures alongside her details. Optional on the wire — the
+portal and older builds omit them — and required by the app, which is the only thing that ever
+registers a non-member in a yard:
+
+| Field | Meaning |
+| --- | --- |
+| `cattle_cows` | Cows she keeps, 0–500 |
+| `cattle_buffaloes` | Buffaloes she keeps, 0–500 |
+| `daily_yield_litres` | Litres of milk a day across the herd, 0–9999.99 |
+
+`cattle_total` comes back derived, so it cannot disagree with its parts.
+
+**For the record, never for a rule.** Nothing prices, scopes or refuses anything on these. A
+non-member is a household the dairy has no SAP record of — her cattle are counted nowhere and
+her milk sits outside every figure the plant reports — so what a Mait writes down at
+registration is the only measure of her there is.
+
+**Optional on purpose.** The registration form already runs to eight fields; a required herd
+count is the one a Mait guesses at to get past it, and a guess is worse than a blank because a
+blank is visible. The app omits the keys entirely when the boxes were left empty, rather than
+sending zeros — "she was not asked" and "she has none" are different answers.
+
+The ceilings are there because the only thing between this and a stray digit is somebody's
+thumb in a yard: eight litres typed as eighty cannot be unpicked once it has been averaged
+across a district.
+
+The figures are read on the **Non-members** screen, beside the animals actually on file. They
+are deliberately *not* on the dashboard: that page is about inseminations, and a herd census
+sitting among them invites the two to be read as one story. `GET /admin/non-members/` carries
+them per farmer, which is where the question "who has cattle nobody is serving" is asked.
+
+Note that zero means "never asked" as often as it means "she has none" — every farmer
+registered before this existed carries zeros — so any average taken over these has to count
+the rows that actually carry figures rather than the whole roster.
 
 ## 9.3 MPP, member & non-member
 
@@ -92,10 +242,135 @@ would lock a working Mait out of the app.
 | --- | --- | --- | --- |
 | GET | `/mpp/` | List/search MPPs (filter: district, tehsil, mait, active) | JWT |
 | GET | `/mpp/{mpp_code}/` | MPP detail incl. assigned Mait | JWT |
-| GET | `/members/` | Search members (by mpp, mobile, member_code, name) | JWT |
+| GET | `/members/` | Search members (by mpp, mobile, member_code, SAP vendor code, name; `mobile_source=office` for numbers the office set). Each row carries `mobile_source`, `mobile_updated_at`, `mobile_updated_by_name` | JWT |
 | GET | `/members/{member_code}/` | Member detail incl. animals | JWT |
+| POST | `/members/{member_code}/mobile/` | Change a member's mobile number. `{mobile_no, reason, expected_mobile}`: 10-digit Indian mobile (`+91` accepted), a reason of 4+ characters, and the number the caller was looking at — `409 mobile-changed` if it has changed since. Sets `mobile_source: office`, which **no member-master upload replaces**; audited with both numbers masked. Returns the member and `shared_with` (other members on the number — a warning, not a refusal) | Admin · `members` |
+| GET | `/members/{member_code}/aadhaar/` | One member's **full** Aadhaar, for an Admin checking a caller. Logged as a personal-data read against the account, `Cache-Control: no-store`, throttled (`aadhaar_reveal`, 300/hour). The list itself carries only `aadhar_masked` (last four), and only to an Admin | Admin · `members` |
+| GET | `/members/{member_code}/mobile-history/` | Every change the office made to the number, newest first: `when`, `by`, masked `before` / `after`, `reason` | Admin · `members` |
+| GET | `/members/{member_code}/history/` | Her history across MPPs. A member who moves MPP gets a new member code and keeps her SAP vendor code, so the master holds her twice; this joins them on the vendor. `codes`: every member code that vendor has had (`current` marks this one, with `mpp_*`, `activation_*`, `ai_count`); `events`: every AI event under any of them, newest first (500 max), each with the `member_code` it was recorded against | Admin · `members` |
+| GET | `/non-members/` | The non-members already registered at the Mait's MPPs | Mait |
 | POST | `/non-members/` | Register a new non-member on the fly | Mait |
+| POST | `/non-members/check/` | Is this Aadhaar or mobile already somebody's? | Mait |
+| GET | `/non-members/roster/` | Names and numbers at one MPP, for the offline duplicate check | Mait |
+| PATCH | `/non-members/{id}/aadhaar/` | Attach the front and/or back of her Aadhaar card | Mait |
 | GET | `/non-members/{id}/` | Non-member detail | JWT |
+| GET | `/admin/non-members/` | Every Mait's field registrations, for the back office | Admin |
+| GET | `/admin/non-members/{id}/` | One of them, with her animals and her card images | Admin |
+| GET | `/admin/non-members/export/` | The same list as an .xlsx workbook, with full Aadhaar | Admin |
+| POST | `/farmers/otp/send/` | Send a verification code to a farmer, before the capture proceeds | Mait |
+| POST | `/farmers/otp/verify/` | Check the code she read out | Mait |
+| GET | `/mait/offline-pack/` | The offline pack's index: the Mait's active MPPs (the `/mpp/` row shape) and the active breeds, with `server_time`; `field_keys` (`[{day, key}]`, seven days) and `office_phone` (`FIELD_OFFICE_PHONE`) for the farmer check with no signal | Mait |
+| GET | `/mait/offline-pack/{mpp_code}/` | One MPP's members and non-members with their animals, for the handset to keep. `?since=<server_time>` returns only farmers changed since (record, animal, or an insemination on one); `member_codes` / `non_member_ids` always list everyone still there. `404` for an MPP the Mait does not cover | Mait |
+
+**The offline pack is the capture flow's data, kept on the phone.** A Mait works in villages
+with one bar or none, so the app downloads everything steps 1–6 read — the MPPs, every farmer at
+them with her animals, the breeds — and answers its pickers from the handset. The index first,
+then one MPP at a time, so a dropped connection costs one village. Every refresh after the first
+sends `since` (the last `server_time`) and gets back only the farmers touched since; the server
+widens the window by five minutes so a row committed while the last answer was built is not
+missed. The member rows are trimmed to what the flow reads — **no bank, folio, Aadhaar, age or
+education** — because this is every farmer at every MPP, on a phone carried around all day.
+
+**A Mait's non-members are scoped by MPP, not by who typed the row in.** `GET /non-members/`
+lists the farmers registered at the collection points that Mait covers — the roster the capture
+flow offers before it offers a registration form. Filter with `mpp__mpp_code`, search with
+`search` (her name, her number, the household name). Each row carries `animal_count`,
+`ai_event_count` and `last_ai_at`, because a Mait picking from a list of names in one village
+needs something other than the name to tell two of them apart. It never carries her Aadhaar,
+masked or otherwise: that is what proves she is not already a member, checked at registration,
+and a roster read aloud in a public place does not need it.
+
+Scoping this on `created_by_mait` was wrong the moment an MPP changed hands — the new Mait
+could not see her, and the only thing the app offered them was a form that now refuses her
+Aadhaar as a duplicate. An MPP is the unit of work, as it has always been for members.
+
+**Registering a non-member takes her consent, and the MPP must be the Mait's own.**
+`POST /non-members/` accepts a write-only `consent` boolean; the server stamps
+`consent_captured_at` from its own clock, because a handset's is not evidence of when
+anything happened (SRS §7). `mpp` must be one the requesting Mait covers — `/mpp/` only ever
+offers them their own, and a scope enforced solely by the screen that draws it is not
+enforced (SRS §16).
+
+Every refusal here is keyed to a field the registration form actually has: a farmer already
+registered at that MPP on that number comes back under `mobile_no`, naming her, rather than
+as DRF's own `non_field_errors` uniqueness message. That key had no box on any screen, so the
+app filed it and drew nothing — and the Mait's tap on **Save & continue** was indistinguishable
+from a dead button.
+
+**One Aadhaar, one farmer.** `aadhar_no` is refused if it is already on the membership roll
+*or* already registered to another non-member. The second half of that was open: uniqueness on
+the table was mobile-per-MPP only, so the same card went in again on a different number, or at
+a second MPP, and every copy is a farmer who can be charged twice. Both are matched on the
+keyed fingerprint, never on the encrypted column.
+
+**The card is photographed, and its images never come back.** `PATCH .../aadhaar/` takes
+`front`, `back`, or both, as multipart — either alone, so a retry re-sends only what failed.
+It is a second call rather than part of registration, like an animal's portrait: the farmer
+must be on file even if a village connection drops a JPEG, because the capture flow is standing
+on her id by then. The response reports `aadhar_front_captured` and `aadhar_back_captured`
+booleans; the stored URLs are never serialised to a handset.
+
+**`/admin/non-members/` is a separate endpoint, not a permission branch.** `/non-members/` is a
+Mait's own working set, scoped to what they created, because a Mait has no business reading
+another's farmers (SRS §16) — an admin calling it gets a 403 and an empty screen. The admin
+route is the whole population, filterable by MPP and by `no_card=true`, the queue of
+registrations with nothing to check the number against. Row counts (`animal_count`,
+`ai_event_count`) are annotated in SQL, so a page of fifty costs one query rather than a
+hundred.
+
+**`/admin/non-members/export/` is that list as a file**, and it takes the same filters — it
+runs them through the same `filter_queryset`, so there is one definition of what the screen is
+showing rather than two that drift. `limit` and `offset` are ignored: they are how the table
+pages, and honouring them would hand back the twenty-five rows that happened to be on screen —
+a file that looks complete and is not.
+
+**It carries her last known position.** `Latitude` / `Longitude`, with `Position from` and
+`Position taken` beside them. A non-member holds no coordinates of her own — she is a name, a
+number and a card, typed in a yard — so these come from the GPS pin on the most recent AI event
+captured at her animal, annotated by `with_last_known_position`. Worth exporting because the MPP
+column cannot answer the question it gets asked: an MPP is a village-level pool covering a
+scatter of households, and "which MPP" has never said where to drive.
+
+Three things keep the column honest. `Position from` distinguishes **Handset** — where the phone
+was standing — from **Photograph**, which is whatever EXIF a chosen image carried and can be
+another district or another year; the two are never collapsed. `Position taken` is the day, so a
+fix from four months ago is visibly one. And a farmer with no fix gets **blank cells, never
+zeros**: 0, 0 is a point in the Gulf of Guinea, and a column of them would put every unlocated
+farmer on the same island.
+
+An **.xlsx rather than the CSV the reports exports produce**, because these columns are full of
+things Excel eats on the way in from a CSV: a twelve-digit Aadhaar becomes `1.23457E+11`, a
+mobile becomes `9.19876E+11`, and an MPP code loses the leading zero off `001302`, naming a
+collection point that does not exist. Every code cell is written as text — a number that
+arrives silently rounded is worse than one that never arrived, because it is the number
+somebody is about to verify a farmer against.
+
+**This export carries full Aadhaar and mobile numbers**, and is the one place in the platform
+that does. It is a deliberate exception to the rule the AI-event and Pregnancy exports keep.
+Those answer questions about the work, where a masked number costs nothing; this one is read
+*against the card* to confirm that the woman a Mait charged in cash is who the row says she is,
+and a masked number cannot be checked against anything. It is held in place by the same gate as
+the detail screen — Admin, Non-members section — which already returns the card images, so the
+number was readable to exactly these people before this file existed. Every export is
+audit-logged as `pii_access` with the filters used, and the workbook's first row states what it
+holds so whoever opens it knows how it has to be handled.
+
+Its **detail is the only endpoint that returns the card image URLs**, and the read is written
+to the audit log as `pii_access` against the operator's account — the same promise the Members
+screen makes about unmasking. The list never carries them: a roster is read on a screen anyone
+walking past can see, and fifty links to fifty identity documents is not a thing to hand out
+by default.
+
+**The farmer's number is never in the request.** Both calls name her by `member_code` *or*
+`non_member_id`, and the server reads the destination off her record. A Mait who could
+nominate the number could nominate their own phone, and a verification a Mait can satisfy
+alone verifies nothing. The response carries the number masked — `••••• 43210` — which is
+enough to read out and not enough to copy off a screen being passed around a yard.
+
+Five-minute expiry, three attempts, `otp-invalid` / `otp-expired` / `otp-attempts-exceeded` as
+distinct problem types: the same mechanics as login and payment authorisation, because a
+second implementation would be a second thing to get wrong. A farmer with no mobile number on
+record is refused at `send` with 400 rather than at the end of the capture.
 
 ## 9.4 Animal
 
@@ -114,6 +389,7 @@ would lock a working Mait out of the app.
 | GET | `/mait/inventory/` | Logged-in Mait's current stock balance by product | Mait |
 | GET | `/mait/inventory/ledger/` | Stock movement history (issues, consumption, returns) | Mait |
 | GET | `/admin/inventory/` | Stock across every Mait, with low/at-zero counts | Admin |
+| GET/POST | `/admin/inventory/{mait_id}/` | One Mait's full stock plus the `catalogue` to add from. `POST` credits stock as a manual adjustment — straws by `breed`, else `product_ref_id`; `qty`≥1 | Admin · `inventory` |
 | GET/POST | `/admin/products/` | The consumable & equipment catalogue | Admin |
 | GET/PATCH/DELETE | `/admin/products/{id}/` | Edit or remove one | Admin |
 | GET/POST | `/admin/breeds/` | The semen list — breeds, labels in both languages, rate | Admin |
@@ -135,11 +411,35 @@ created here; they arrive by being issued against an indent.
 
 | Method | Endpoint | Description | Auth |
 | --- | --- | --- | --- |
-| POST | `/ai-events/` | Create draft AI event (mpp, member/non-member, animal, straw no.) | Mait |
+| POST | `/ai-events/` | Create draft AI event (mpp, member/non-member, animal, straw no.). `office_code` + `office_code_day` for a farmer checked on the phone with no signal (§9.1, *No signal at all*) | Mait |
+
+**One semen per animal, then 21 days, never while pregnant** (`ai_events/rules.py`). `doses` is
+always 1 — a second is refused with the rule. And the create is refused (`400`, on `animal_id`,
+saying from which day) while an AI on that animal is still open, inside 21 days of her last AI
+that was not cancelled, or while a pregnancy check has found her pregnant and her calving date
+has not passed. A replay of the same `client_uuid` is answered as a replay first, so the queue
+resending a capture is never refused by it. Every animal returned — on a farmer's detail and in
+the offline pack — carries `next_ai_block` (`''` / `open` / `too_soon` / `pregnant`) and
+`next_ai_on` (the first day she may be served), so the app holds her back before a straw is drawn.
+
 | PATCH | `/ai-events/{id}/photo/` | Upload AI proof photo (multipart) with GPS/time stamp | Mait |
 | POST | `/ai-events/{id}/complete/` | Finalise — atomic straw deduction + status=completed | Mait |
-| GET | `/ai-events/` | List AI events (filters: mait, mpp, date range, status) | JWT |
+| POST | `/ai-events/{id}/office-complete/` | Office completion of a stuck **member** capture (photo_captured/payment_pending, deduction already verified) — same straw deduction + status=completed | Admin |
+| GET | `/ai-events/` | List AI events (filters: mait, mpp, date range, status, `unfinished`, `farmer_check` — the Mait's *Needs attention* list asks for `office_call_unmatched`) | JWT |
 | GET | `/ai-events/{id}/` | AI event full detail | JWT |
+
+**`unfinished=true` is the app's Unfinished list.** It returns the captures that still need
+something from the Mait who started them — every non-terminal status, which is
+`AIEvent.UNFINISHED_STATUSES` on the model. The set is decided server-side on purpose: the app
+asks the question and knows where each answer resumes, but it does not keep its own list of
+what "unfinished" means, because two copies of that rule drift and the drift reads as the app
+lying about what is missing. `unfinished=false` is the inverse — completed and cancelled.
+
+A capture can be abandoned in four places and each resumes at a different screen: no straw →
+the breed step, no photo → the camera, no payment → her statement for a member and *How is she
+paying?* for a non-member, payment started → the authorisation code. Every row therefore
+carries `member_code` as well as `member`, because the resume rebuilds the farmer from the
+event and the rest of the app names a member by her SAP code, not by her row id.
 | GET | `/ai-events/{id}/timeline/` | Step-by-step audit trail for one event | JWT |
 
 ## 9.7 Payment
@@ -152,7 +452,7 @@ created here; they arrive by being issued against an indent.
 | POST | `/payments/{ai_event_id}/cod-confirm/` | Verify second COD confirmation OTP | Mait |
 | GET | `/payments/{ai_event_id}/` | Payment detail & status | JWT |
 
-## 9.8 Indent & Indent Easy integration
+## 9.8 Indent
 
 | Method | Endpoint | Description | Auth |
 | --- | --- | --- | --- |
@@ -161,15 +461,18 @@ created here; they arrive by being issued against an indent.
 | GET | `/indents/{id}/` | Indent detail | JWT |
 | POST | `/indents/{id}/approve/` | Back office agrees to the request. Moves no stock | Admin |
 | POST | `/indents/{id}/reject/` | Decline, with a reason the Mait can read | Admin |
-| POST | `/indents/{id}/issue/` | Record the handover and credit the stock | Admin |
-| POST | `/indents/{id}/confirm-collection/` | Mait acknowledges the stock reached them, and it becomes theirs | Mait |
-| POST | `/integrations/indent-easy/grn-callback/` | Webhook — Indent Easy notifies GRN/issue completion | HMAC API key |
-| GET | `/integrations/indent-easy/status/` | Integration health check | Admin |
+| POST | `/indents/{id}/issue/` | Record the handover and credit the stock — only where no store serves the Mait | Admin |
+| POST | `/indents/{id}/confirm-collection/` | Mait acknowledges the stock reached them, and it becomes theirs. `{"code"}` for a store handover | Mait |
+**An indent is now approved and issued inside this platform.** The zonal manager approves on
+the portal, the store keeper hands the stock over from their app and reads the Mait a code,
+and `confirm-collection` with that code is what moves the stock. The portal's own `issue` is
+the fallback for Maits no store serves yet.
 
-**Approve, reject and issue are the manual stand-in for the GRN callback**, added because
-that integration is not built (ROADMAP phase 5, days 20–22) and without them an indent raised
-in the app can never leave `requested`. They were deliberately absent from the original
-contract: an admin marking stock issued asserts a handover this platform cannot verify.
+The two `/integrations/indent-easy/` routes that used to close this section — a GRN callback
+and a health check — were **dropped on 2026-09-18** along with the rest of that integration.
+Indent Easy is a separate web application; this platform no longer talks to it, and the
+indent's `sync_status`, `sync_attempts`, `last_sync_error` and `indent_easy_ref_no` fields
+went with it.
 
 `issue` takes either shape for straws:
 
@@ -195,6 +498,63 @@ whose straw is miles away, and the platform rests on not being able to consume a
 not hold (ADR 0002). Allowed once, on an issued indent, by the Mait it belongs to; an admin
 gets `403`, because signing for goods you did not receive is the thing this step rules out.
 
+### Stores — where an approved indent is handed over
+
+Added 2026-09-11. Each location has a store, and each store serves a set of BMC/MCCs — the
+same partition shape as a zone. An indent is routed to the store serving most of the Mait's
+collection points when it is raised, and again at approval if nothing served them then. The
+chain becomes: **Mait raises → zonal manager approves on the portal → the store keeper issues
+from the app → the Mait types the keeper's code**.
+
+What changes on the endpoints above:
+
+- The indent read shape gains `store`, `store_name`, `approved_at`, `approved_by_name`,
+  `approved_by_zone`, `qty_open` (approved and not yet handed over), `qty_to_collect` (at a
+  counter waiting for the Mait), `needs_code` and `handovers` (`id`, `qty`, `store_name`,
+  `issued_at`, `collected_at`, `cancelled_at`, `state`). **No response to a Mait ever carries a
+  collection code.**
+- The admin list is narrowed to the account's zones (`User.zone_scope`, through the Mait's
+  MPPs), so a zonal manager approves their own zone and gets `404` on anybody else's.
+- `issue` answers `409 invalid-state-transition` for an indent routed to a store — one indent,
+  one issuer. It remains the path for Maits no store serves yet.
+- `reject` answers `409` once any of the indent has been handed over at a store.
+- `confirm-collection` takes `{"code": "4729"}` when a store handover is waiting. Wrong:
+  `400 collection-code-invalid`, and the attempt is counted. Five wrong: `429
+  collection-code-locked` until the keeper reads out a new code. Stock issued from the portal
+  needs no code, as before.
+
+The store keeper (role `store`) signs in by OTP like a Mait, and reaches `/store/…` and
+nothing else — every section-gated and default-permission endpoint refuses the role (`403`).
+
+| Method | Endpoint | Description | Auth |
+| --- | --- | --- | --- |
+| GET | `/store/` | This store, and `waiting` / `ready` / `short` / `empty` / `issued_today` / `not_collected` | Store keeper |
+| GET | `/store/indents/` | Approved indents at this counter, oldest approval first. Each carries `in_store` (what the shelf can still promise) and `readiness` (`ready` · `short` · `waiting`), and `waiting_handovers` — batches already issued against it and still waiting on the Mait, **with their codes**, so a lost code is read out again. `?search=` matches the Mait or `IND-13` | Store keeper |
+| GET | `/store/indents/{id}/` | One of them | Store keeper |
+| POST | `/store/indents/{id}/issue/` | `{"qty": 18, "flask_checked": true}` → the handover, with `collection_code`. Less than is owed leaves the rest open on the same indent. `409 store-stock-short` beyond what can be promised. Idempotent | Store keeper |
+| GET | `/store/handovers/?state=waiting\|collected\|cancelled\|today&from=&to=&search=` | Handovers at this counter, newest first — the keeper's History tab. `from`/`to` are local dates, inclusive; at most 500 | Store keeper |
+| GET | `/store/handovers/{id}/` | One handover — the app polls it until the Mait types the code | Store keeper |
+| POST | `/store/handovers/{id}/cancel/` | The Mait never collected it: stop setting the stock aside, reopen the quantity | Store keeper |
+| POST | `/store/handovers/{id}/new-code/` | A fresh code after five wrong ones | Store keeper |
+| GET | `/store/stock/` | The shelf: `on_hand`, `set_aside`, `available` per item | Store keeper |
+| POST | `/store/stock/receive/` | Record a delivery — straws by `breed`, anything else by `product_ref_id`. Idempotent | Store keeper |
+| GET | `/store/catalogue/` | Breeds and products a delivery can be | Store keeper |
+| GET | `/admin/inventory/?zone=<id>` | Stock with every Mait **and on every store's shelf** (`stores`: `lines`, `straws_on_hand`, `straws_set_aside`, `open_indents`), narrowed to the account's zones and optionally one zone. `/admin/inventory/{mait_id}/` answers `404` outside them | Admin · `inventory` |
+| GET/POST | `/admin/inventory/{mait_id}/` | GET is the Mait's full stock + `catalogue`. POST credits stock straight to them — a manual `adjustment` against `manual`, audited: `{"product_type","breed"\|"product_ref_id","qty","note"}`. The everyday path is a store handover, not this | Admin · `inventory` |
+| GET/POST/PATCH/DELETE | `/admin/stores/` | Stores, the BMC/MCCs each serves (`plants`, the whole set on write), keepers and shelf | Admin · `stores` |
+| GET / POST | `/admin/stores/{id}/stock/` | A store's shelf and changing it from the portal. `GET`: `lines` (each item with `on_hand`, `set_aside`, `available`, `category` — `straw` / `consumable` / `asset`) and `catalogue` (breeds and products). `POST` `{mode, product_type, breed | product_ref_id, qty, note}`: `mode: receive` adds a delivery; `mode: count` sets the shelf to what was counted, writes the difference to the store ledger as an adjustment, and is refused below what is packed for Maits. Audited | Admin · `stores` |
+| GET | `/admin/stores/plants/` | Every BMC/MCC and the store serving it | Admin · `stores` |
+| POST | `/admin/stores/{id}/keepers/` | `{"full_name", "mobile_no"}` → a keeper account. A number a Mait or another account signs in with is refused | Admin · `stores` |
+| POST | `/admin/stores/{id}/keepers/{user_id}/remove/` | Deactivate a keeper | Admin · `stores` |
+
+**Issuing sets stock aside; the code moves it.** A handover leaves the store's shelf count
+alone and marks the quantity set aside, so it cannot be promised to a second Mait. When the
+Mait types the code, the store's ledger takes it off (`store_ledger`, `issue`) and the Mait's
+ledger credits it (`mait_inventory_ledger`, `indent`) in one transaction — there is no instant
+at which the straws are counted in both places, or in neither. Straws collected from a store
+are unnumbered, as a portal issue by quantity is; each handover's placeholders carry its own
+id so two batches against one indent never collide.
+
 ### Claiming an unnumbered straw
 
 `GET /semen-batches/{no}/validate/` and `POST /ai-events/` both accept a number the platform
@@ -213,9 +573,39 @@ say which bundle it came out of. Validate then answers `reason: "breed_required"
 | --- | --- | --- | --- |
 | GET | `/dashboard/summary/` | AI counts today/week/month/lifetime + all-time highs | Admin |
 | GET | `/dashboard/trends/` | Daily/monthly AI trend series, filterable | Admin |
-| GET | `/dashboard/mait-performance/` | Per-Mait AI count & collections for a period | Admin |
+| GET | `/dashboard/ai-geo/` | GPS of each completed insemination (`[lat, lng]` pairs) for the Uttar Pradesh map below the trend chart (`?days=`, default 120, max 365; newest 6000). The browser shades UP districts from these points and overlays them as the belt layer; a capture with no fix (or the `(0,0)` sentinel) is not on the map | Admin |
+| GET | `/dashboard/mait-performance/` | Per-Mait AI count & collections over a date range, ranked | Admin |
 | GET | `/dashboard/mpp-coverage/` | Members served vs. total per MPP for a window (`?days=`, default 30, max 365) | Admin |
-| GET | `/reports/export/` | CSV/Excel export of AI events / payments (query-filtered) | Admin |
+| GET | `/admin/otp-failures/` | Who is stuck at an OTP and why — the detail behind the Exceptions card (§9.9) | Admin |
+| GET | `/admin/exceptions/{queue}/` | The detail behind any other Exceptions card, in one shared row shape (§9.9) | Admin |
+| GET | `/reports/export/` | Excel workbook (`.xlsx`) of AI events, query-filtered as the list is (`search` matches the SAP vendor too). Codes are text cells, so member, MPP and straw codes keep their leading zeros; carries `SAP vendor` beside `Member code` | Admin |
+| GET | `/reports/pregnancy/` | Excel workbook (`.xlsx`) of every pregnancy check: who agreed, who refused, who has not been visited (§9.11) | Admin |
+| GET | `/reports/sugam/` | Excel workbook (`.xlsx`) in the dairy's SUGAM demand format — one row per finalised AI event in the window (`date_from`/`date_to`). The demand date on every row is the window's last day; eligible members sort first, then members below the milk bar and non-members. Completed is **Approved**, cancelled is **Rejected** | Admin |
+| GET | `/reports/unsettled/` | Excel workbook (`.xlsx`) of every member carrying an unrecovered AI (carry-forward) balance — the whole list behind the dashboard's Unsettled AI panel, heaviest first, with the cycles still carrying and the ₹ owed. Global (unscoped), like the panel | Admin |
+| GET | `/reports/mait-payment/` | A month's Mait payout, one row per Mait, for the preview on W18 (`?month=YYYY-MM`, default this month) | Admin |
+| GET | `/reports/mait-payment/export/` | The same month as the two-tab workbook the office reads | Admin |
+| GET / PATCH | `/reports/mait-payment/scheme/` | The commission, retainer and straw rate the payout is computed from | Admin |
+
+`/dashboard/summary/` and `/dashboard/trends/` answer for the same days, and are counted so
+that they cannot disagree. The aggregate tables these screens exist for are rewritten by an
+hourly job that reworks the last couple of days each run — an insemination captured offline
+can arrive hours late and land on one of them — so a day inside that window is either missing,
+an hour behind, or about to change. Both endpoints therefore count the recent tail from the
+events themselves and take only the settled days off the aggregate.
+
+That matters because the two are read side by side: the tile says "−100% on yesterday" and the
+chart draws the yesterday it was measured against. Reading the chart from the aggregate alone
+put a rise on the tile above a flat bar, and on a deployment with no worker running it drew
+every day flat back to whenever somebody last ran `rebuild_ai_aggregates` by hand.
+
+The AI event export carries **`member_code` beside `farmer_name`**, not instead of it. A name
+is what a person recognises; a code is what the dairy's own systems key on, and a file that
+gets reconciled against a milk payment or looked up in SAP needs both — there are several
+AKANKSHAs. Empty on a non-member row, who has no membership number, and `farmer_type` on the
+same row says which kind of farmer it is.
+
+Both exports mask mobile numbers and carry no Aadhaar: the file leaves this system. Both are
+audit-logged as `pii_access` against the admin who ran them, with the filters used.
 
 `/dashboard/mpp-coverage/` answers with `summary` and `results`, and they are not the same
 population. `summary` is every active MPP that has members; `results` is the largest
@@ -226,17 +616,330 @@ not volume, which is what separates it from the leaderboard. Each row carries `m
 people to call: nobody assigned, somebody assigned who cannot log in, or somebody who can and
 has not been.
 
+### AI service verification & fraud monitoring
+
+| Method | Endpoint | Description | Auth |
+| --- | --- | --- | --- |
+| GET | `/admin/ai-verification/summary/` | Headline tiles: proofs on file, counts by risk band (`low`/`medium`/`high`/`critical`) and processing status, how many flagged proofs still await a verdict, duplicate-photo and gallery-source totals, and `exposure` — the **recorded** verified-`Payment` value behind each flagged band (not an estimate). Zone-scoped | Admin · `verification` |
+| GET | `/admin/ai-verification/` | The review queue: one row per verification result, newest first. Filters: `risk_level`, `status`, `review_decision`, `reviewed` (bool), `flagged` (bool — medium and up), `mait`, `mpp_code`, `district_code`, `village_code`, `from_date`/`to_date` (on `performed_at`), `search` (Mait / MPP / farmer / straw no.). Paginated (`limit`/`offset`). Zone-scoped | Admin · `verification` |
+| GET | `/admin/ai-verification/{event_id}/` | One event's whole evidence picture: proof photo + animal registration photo (root-relative, via `api.mediaUrl`), the per-check results and risk reasons, GPS, the duplicate collisions (exact/near, with the matched event's photo and Mait), and the append-only trail of review verdicts. 404 if out of scope or not yet verified | Admin · `verification` |
+| POST | `/admin/ai-verification/{event_id}/review/` | Record a verdict — `{decision: approved\|rejected\|recapture\|escalated\|inconclusive, note}`. `note` is required (the audit reason). Appends a `VerificationReview` and mirrors the latest verdict onto the result; audited as `state_change`. **Moves no money and does not reopen the event** — the verdict is evidence for a decision, not the action | Admin · `verification` |
+
+The verification runs server-side when a proof photo lands (perceptual-hash dedup + risk banding +
+lighting/object analysis, async); this surface only reads the result and takes a human verdict. The
+`verification` section is its own grant, not a ride on `ai-events`: an admin who reads inseminations
+is not automatically one who judges whether a Mait's evidence is suspect, and the verdict can feed a
+pay decision.
+
+Lighting is always measured. Field AI is routinely done in the evening and at night, so a dark
+frame is normal and **never, on its own, a risk**: a person/animal the detector cannot confirm in
+low light is recorded *inconclusive*, not *missing*. Object detection (person/animal) is optional —
+it runs only where `AI_DETECTION_MODEL_PATH` names a validated model and `onnxruntime` is installed,
+and is `not_run` otherwise. AI-gun / glove detection and animal re-identification are always
+`not_run` here (no model/labelled data) rather than guessed. The `checks.object_detection` block in
+the detail carries `brightness`, `low_light`, and the person/animal verdicts.
+
+### Downloading a master back
+
+| Method | Endpoint | Description | Auth |
+| --- | --- | --- | --- |
+| GET | `/admin/uploads/snapshots/` | Which masters have a landed upload behind them, and what it was | Admin |
+| GET | `/admin/uploads/snapshots/{member\|mait\|mpp}/` | That upload, rebuilt as a protected workbook. `?progress=<token>` to report position | Admin |
+| GET | `/admin/uploads/snapshots-progress/` | How far a build has got, by `?token=` — rows copied out of rows to copy | Admin |
+
+Not a blank template — the templates are the SAP exports themselves, which this portal has
+always said. This is **what was last loaded**, so an admin about to re-upload a corrected
+master can open the one in force and check a column against it.
+
+"Landed" means `completed` or `completed_with_errors`. A queued or failed upload never became
+the master, and handing one back as "what we are running on" is the mistake the feature exists
+to prevent — which is why the listing endpoint exists at all rather than letting the screen
+work it out from the upload history.
+
+The workbook is rebuilt rather than streamed back, which is what lets the first rows carry a
+provenance banner: which upload, when it landed, how many rows were accepted, who sent it. A
+copy of a master with no date on it gets mistaken for the current one three weeks later.
+
+The workbook arrives **formatted**: columns sized to their contents and bounded at both ends,
+the header row frozen, and the filter left usable even though the cells are locked — sorting is
+reading, not editing, and a reference file nobody can sort gets copied into an unprotected
+workbook to be worked with.
+
+**Protected, not sealed.** The sheet carries Excel's own protection, which stops the accidental
+edit — a stray keystroke, a dragged column — on a file that may be forwarded to somebody. It is
+not encryption: it can be removed by anyone who means to, and one of these files is not
+evidence. Downloads are audit-logged as `pii_access`: the masters carry names, mobile numbers
+and member codes.
+
+**Built once.** Rebuilding the Member master measures at 129 seconds for a 27 MB workbook, so
+the finished file is kept against the upload row it came from and served from there afterwards —
+0.1 seconds instead of two minutes. That row is immutable, since a corrected master arrives as a
+new upload, so there is no invalidation to get wrong: the copy exists for an upload or it does
+not. `process_master_upload` builds it as the import finishes, so the first download is as quick
+as the tenth; the download path still builds on demand for uploads that predate this and for a
+warm-up that failed, and `snapshots/` reports `ready` so the screen can say which is which.
+
+The one thing that can go stale is the *builder*. `SNAPSHOT_VERSION` is compared before a kept
+file is served, so a change to how a workbook is formatted reaches the copies people download
+rather than only new uploads.
+
+**Watching it happen.** An xlsx is a zip and is not valid until its last byte is written, so
+until the build finishes there is not one byte to send — on the Member master that is most of
+three minutes during which a client measuring the transfer sees nothing, then everything. Pass
+`?progress=<token>` and poll `snapshots-progress/?token=` for rows copied out of rows to copy,
+which is the only honest measure of that phase.
+
+`Content-Length` is sent on the download **and named in `Access-Control-Expose-Headers`**. On
+the no-Docker development path the portal is on :8080 and the API on :8000, and without that
+the browser hides the length: the file still downloads and the percentage just never appears,
+with nothing saying why.
+
+### The Mait payment report
+
+Not the same direction of money as the rest of this contract. Everywhere else a *farmer* pays
+for a service; this is the dairy settling with the *technician* who performed them — a
+commission on each insemination, a monthly retainer once the round is big enough to be somebody's
+job, less the cost of the straws and consumables issued over the month, paid into a bank account.
+
+**Three figures, counted three different ways, deliberately not reconciled.**
+
+| Figure | Counted from | Why not the others |
+| --- | --- | --- |
+| `ai_performed` | Completed AI events, by `completed_at` | An unfinished capture has no verified payment behind it and can still be cancelled. Paying on it pays for work that gets undone. |
+| `quantities` | Inventory ledger **issues** in the month, net of returns | Issued, not consumed: the dairy recovers the cost of a flask when it hands it over. A Mait issued 71 straws who performed 67 inseminations is carrying four into next month, not missing four. |
+| `deductions` (workbook tab 2; not shown on W18) | Completed events whose payment mode is `DEDUCT`, grouped by the plant of the **MPP where the work happened** | Finance settles milk payments by collection point, so a Mait posted at one centre who works an MPP under the next one puts the deduction on the neighbour's page. Cash and online payments are already settled and including them would ask finance to recover the same money twice. |
+
+Reading the first two as though they should agree is the mistake this report invites, which is
+why they are named apart rather than summed into one "materials" figure.
+
+**Nothing is stored.** A month keeps moving after it ends — a capture arrives late, an event is
+cancelled, a straw issue is corrected — so the report is recomputed on every read and the month
+it names is the only state. A month already paid is settled by the workbook that was downloaded
+and audit-logged at the time, not by a frozen row.
+
+`?month=YYYY-MM`, **defaulting to the current month**. A payment *run* is for a month that has
+finished, but the screen is opened far more often to watch a month accumulate — whether today's
+captures landed, whether a tester's account is producing rows at all — so it opens on the month
+in progress and says so. `in_progress` on the response is what keeps that honest: a running
+total is never presented in the same voice as a settled one.
+
+**The workbook carries full bank account numbers, IFSC codes and PANs.** It is the second place
+in the platform that carries unmasked personal data, after the non-member roster (§ above), and
+for the same shape of reason: this file *is* the payment instruction and a masked account cannot
+be paid into. The preview masks the account and the PAN, because a screen is read over a
+shoulder and a file is not. Held in place by the same three things: Admin only and behind the
+**Mait payment** section — its own section rather than a corner of Reports, since the account
+allowed to move money is not automatically the account allowed to pull an AI-event export —
+and every download audit-logged as `pii_access` with the month it covered. The disclosure sits
+in the **workbook's document properties**, not in a banner row: the first thing anybody does
+with this file is sort or filter it, and a stray row above the headings makes Excel guess the
+wrong header row every time. Row 1 is the column names, as it is on the office's own sheet.
+
+An **.xlsx rather than a CSV**, for the reason the non-member export gives: a fifteen-digit
+account number arrives from a CSV as `7.52210E+14` and a vendor code loses its leading zeros.
+Every identifier cell is written as text. Two tabs, matching the sheet the office already reads
+— the payment sheet with its rate legend at the foot, and the per-MCC AI deduction tab.
+
+`/reports/mait-payment/scheme/` is the four figures the payout is computed from: commission per
+AI, the monthly fixed amount, the number of inseminations that earns it, and what a straw is
+recovered at. Editable from W18, because these are the terms of a field agent's engagement and
+change by negotiation rather than by deploy. **Consumable rates are not here** — they live on
+`Consumable.rate` and are maintained on Products, so a glove costs one thing across the whole
+platform. Changing a scheme figure changes every month the report is asked for, past ones
+included; that is deliberate, so a correction reaches the months it was wrong for.
+
+### Failed OTPs
+
+The Exceptions card can mask a number and count it. This is the queue behind it: one row per
+code that did not get somebody through, with who they are, what they were trying to do, why it
+failed and what it is holding up. The portal opens it as a dialog over the card rather than as
+a screen of its own, so the other five queues stay on the page.
+
+**One definition of the queue.** `dashboard.otp_failures.failed_otp_queue` is what the card
+counts and what this lists, so a card saying three cannot sit above a screen showing eleven.
+
+**Four outcomes, and they are not cosmetic** — each sends somebody somewhere different:
+
+| `outcome` | What it means | What to do |
+| --- | --- | --- |
+| `attempts_exhausted` | The code arrived and the wrong one was entered until the counter ran out | Ring them; they need a fresh code |
+| `never_attempted` | Sent, and nothing was ever typed into it | Check the SMS gateway before the person |
+| `expired` | Started, not finished inside the five minutes | A fresh code is normally enough |
+| `superseded` | **Not a failure.** Asking for a second code expires the first, and this is the first | Nothing |
+| `open` | Still inside its window and may yet succeed | Nothing yet |
+
+`superseded` earns its own value because without it the resend path poisons `never_attempted`,
+which is the one that sends an admin to debug the gateway — on the development database half
+the unattempted rows are ordinary resends. It is decided by two conditions together: the code
+died before its full life (only the resend in `payments.services` does that) **and** a later
+code exists for the same number and purpose.
+
+`?days=` defaults to **7**, matching the card, capped at 30. A week rather than a day because somebody stuck at six on Friday evening is still stuck on Monday morning — a one-day window threw their row away overnight, and an office arriving to a card reading zero over a database holding fourteen failures reasonably concluded the screen was broken. `?include_unattempted=true` widens the
+queue to codes nobody typed into — off by default because the card excludes them and the two
+must agree; `never_attempted` and `superseded` only exist inside it. `?outcome=` and `?purpose=`
+narrow further. `outcome` is filtered after the rows are described rather than in SQL: it is not
+a column, it is decided from the attempt count, the expiry and the clock together, and writing
+it as a queryset would be a second definition to keep in step with the first.
+
+Whose OTP it is comes through the **payment** where there is one, because that is a foreign key
+and therefore an answer — two people share a phone often enough that the number cannot say which
+of them was standing there. Login and farmer-verification codes have nothing else, so those are
+matched against the Mait, Member and Non-member rosters by number, and a number on none of them
+says so rather than coming back blank.
+
+Mobile numbers come back in full, as on every other admin endpoint. The screen exists to be
+acted on and acting on it means ringing the number; the card's masked prefix is what made it
+useless.
+
+### The detail behind an Exceptions card
+
+A card carries a count and three sampled lines. That is right for a card and it answers almost
+nothing — `Approved, not issued — 4 older than 3 days` names a number without saying which
+four, whose they are or what they asked for. `/admin/exceptions/{queue}/` is the rest of it,
+for `pending-payments`, `low-stock`, `stale-indents`, `overdue-checks` and `declined-checks`.
+Failed OTPs keeps its own endpoint because deciding *why* a code failed needs the attempt
+count, the expiry and the clock read together; it answers in the same shape, so one dialog
+reads either.
+
+**One definition per queue.** The predicates in `dashboard.exception_details` are what
+`/dashboard/summary/` counts and what this lists. A card and its detail each writing their own
+filter is how a card comes to say four above a dialog showing eleven — the bug `stale_indent_q`
+was extracted to prevent between the card and the Indents screen, one level down.
+
+**One row shape**, so the portal has one dialog rather than six:
+
+| Field | |
+| --- | --- |
+| `title` / `subtitle` | who or what, and the identifier under it |
+| `detail` | the kind of thing — a payment mode, `25 × Gloves` |
+| `state` | `{label, tone}` — the pill |
+| `metric` | the one figure: an amount, an age, a count |
+| `when` | ISO instant, or `""` |
+| `guidance` | what to do about it, in a sentence |
+| `facts` | `[{label, value, href}]` — the expanded panel |
+| `link` | where to go to act on it, or `null` |
+
+The columns mean different things from queue to queue — a payment's metric is an amount, an
+indent's is an age — and that is fine: an operator reads them in the same places every time.
+
+**`guidance` is a column, not decoration.** Each queue has several causes wearing one status
+and the cause decides who gets rung. A pending payment waiting on a farmer's authorisation and
+one waiting on a Mait's screenshot are the same row on the card and two different calls; an
+indent awaiting approval is this office's problem, approved-and-not-issued is the depot's, and
+a failed push never left this platform.
+
+`buckets` names the causes present, each with the count it would show, and every row carries
+the one it is in. `?filter=<bucket>` narrows to it — applied after the rows are built rather
+than in SQL, because a cause is worked out from several columns read together and reproducing
+that as a queryset would be a second definition to keep in step with the first.
+
+A **bucket count is what clicking will yield**, not what the current response holds. On the OTP
+queue that distinction is load-bearing: the default excludes codes nobody typed into, so
+counting the response would report zero `never_attempted` and zero `superseded` every time —
+and a chip showing zero is a chip the portal hides, which would have made the two most useful
+outcomes unreachable.
+
+`?days=` applies only where the queue declares `windowed` — Failed OTPs and refused checks.
+
+### The leaderboard's range
+
+`?date_from=` and `?date_to=` are inclusive local days. `?days=N` is the older form and still
+works, meaning the last N days ending today; neither given means the last thirty.
+
+Everything is clamped rather than refused — a leaderboard is a thing somebody scrubs a date
+picker across, and half-typed dates arrive constantly. A range typed backwards is swapped,
+because that is what was meant and answering nothing would look like a fortnight in which
+nobody worked. A range running past today stops at today. The span is capped at a year.
+
+**The recent tail is counted live and only the older days come off the aggregate**, the same
+split `/dashboard/trends/` makes: the hourly job rewrites the last `AGGREGATE_LOOKBACK_DAYS`
+days wholesale, so a day inside that window is missing, an hour behind, or about to change.
+
+The tail is anchored to **today**, not to the end of the range. `trends` always ends today so
+the two are the same thing there; here they are not, and taking the tail from `end` silently
+dropped the last two days of every historical range — a board for August, asked for in
+September, lost the 30th and the 31st to a live query that found nothing because those days had
+long settled.
+
+`results` is ranked by `ai_count`, highest first, with the vendor code settling ties so an
+unchanged board reads the same twice. `count` is everybody who worked in the range and
+`results` is the top `MAX_LEADERBOARD_ROWS` of them, so a truncated board can say what it left
+out. `totals` is summed over everybody rather than over the rows returned — a total that
+quietly stopped at the two-hundredth Mait would be a smaller number presented in the same words.
+
+### The audit trail
+
+`GET /admin/audit/` — every consequential action, newest first. The table has existed since the
+first commit with 36 call sites writing to it and nothing but a Django admin page to read it
+through; SRS §7 asks for auditability and §16 for a record of who reads personal data, and a
+table nobody can open satisfies an auditor on paper and nobody in practice.
+
+**Each row arrives as a sentence.** `summary` is built from the action, the record and whichever
+metadata key holds the outcome — `state_change` on an `ai_event` with `to: completed` reads
+*"Completed AI event 64"*. `changes` is a real before/after where the call site recorded one;
+`facts` is the rest of the metadata, labelled, with the keys the sentence already used dropped
+so a detail panel adds information rather than repeating the line above it.
+
+**`pii_access` is never folded into a generic read.** It is the obligation this trail exists to
+meet, counted on its own in `summary` and drawn as the only red action.
+
+`facets` lists the actions and record types present with the count each would show. Each facet
+is counted against every filter **except its own** — off the fully filtered set, choosing an
+action leaves that action as the only chip on screen and no way back to the others.
+
+`summary` covers the last 30 days rather than all time: on an append-only table a lifetime total
+only ever grows, and a tile that says the same thing every month is not a signal. It counts
+*people*, not rows — one person doing forty things is one person to ask about it.
+
+Filter with `action`, `entity_type`, `actor` (username), `date_from`, `date_to` and `search`,
+which matches a record id, a record type, a person, a request id or an IP. `limit` defaults to
+50 and is capped at 200.
+
+**Read-only.** There is no write path here and none to the table outside `record_audit`; the
+endpoint answers 405 to everything but `GET`. Gated on the `logs` section, which is granted with
+`users` and not with the rest of the portal: who may read the record of who opened a farmer's
+identity document is the same question as who may administer accounts.
+
 ## 9.10 Admin — users
 
 | Method | Endpoint | Description | Auth |
 | --- | --- | --- | --- |
 | GET | `/admin/users/` | List platform users | Admin |
 | POST | `/admin/users/` | Create an Admin account | Admin |
-| PATCH | `/admin/users/{id}/` | Activate/deactivate, change role/MPP assignment | Admin |
+| PATCH | `/admin/users/{id}/` | Activate/deactivate, change role/MPP assignment, portal access or zones | Admin |
 | GET | `/admin/users/maits/` | The Sahayak roster, activated or not (filters: search, needs_mobile, activated, mpp) | Admin |
 | GET | `/admin/users/pending-maits/` | Sahayaks with no login yet | Admin |
 | POST | `/admin/users/activate-mait/` | Give a Sahayak a mobile number and a login | Admin |
 | PATCH | `/admin/users/maits/{vendor_code}/` | Correct one Mait's name, mobile or MPP coverage | Admin |
+| GET | `/admin/users/portal-sections/` | The catalogue of portal sections an Admin account can be given | Admin |
+
+### Portal access
+
+Role says what kind of account someone has. `portal_sections` says which of the portal's
+seventeen screens that account is there to work — the sidebar it sees, and the endpoints it
+may call. Two back-office admins are rarely the same job: the one who runs the SAP imports
+has no business in Rates.
+
+The keys are the `data-page` attribute each portal screen already carries, so a section is
+the same string in the sidebar, in the page it opens and in the permission behind it.
+
+* `POST /admin/users/` accepts `portal_sections`. Omitted, a new Admin gets all of them —
+  the behaviour every account had before access was assignable.
+* `PATCH /admin/users/{id}/` accepts it as the **complete set**, not an addition. An empty
+  list is a real answer and leaves the account signed in to an empty sidebar.
+* Both refuse it for a Super Admin, who reaches every section by role, and for a Mait, who
+  has no portal. Nobody may change **their own** access — the one account that could put
+  Users & roles back is the one that just gave it away.
+* `GET /admin/users/` and `GET /auth/me/` return the sections the account actually reaches,
+  in sidebar order, so a Super Admin reads as holding all seventeen rather than none.
+* The same PATCH carries `zones`, which is the other half of reach: sections say which
+  screens an account opens, zones say how much of the network it sees through them. See
+  §9.12.
+
+Enforcement is on every endpoint behind a section, not on the sidebar: the portal is one
+static file per screen, and a shorter menu has nothing to say about a URL typed into the
+address bar. Endpoints two screens share — the AI event list that Reports also queries, the
+upload history Assignment also reads — admit an account holding **either**.
 
 `/admin/users/maits/` hides retired records unless `?include_retired=true` — those are the
 pseudo-Maits the MPP master used to mint from its Sahayak column, kept so old AI events still
@@ -244,6 +947,306 @@ name somebody. `mpp_codes` on that PATCH is the **complete set** the Mait covers
 out of it are unassigned. Every field is optional and absence means "leave alone", so a screen
 cannot wipe what it did not load. The assignment is what scopes a Mait's whole app, so this
 moves MPPs, their members and the permission to serve them between Maits.
+
+## 9.12 Zones
+
+| Method | Endpoint | Description | Auth |
+| --- | --- | --- | --- |
+| GET | `/admin/zones/` | The zones and the BMC/MCCs each covers | Admin · Zones |
+| POST | `/admin/zones/` | Create a zone | Admin · Zones |
+| PATCH | `/admin/zones/{id}/` | Rename a zone, or change what it covers | Admin · Zones |
+| DELETE | `/admin/zones/{id}/` | Remove a zone nobody is assigned to | Admin · Zones |
+| GET | `/admin/zones/plants/` | Every BMC/MCC in the master data, with its size and its zone | Admin · Zones |
+| GET | `/admin/zones/managers/?days=30` | Who runs each zone: name, username, **mobile number**, zones, how many Maits the patch holds, last sign-in, and what they approved and rejected in the window. `app_access` is whether the handset app opens for them at all | Admin · Zones |
+| PATCH | `/admin/zones/managers/{user_id}/` | `{"mobile_no": "9876500002"}` — the one field this screen writes. Blank means "no app". A number a Mait or another account signs in with is refused | Admin · Zones |
+| GET | `/admin/zones/activity/?manager=&days=30&kind=decisions\|all` | What those managers have done, newest first, as the same sentences the Audit log screen prints. `decisions` is the default and drops sign-ins | Admin · Zones |
+| GET | `/dashboard/zones/` | Zones ranked by the work done in them (`days`, default 30) | Admin · Dashboard |
+
+A **zone** is the dairy's own grouping of chilling centres — Bahraich, Pratapgarh — and it
+exists nowhere in SAP. It is an operational structure the business decides and changes, which
+is why it is maintained here rather than arriving with the masters: an upload must never move
+a chilling centre out of somebody's zone.
+
+There is no plant master to read. The BMC/MCC code and name arrive on every MPP row, so
+`/admin/zones/plants/` is the distinct set across them — nineteen today. A centre appears
+there the moment SAP first mentions it, and being in no zone is an ordinary state rather than
+an error.
+
+* `plants` is the **complete membership** on both read and write, not an addition. Sending
+  three codes to a zone that had five removes the other two.
+* A BMC/MCC belongs to **one** zone. `plant_code` is unique in the join table, so the
+  database enforces it; the serializer refuses the clash first and names the zone that
+  already holds it, because an IntegrityError reaches the operator as "something went wrong".
+* A code the master data does not have is refused rather than stored. They arrive with the
+  SAP upload; a code typed by hand will never match anything.
+* A zone with accounts assigned to it cannot be deleted — that would silently widen those
+  accounts to the whole network, which fails open in the one direction nobody reports.
+  Deactivate it instead.
+
+### Who runs a zone, and what they have done
+
+A zone used to be a line round some chilling centres and nothing else. Since 2026-09-19 the
+mobile number on a zone-scoped account decides something operational — it is where the app's
+sign-in code goes — so the three endpoints above answer *who runs Bahraich, what is their
+number, and what have they done with it* on the screen where the zone itself is decided.
+
+* Only **zone-scoped** accounts are listed. A head-office Admin has no zone and is not the
+  manager of one; listing them would make this a second copy of Users & roles.
+* The number is settable from here as well as from `PATCH /admin/users/{id}/`, and from here
+  it is the **only** field that can be written. Role, sections and zones stay on the other
+  screen, because two ways to change them is two ways for them to disagree.
+* Approvals and rejections are both counted **from the audit trail**. Approval is stamped on
+  the indent (`approved_by`); a rejection is not — `reject_indent` keeps the reason on the
+  indent and the actor only in the log — so the log is the one place both answers exist.
+* A caller who is themselves scoped sees the managers of the zones they overlap and no
+  others. The panel is a directory, not a way round the scope.
+
+### The zonal manager's app
+
+A zonal manager is an ordinary Admin with a zone; there is no fourth role, deliberately, since
+every "who" queryset in the product already narrows by `User.zone_scope`. What is new is that
+they can work from a handset.
+
+**Sign-in.** They take the OTP door, like a Mait and a store keeper. Two things are required
+and both are decisions somebody made on purpose: a **live zone** on the account
+(`User.is_zonal_manager`) and a **mobile number**. An office Admin with no zone is not found by
+`/auth/otp/send/` at all — admitting the role wholesale would put the account that runs the SAP
+imports behind a six-digit code sent to whatever number happened to be on the row. Their portal
+password is untouched either way.
+
+| Method | Endpoint | Description | Auth |
+| --- | --- | --- | --- |
+| GET | `/zonal/` | Who this is and what is owed: `waiting` (on them) with `oldest_waiting_days`, `at_depot` (waiting on a store keeper), and the size of the patch. Cheap on purpose — the app's tab badge reads it. Carries `scope` | Zonal manager |
+| GET | `/zonal/dashboard/?days=7` | The zone's work, live: `today` / `yesterday` / `on_yesterday` / `week` / `month`, `maits_working_today`, `in_progress`, a day-by-day `trend` with `best_day`, `busiest_maits` and `busiest_villages` over the last 7 days, and `happening` — the last 8 completed captures | Zonal manager |
+| GET | `/zonal/approvals/?search=` | The indents awaiting their decision, oldest first, each with what the decision turns on: `mait_holds` (what that Mait already has of the item), `in_store` (what the depot can still promise, `-1` where no depot serves them), `waiting_days`, and `coverage` — `ready` · `short` · `empty` · `no-store` | Zonal manager |
+| GET | `/zonal/stock/` | The zone's stock by place: `locations` (one per BMC/MCC, with its Maits, `at_zero`, `low`, breeds and the depots serving it), `maits` flat and emptiest first, `stores` with each shelf — and `products`, every item by category (`straw`, `consumable`, `asset`) with `with_maits` / `maits_holding`, `at_depots` / `set_aside` / `free`, and what is on its way: `requested` (waiting on the manager) and `approved` (waiting at a depot) | Zonal manager |
+| GET | `/zonal/history/?days=30&outcome=all\|approved\|rejected&limit=&offset=` | Every approval and rejection they have made, with the request behind it and **where it got to since** (`status_label`). A rejection carries the `reason` the Mait was given. Their own only — the actor is not a parameter | Zonal manager |
+| GET | `/zonal/events/?date_from=&date_to=&limit=30&offset=0` | Every insemination in the zone, newest first, **one page at a time**: every status, each row with the farmer and `owner_type`, MPP name and code, Mait name and vendor code, breed and status. `date_from` / `date_to` are local days, both included; `count` is the whole range and `has_more` says whether another page follows | Zonal manager |
+| GET | `/zonal/events/{id}/` | One insemination, whole — the same record the portal's AI event detail (W6) draws: straw and doses, payment, proof photo, GPS with its source, owner and animal, consumables, `pregnancy_checks`, and `timeline`. **One response, not three** | Zonal manager |
+
+**The event detail is one request on purpose.** The portal fetches the event and its trail
+separately because it has a desk connection and two panels that can fail independently; a
+manager opening this in a yard on one bar of signal wants one spinner and one answer, and
+there is no offline cache here for the halves to arrive into separately.
+
+An event outside the manager's zones is a **404, not a 403**: whether a record exists elsewhere
+in the network is not that account's to learn. It is served from `/zonal/` rather than by
+granting the AI events section, because a section grants the whole portal roster and this
+grants one record inside a zone.
+
+**The dashboard counts events, not the aggregate.** `DailyAIAggregate` is what the portal's
+dashboard reads, and rightly: that one answers "this month by district" across the network
+against a 400ms budget. This is a single zone over a fortnight — a bounded count on an indexed
+column — and reading the aggregate would buy nothing while inheriting its sharp edge, that the
+hourly job filling it does not run on the no-Docker dev path at all. A dashboard that is
+silently zero is worse than one that costs a query.
+
+**Each Mait appears at exactly one location.** A Mait covering points in two centres would
+otherwise be counted under both, and the location rows would sum to more than the zone total.
+They are placed at the centre most of their collection points report into — ties to the lower
+code — and the rest are named on the row as `also_covers`. Same rule as `store_for_mait`.
+
+**There is no write path under `/zonal/`.** The decision posts to `/indents/{id}/approve/` and
+`/indents/{id}/reject/`, where the state machine, the store routing and the audit entry already
+live, and the zone's stock comes off `/admin/inventory/`, which narrows itself to the caller's
+zones. A second endpoint for one decision is a second place for the two to drift.
+
+### What a zone scopes
+
+Assign zones to an account with `PATCH /admin/users/{id}/` and a `zones` list of codes — the
+complete set, like `portal_sections`. **An empty list means the whole network**, which is what
+every account holds today and what head office keeps.
+
+`User.zone_scope` is the single definition: `null` for unrestricted, otherwise the plant codes
+that account may see. `null` and `[]` are deliberately different answers — a zone that has
+been created but holds no chilling centres yet scopes its holders to *nothing*, and reading
+that as "no restriction" would hand them the whole network with nothing on screen saying so.
+
+A Super Admin is never scoped. They are the accounts that hand zones out, and one that could
+restrict its own view is one bad save from nobody being able to see the network. A Mait is
+never scoped either: their reach is the MPPs assigned to them, which the assignment sheet
+already decides.
+
+Scoped endpoints, all through `apps.core.scoping`: `/dashboard/summary/`,
+`/dashboard/trends/`, `/dashboard/mait-performance/`, `/dashboard/mpp-coverage/`,
+`/dashboard/zones/`, `/ai-events/` (list **and** detail), `/members/`, `/mpp/`,
+`/admin/non-members/`, `/admin/pregnancy/`, `/reports/export/` and `/reports/pregnancy/`.
+Every one returns a `scope` object — `{scoped, zones, plant_codes}` — so the screen can say
+out loud that its figures are not the network's. A narrowed figure that does not admit it is
+worse than no figure: somebody reads 412 inseminations and repeats it as the platform total.
+
+Two deliberate exceptions:
+
+* **The exception queues are not scoped.** A payment stuck in Pratapgarh is somebody's job
+  whoever is looking at it, and a zone view that hid it would leave it for a colleague who
+  never opens that screen.
+* **The all-time highs are withheld from a scoped account** rather than recomputed per zone.
+  "All-time high 32,006" under a tile reading 412 invites exactly one reading, and it is
+  wrong. The tiles simply lose their footnote.
+
+The detail routes are scoped through the same queryset as the list, not by a filter on the
+response. A scope enforced only on a list is one an operator walks around by reading an id off
+a report and typing it into the address bar.
+
+## 9.11 Pregnancy diagnosis
+
+An insemination is not finished when the straw is used — it is finished when somebody finds
+out whether it took. A check is booked automatically ninety days after every completed AI
+event, and it belongs to the Mait who served the animal.
+
+| Method | Endpoint | Description | Auth |
+| --- | --- | --- | --- |
+| GET | `/pregnancy-checks/` | The Mait's own checks. `?window=due` (default) is everything open that is overdue or falls inside the seven-day alert window; `done` is what has been recorded, newest first; `all` is both | Mait |
+| GET | `/pregnancy-checks/{id}/` | One check | Mait |
+| POST | `/pregnancy-checks/{id}/record/` | What the Mait found: `outcome`, optional `photo_url` and `note`, and a `client_uuid` | Mait |
+| GET | `/admin/pregnancy/` | Every Mait's checks rolled up: open, overdue, recorded and conception rate, most overdue first | Admin |
+| GET | `/admin/pregnancy/{mait_id}/` | One Mait's checks, oldest first. `?window=due` (default) / `done` / `all` | Admin |
+
+The two `admin/` routes are a separate surface, not the Mait's with a filter on it. Every
+Mait-facing endpoint scopes itself to `request.user.mait_profile`; an admin has none, so the
+portal calling them gets an *empty list rather than an error* — a screen that looks like it
+works and reports nothing. Same split as `admin/inventory/`, for the same reason.
+
+An admin's question is not the Mait's. The app answers "which yard do I walk to"; the portal
+answers **is anybody's round being dropped** — so the oversight list is most-overdue-first,
+the drill-down is oldest-first rather than the app's soonest-first, and every active Mait
+appears including the ones holding no checks at all. A Mait whose inseminations are too recent
+to have booked a check reads very differently from a Mait ignoring twenty, and a list built
+from check rows alone cannot tell them apart.
+
+### The owner is asked first
+
+A Mait arriving at a yard asks the owner whether to go ahead before a hand goes on the animal,
+and the app asks in the same order: permission, then the finding. `POST
+/pregnancy-checks/{id}/record/` therefore takes a fourth `outcome`, **`declined`**, and it is
+not a finding — nothing was examined, so nothing was learned.
+
+A refusal needs no photograph, is **never charged**, and **books nothing**. It closes the
+check and the visit is over: the owner has answered, and a check that reappears in the round
+every week is how a Mait gets told to stop coming. If the dairy wants to try again that is a
+decision somebody makes, not one the platform makes on their behalf.
+
+**That leaves a sharp edge, and `rates_by_mait` is where it is handled.** An insemination whose
+checks are all recorded with none pregnant is this platform's definition of a *failed* service,
+so a chain ending in a refusal would score the animal a failure for an examination her owner
+did not permit — wrong, silent, and against the one figure the platform is judged on. The rate
+therefore requires a chain to carry a real **finding** before it counts either way. A chain
+holding only refusals is in neither half, the same place as a visit nobody has made yet, which
+is exactly what it is.
+
+So a refused check is counted four ways, and they must not be confused:
+
+| Figure | Includes a refusal? | Why |
+| --- | --- | --- |
+| `recorded` | Yes | The Mait walked to the yard. That is the work, and it is on the record. |
+| `pregnant` / `not_pregnant` / `unsure` | No | These are findings. `declined` is reported beside them and never added to them. |
+| `conception_rate` | No | The chain carries no finding, so it is excluded outright — see above. |
+| `open` / `overdue` | No | The check is closed and nothing is booked behind it. |
+| `amount_charged` | No | Nothing was examined, so there is nothing to bill. |
+
+### The report
+
+`GET /reports/pregnancy/` is one row per check, and the column it exists for is
+**`owner_consent`**: *Accepted* where somebody examined the animal, *Declined* where the owner
+refused, *Not visited yet* where the check is still owed. It is a column rather than something
+to infer from `outcome`, because inferring it means knowing that a blank outcome is a visit
+nobody made and that `declined` is a refusal — two facts about this platform that a person
+opening a spreadsheet does not have. `outcome` sits beside it carrying the raw value, for
+filters and pivot tables that have to match exactly.
+
+Filters: `date_from` / `date_to` (on `due_on`), `mait`, `mpp`, `outcome`, `consent`
+(`accepted` / `declined` / `pending`), and `search` on a Mait's name or vendor code — the
+oversight screen passes its search box through, so a file taken from that screen holds what was
+on it.
+
+Mobile numbers are masked and Aadhaar is absent, as in every export from this system: the file
+leaves the platform. Every export is audit-logged as `pii_access` against the admin who ran it,
+with the filters used.
+
+### What a pregnancy diagnosis costs
+
+| Method | Endpoint | Description | Auth |
+| --- | --- | --- | --- |
+| GET / PATCH | `/admin/pregnancy/rate/` | The two prices, read and set from the Rates screen | Admin |
+| GET | `/reports/pregnancy/` | Excel workbook of every check: who agreed, who refused, who has not been visited | Admin |
+
+**Flat, not per breed** — the one place this differs from the insemination rate. A straw's
+price follows the bull it came from and so belongs on `BreedConfig`; putting a hand on an
+animal is the same work whatever she is, and pricing it eighteen times would be seventeen extra
+chances to leave one at zero. One row, two figures, the same member / non-member split for the
+same reason: a member is charged against a milk payment the dairy already owes her and hands
+over nothing in the yard, a non-member pays the Mait in cash on the spot.
+
+**Zero means not priced, never free.** `pd_price_for` returns `None`, and the app tells the
+Mait the visit is chargeable without naming a figure — a farmer hears any number a Mait reads
+out as final, and "nothing" is the one that cannot be walked back.
+
+Every serialized check carries **`price`**, already resolved for that owner, so the handset
+never has to combine a rate with an owner type itself — it reads the round once and then works
+it with no signal, and a figure the app derives is a figure that can disagree with the one the
+dairy bills. On recording, the figure is **stamped onto the check as `amount_charged`** rather
+than re-derived on read: a price quoted in a yard is a fact about that day, and reading it back
+through next quarter's rate would silently restate every visit already made.
+
+`/dashboard/summary/` carries `pregnancy.declined_30d` and an `exceptions.declined_checks`
+queue grouped **by MPP**, not by Mait. One owner turning a Mait away on a wet morning is not
+anybody's problem; the same village doing it week after week is, and it is an awareness
+conversation with that collection point rather than anything the Mait can fix on their round.
+Thirty days rather than all time, because a lifetime total only ever rises and stops meaning
+anything within a quarter.
+
+**Conception rate is a percentage of settled inseminations, not of checks.** An insemination
+is settled once it can no longer change: something on its chain came back `pregnant`, or every
+check on it is recorded and none booked another. One still carrying an open check is in
+neither half of the fraction — counting it as a failure would let a Mait improve their own
+rate by staying at home, and counting checks rather than chains would score an
+unsure-then-pregnant insemination as half a failure. Before anything settles the rate is
+`null`, not `0.0`: no rate is a platform whose first checks are not due yet, and a tile
+rendering those the same way raises a false alarm in its first ninety days.
+
+A serialized check carries **`owner_mobile`** — the member's or the non-member's, read off the
+same pair `owner_name` is read off, unmasked like every other phone number this platform serves
+(only Aadhaar is masked). It is there so a check can be rung before it is walked: the visit
+falls ninety days after the straw, and by then the animal may be at a relative's and the owner
+at market. `member_code` beside it is what the dairy's own office identifies her by, which is
+what gets read out when the call becomes "which AKANKSHA?".
+
+A serialized check carries the event's own pin — `gps_lat`, `gps_lng` and `gps_source`, read
+off the AI event, null on an event captured before GPS was mandatory. A check has no location
+of its own: the Mait records the result in the same yard, from the handset, and it is the
+insemination's pin that says which yard that is. `mpp_name` is the collection point — the
+village the round is planned by — and it is not enough to find a house with, which is the
+question an admin ringing a Mait about a dropped check is actually being asked. The village
+centre is never substituted for a missing pin: an approximate location drawn as an exact one
+is worse than no location.
+
+The same figure is on `/dashboard/summary/` under `pregnancy`, computed by the same module so
+the tile and the screen it links to cannot disagree, and overdue checks are a queue on that
+endpoint's `exceptions` as `overdue_checks`. `/ai-events/{id}/` carries the event's own chain
+as `pregnancy_checks` — detail only, never the list, which renders 25 rows at a time offline.
+
+The list response carries `due_this_week` and `overdue` alongside the page, so the Profile
+row, the screen's own headline and the list agree on one number rather than each counting for
+itself.
+
+**Overdue never leaves the list.** A check nobody did does not stop mattering, and an animal
+quietly dropped from the round is a conception rate computed over the visits that happened to
+be convenient.
+
+**The three outcomes are not symmetrical**, and what each one *does* is decided server-side:
+
+| `outcome` | What follows |
+| --- | --- |
+| `pregnant` | Sets `calving_due_on`, counted from the insemination and not from the visit — a Mait who is a fortnight late must not move a farmer's calving month with them. Stored rather than recomputed, because the gestation constants will be revised and a date already told to a farmer must not silently change |
+| `not_pregnant` | `photo_url` is **required**; the request is rejected without one. It is the outcome that costs somebody money and the one a farmer disputes. The animal is open to service the same day |
+| `unsure` | Books another check twenty-one days out, chained to this one through `rechecks` |
+
+**Idempotency** — `client_uuid` is minted on the handset when the outcome is tapped, not when
+the request goes out. A check is done in a yard with no signal as often as not, and a replay
+returns the record already written rather than refusing it: a retrying handset must not treat
+its own success as a failure and send a Mait back to the animal.
+
+---
 
 ## Operational
 
@@ -260,10 +1263,12 @@ The sequence mobile implements. Every transition is validated server-side; none 
 skipped or backdated from the client.
 
 ```
-POST   /ai-events/                      { mpp, member|non_member, animal, straw_unique_no }
-       └─ 201 { id, status: "draft" }
-GET    /semen-batches/{no}/validate/    → 200 in_stock:true  |  400 not_in_stock / already_used
-       └─ status: "straw_verified"
+POST   /ai-events/                      { mpp, member|non_member, animal, semen_breed }
+       └─ 201 { id, status: "straw_verified" } — one straw of that breed is held from the
+          Mait's stock, and nothing is deducted until completion. No number is read: doing so
+          means lifting the goblet out of the liquid nitrogen and warming every straw in it.
+          `straw_unique_no` is still accepted where a number is known without opening a
+          flask, and wins over the breed when both are sent.
 PATCH  /ai-events/{id}/photo/           multipart: photo, gps_lat, gps_lng
        └─ status: "photo_captured"
 POST   /payments/{id}/initiate/         { mode: "COD" | "ONLINE", amount }
@@ -275,5 +1280,15 @@ POST   /ai-events/{id}/complete/        Idempotency-Key: <uuid>
        └─ 200 { status: "completed" }   ← straw deducted in the same transaction
 ```
 
-`complete` is the only endpoint that mutates inventory. It fails closed: if payment is not
-`verified`, it returns `409` and the straw is untouched.
+`complete` is the Mait's own completion and the ordinary path that mutates inventory. It fails
+closed: if payment is not `verified`, it returns `409` and the straw is untouched.
+
+`office-complete` is the back-office counterpart, for a capture the Mait left stuck — the Mait's
+`complete` is barred to an admin on purpose (nobody closes an insemination they were not at), so
+this is the one narrow door the office gets. Admin only (same gate as delete: `CanDeleteAIEvent`
++ the AI-events section). It accepts only a **member** event at `photo_captured` or
+`payment_pending` whose deduction is already recorded and `verified`; a non-member (whose payment
+needs her own code) and any event without a verified payment are refused with `409`. Where it
+applies it advances `photo_captured → payment_pending` if needed, then deducts the straw and
+closes the event in one transaction — the same inventory move `complete` makes — and is written
+to the event's timeline and the audit log as an office completion.

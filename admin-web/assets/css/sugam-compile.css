@@ -1,0 +1,245 @@
+/**
+ * SUGAM Compiler. Rides uploads.css (→ portal.css) for the shared `.drops` card row and tokens;
+ * this file adds the three card colours, the compile bar, the result tiles and the action table.
+ * Laid out exactly like SAP upload: the cards sit across the top and the detail comes below.
+ */
+
+@import url('uploads.css');
+
+/* --- the three cards (reuse .drops/.drop from uploads.css, add colours + the filename meta) -- */
+.drop--rate {
+  background: var(--color-primary-wash);
+  border-color: var(--green-200);
+}
+
+/* The procurement (Sarthak) card wears the brand green, as the SAP-upload procurement card
+   does, so the two read as the same kind of data across the two pages. */
+.drop--money {
+  background: var(--green-100);
+  border-color: var(--green-300);
+}
+
+.drop--demand {
+  background: var(--color-info-wash);
+  border-color: var(--ink-100);
+}
+
+.drop__icon--rate {
+  color: var(--color-primary);
+}
+
+.drop__icon--money {
+  color: var(--color-primary);
+}
+
+.drop__icon--demand {
+  color: var(--color-info);
+}
+
+/* A chosen file turns its meta line green and ticks the icon chip, so the three cards read as
+   "done / not done" at a glance. */
+.drop.is-set .drop__meta {
+  color: var(--color-primary-dark);
+  font-weight: 600;
+}
+
+/* --- the compile bar ------------------------------------------------------------------- */
+.sugam__bar-panel {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  cursor: pointer;
+}
+
+.check__box {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--color-primary);
+  cursor: pointer;
+}
+
+.check__label {
+  font-size: var(--text-label);
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.sugam__compile {
+  margin-left: auto;
+}
+
+.sugam__compile:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.sugam__progress {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-caption);
+  color: var(--color-text-muted);
+}
+
+.sugam__spin {
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--ink-100);
+  border-top-color: var(--color-primary);
+  border-radius: 50%;
+  animation: sugam-spin 0.8s linear infinite;
+}
+
+@keyframes sugam-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* --- result: empty state --------------------------------------------------------------- */
+.sugam__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 300px;
+  padding: var(--space-6) var(--space-5);
+  text-align: center;
+  background: var(--color-surface);
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.sugam__emptyIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  margin-bottom: var(--space-3);
+  color: var(--color-text-muted);
+  background: var(--color-background);
+  border-radius: var(--radius-md);
+}
+
+.sugam__emptyIcon svg {
+  width: 28px;
+  height: 28px;
+}
+
+.sugam__emptyTitle {
+  font-family: var(--font-heading);
+  font-weight: 700;
+  font-size: var(--text-h3);
+  color: var(--color-ink);
+}
+
+.sugam__emptyBody {
+  max-width: 440px;
+  margin-top: var(--space-2);
+  font-size: var(--text-caption);
+  color: var(--color-text-muted);
+}
+
+/* --- result: summary tiles ------------------------------------------------------------- */
+.sugam__tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.tile {
+  padding: var(--space-4);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.tile--over {
+  background: var(--color-error-wash);
+  border-color: var(--color-error);
+}
+
+.tile--within {
+  background: var(--color-primary-wash);
+  border-color: var(--green-300);
+}
+
+.tile__value {
+  font-family: var(--font-heading);
+  font-weight: 700;
+  font-size: var(--text-h1);
+  line-height: 1.1;
+  color: var(--color-ink);
+}
+
+.tile--over .tile__value {
+  color: var(--color-error);
+}
+
+.tile--within .tile__value {
+  color: var(--color-primary-dark);
+}
+
+.tile__label {
+  margin-top: var(--space-1);
+  font-size: var(--text-caption);
+  color: var(--color-text-muted);
+}
+
+/* --- result: head with the Download button -------------------------------------------- */
+.sugam__resultHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  margin-bottom: var(--space-3);
+}
+
+.sugam__resultTitle {
+  font-family: var(--font-heading);
+  font-weight: 700;
+  font-size: var(--text-h2);
+  color: var(--color-ink);
+}
+
+/* --- result: the action table ---------------------------------------------------------- */
+/* The removal chips wrap inside their cell rather than forcing the table wide; the cell is
+   given room and everything else stays narrow. `.table-wrap` (from portal.css) scrolls on a
+   very small screen, so nothing ever overflows the page. */
+.sugam__removals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  max-width: 420px;
+}
+
+.chip {
+  display: inline-block;
+  padding: 1px var(--space-2);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--color-error);
+  background: var(--color-error-wash);
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+}
+
+.sugam__money {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sugam__deficit {
+  font-weight: 700;
+  color: var(--color-error);
+}

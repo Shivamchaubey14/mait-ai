@@ -78,6 +78,7 @@ export const colors = {
   warning: yolk[500],
   warningWash: yolk[50],
   error: '#E54D42',
+  errorPressed: '#C73A30',
   // Washes for notice blocks. Pale enough to carry Ink text at full contrast — the status
   // colour itself is the dot and the border, never the text.
   errorWash: '#FDECEA',
@@ -108,28 +109,57 @@ export const unsafeForTextOnLight = [colors.warning, colors.secondary];
  * registers — a bare "Quicksand" resolves to nothing and silently falls back to the system
  * font, which looks almost right and is therefore easy to miss.
  *
- * Two families only. No third face anywhere.
+ * Two families for Latin, plus one for Hindi: neither Quicksand nor Nunito Sans has
+ * Devanagari, so Hindi text would otherwise fall back to whatever the handset ships.
  */
 export const fonts = {
-  headingBold: 'Quicksand_700Bold',
-  heading: 'Quicksand_600SemiBold',
-  body: 'NunitoSans_400Regular',
-  bodyStrong: 'NunitoSans_600SemiBold',
+  // Outfit headings and Nunito body — the Distributor Management System's pairing, so the
+  // dairy's apps share one look.
+  headingBold: 'Outfit_700Bold',
+  heading: 'Outfit_600SemiBold',
+  body: 'Nunito_400Regular',
+  bodyStrong: 'Nunito_600SemiBold',
+  /** Hindi (Devanagari). `AppText` switches to it on its own. One weight only. */
+  hindi: 'TiroDevanagariHindi_400Regular',
 } as const;
+
+/**
+ * What a style becomes when the text in it is Hindi — the same treatment as the Indent app
+ * (shwetDhara_project/mobile), so the two read alike on one handset.
+ *
+ * Tiro has one weight, so the weight is dropped rather than faked. The same size as the Latin
+ * text (as in the Distributor Management System) — the old extra point pushed Hindi labels past
+ * their box and into "…". The line height rises to 1.45x so the matras above and below the line
+ * are not clipped. No letter-spacing, which breaks the headline joining
+ * the letters, and no uppercase, which Devanagari does not have.
+ */
+export function hindiTextStyle(style: { fontSize?: number; lineHeight?: number }) {
+  const size = style.fontSize ?? 14;
+  return {
+    fontFamily: fonts.hindi,
+    fontWeight: 'normal',
+    fontSize: size,
+    lineHeight: Math.max(style.lineHeight ?? 0, Math.round(size * 1.45)),
+    letterSpacing: 0,
+    textTransform: 'none',
+  } as const;
+}
 
 /**
  * Numbers, the +91 prefix and OTP digits use the heading face so they read as display
  * rather than copy.
  */
+// A step smaller than before, close to the Distributor Management System's scale: Outfit runs
+// wider than Quicksand did, and at the old sizes labels on a 360dp phone ended in "…".
 export const typography = {
-  display: { fontSize: 32, lineHeight: 40, fontFamily: fonts.headingBold },
-  h1: { fontSize: 24, lineHeight: 32, fontFamily: fonts.headingBold },
-  h2: { fontSize: 20, lineHeight: 28, fontFamily: fonts.headingBold },
-  h3: { fontSize: 17, lineHeight: 24, fontFamily: fonts.heading },
-  body: { fontSize: 15, lineHeight: 22, fontFamily: fonts.body },
-  bodyStrong: { fontSize: 15, lineHeight: 22, fontFamily: fonts.bodyStrong },
-  label: { fontSize: 13, lineHeight: 18, fontFamily: fonts.bodyStrong },
-  caption: { fontSize: 12, lineHeight: 16, fontFamily: fonts.body },
+  display: { fontSize: 28, lineHeight: 36, fontFamily: fonts.headingBold },
+  h1: { fontSize: 22, lineHeight: 30, fontFamily: fonts.headingBold },
+  h2: { fontSize: 18, lineHeight: 26, fontFamily: fonts.headingBold },
+  h3: { fontSize: 16, lineHeight: 22, fontFamily: fonts.heading },
+  body: { fontSize: 14, lineHeight: 21, fontFamily: fonts.body },
+  bodyStrong: { fontSize: 14, lineHeight: 21, fontFamily: fonts.bodyStrong },
+  label: { fontSize: 12, lineHeight: 17, fontFamily: fonts.bodyStrong },
+  caption: { fontSize: 11, lineHeight: 15, fontFamily: fonts.body },
 } as const;
 
 // --------------------------------------------------------------------------------------

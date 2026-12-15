@@ -7,47 +7,487 @@
 
 @import url('portal.css');
 
+/* This screen is one view, not a document. The photo, the pin and the trail are read together
+   while a dispute is being settled, and a page that has to be scrolled to see the trail while
+   the photo is on screen cannot be read that way. So the content column takes the window and
+   the evidence row takes whatever the topbar and the tiles leave — the photo shrinks to fit
+   rather than the page growing to hold it.
+   Scoped to this screen: only ai-event.html loads this sheet. */
+.content {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  min-height: 0;
+}
+
+/* `stretch`, not `start`: the two columns are one band of evidence and have to end on the
+   same line. Left to their natural heights the photo card ran a screen and a half past the
+   trail, so the page had a tall picture on one side and a short card marooned at the top of
+   the other. */
 .event {
   display: grid;
   grid-template-columns: 1fr 340px;
   gap: var(--space-4);
-  align-items: start;
+  align-items: stretch;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
-/* Dark, so the photo is the brightest thing on the page — which is how it gets judged. */
+/* The photo card absorbs whatever slack there is, so the column matches the trail beside it
+   in both directions — a long trail grows the photo, a short one lets the trail card stretch
+   down to meet the map. The map keeps its own height; a map that changes size with the
+   length of an audit trail is a map that is never the same size twice. */
+.event__evidence {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-height: 0;
+}
+
+/* Three panels, one grid cell. What was used and the pregnancy chain each keep their own
+   height and the trail takes the rest, because the first two are a handful of lines at most
+   and the trail is however long the event has been going.
+
+   Naming the two that stay put, rather than `:not(.panel--used)` naming the one that grows.
+   Written that way it meant "everything except the first", and adding the chain silently made
+   it two growing panels sharing the slack — which left a short list of one check padded out
+   with a hundred and fifty pixels of nothing. */
+.event__side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-height: 0;
+}
+
+.event__side > .panel--used,
+.event__side > .panel--chain,
+.event__side > .panel--owner {
+  flex: 0 0 auto;
+}
+
+/* Only the audit trail grows to take the slack. The owner card is excluded here as well as
+   named above — the :not() chain out-specifies a lone `.panel--owner` rule, so without it the
+   card would stretch to share the column with the trail. */
+.event__side > .panel:not(.panel--used):not(.panel--chain):not(.panel--owner) {
+  flex: 1 1 auto;
+}
+
+/* Blue, and the same blue the app draws this card in — a Mait and the admin looking at the
+   same event should be looking at the same card. White, it sat between two other white panels
+   and read as a footnote to them, when it is the half of the record a month-end stock count
+   actually goes missing on.
+
+   Blue is this palette's colour for a fact about the situation, which is what a sheath and a
+   pair of gloves are: not an action, not something waiting, and not something wrong. The wash
+   carries the colour and the border states it; the text stays Ink, which is the rule
+   `--color-info-wash` is written to. */
+.panel--used {
+  background: var(--color-info-wash);
+  border-color: var(--color-info);
+}
+
+/* White tile, blue glyph. On the wash an ink tile would sink into the panel behind it. */
+.used__icon {
+  background: var(--color-surface);
+  color: var(--color-info);
+}
+
+/* The office-completion panel: a yolk-washed `panel--warning`, so it reads as something still
+   waiting rather than something wrong. The note sets the stakes before the one button, and the
+   button spans the column — it is the panel's whole purpose, not one control among several. */
+.panel--action .panel__note {
+  margin: 0 0 var(--space-4);
+  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  line-height: 1.5;
+}
+.panel--action .btn {
+  width: 100%;
+}
+
+/* The rules between lines go. They were drawn for a white panel; on the wash the grey reads
+   as a cool line across a warm ground, and a tomato one is a shout between two sheaths. The
+   app's copy of this card has never had them — the padding separates the rows well enough at
+   the three or four lines this ever runs to. */
+.panel--used .used__row {
+  border-bottom: 0;
+}
+
+.used {
+  list-style: none;
+  margin: 0;
+  padding: 0 var(--space-2) var(--space-2);
+}
+
+.used__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.used__row:last-child {
+  border-bottom: 0;
+}
+
+.used__name {
+  color: var(--color-ink);
+  font-weight: 600;
+}
+
+.used__meta {
+  display: block;
+  font-size: var(--text-caption);
+  font-weight: 400;
+  color: var(--color-text-muted);
+}
+
+.used__qty {
+  font-variant-numeric: tabular-nums;
+  color: var(--color-ink);
+  white-space: nowrap;
+}
+
+/* Nothing recorded is a fact about the event, not an empty state to apologise for: every
+   capture before this was built said nothing about its sheaths. */
+.used__none {
+  padding: var(--space-2) 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+}
+
+/* The panel's own bottom margin would add to the column height and put the two columns back
+   out of step by exactly one space unit. The grid gap spaces this row.
+   A flex column so the head stays put and only the steps scroll — five entries fit without
+   scrolling at all, which is the case this screen is read in; forty is the dispute that needs
+   it, and there the head has to stay visible. */
+.event > .panel,
+.event__side > .panel {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 0;
+  min-height: 0;
+}
+
+/* --- farmer & animal --------------------------------------------------------------------
+   Who the event was for and the animal it was on. Reference rather than a verdict, so it is a
+   plain card kept to its content — the sizing rule that keeps it from growing sits with the
+   other two fixed panels near the top of this file. */
+
+/* White tile, muted glyph: a quieter head than the blue "what was used" beside it. */
+.owner__icon {
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+}
+
+.facts {
+  margin: 0;
+}
+
+.facts__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.facts__row:last-child {
+  border-bottom: 0;
+}
+
+/* The label, quiet and in small caps — the value beside it is what gets read. */
+.facts__key {
+  flex: none;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+.facts__val {
+  margin: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+  color: var(--color-ink);
+}
+
+/* "Not recorded" is a fact about the event, not an apology: a member often has no Aadhaar on
+   file here, and that is normal rather than missing data. */
+.facts__none {
+  color: var(--color-text-muted);
+  font-style: italic;
+}
+
+/* A small rider on a value — the relation on a name, "card on file" on an Aadhaar. */
+.facts__tag {
+  display: inline-block;
+  margin-left: var(--space-2);
+  padding: 0 var(--space-2);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--color-primary-dark);
+  background: var(--color-primary-wash);
+  border-radius: var(--radius-pill);
+}
+
+/* --- the evidence cards ------------------------------------------------------------------
+   The card is `.panel`'s construction — white surface, one border, the same radius — so the
+   evidence column reads as the rest of the portal. The dark well is inside it rather than
+   around it: the photo is still the brightest thing on the screen, which is how it gets
+   judged, but a page whose left-hand column is two black slabs reads as two things that
+   failed to load, which is how this one was reported. */
 .proof {
   display: flex;
-  align-items: center;
-  justify-content: center;
+  flex-direction: column;
+  padding: var(--space-3);
+  margin: 0;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-card);
+}
+
+/* Grid rather than flex, and this is the whole fix.
+
+   Flex sizes a child on the main axis and caps it on the cross axis independently, so a
+   3000px handset photo came out shrunk one way and clamped the other — the well ended up
+   whatever shape the leftover viewport height happened to be, and the picture sat letterboxed
+   in the middle of it. On a wide short window that is a slit with a stamp-sized photo in it;
+   on a narrow one it is a 260px strip with a portrait photo reduced to a sliver. Which is the
+   same bug reported two ways: the image looked wrong at some sizes and fine at others.
+
+   Grid with `place-items: center` sizes the box to the *picture*, bounded. The photo keeps
+   its own proportions at every window size and the well stops being a shape nobody chose. */
+.proof__frame {
+  display: grid;
+  place-items: center;
   min-height: 190px;
   padding: var(--space-4);
-  margin: 0 0 var(--space-4);
   background: var(--ink-700);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   overflow: hidden;
 }
 
-.proof__image {
-  max-width: 100%;
-  border-radius: var(--radius-sm);
+/* Shrink to fit the column, never stretch to fill it. It used to take the slack so the two
+   columns ended level; that is what made the well an arbitrary shape. The photo is a preview
+   now — the full picture is one click away — so a tidy edge is not worth a distorted one. */
+.proof--photo {
+  /* Never below its own content. `min-height: 0` was letting the column squash this card to
+     166px while it held 320px of photo and caption — the caption ended up 71px *below* the
+     card it belongs to. A flex item's automatic minimum size is exactly the protection wanted
+     here, so the rule to write is no rule at all. */
+  flex: 0 0 auto;
 }
 
-.proof__caption {
+/* The bound lives here, on the picture, and it is in viewport units for a reason.
+
+   `max-height: 100%` on the image did nothing: a percentage resolves against the parent's
+   *definite* height, and the well has none — a `max-height` is a cap, not a height. So the
+   image took its natural size. A 973px handset photo then sat inside a 364px card, hidden by
+   the well's `overflow` and therefore invisible in a screenshot, while its box ran 600px past
+   the card: over the map below, which is why a click on the photo landed on the map's link,
+   and shoving the caption clean out of the bottom of the card.
+
+   A viewport unit is definite, so this actually binds. Sized to leave room for the map card
+   underneath at the shortest window the two-column layout is used at. */
+.proof__image {
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: min(40vh, 420px);
+  object-fit: contain;
+  cursor: zoom-in;
+}
+
+/* No photo, or a photo that would not load. Stated in words with a glyph, rather than left to
+   the browser's broken-image icon — which says "this portal is broken" when the truth is
+   usually "this event has not got that far yet". */
+.proof__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--ink-200);
+}
+
+.proof__empty-icon svg {
+  width: 30px;
+  height: 30px;
+  opacity: 0.7;
+}
+
+.proof__empty-text {
   font-family: var(--font-heading);
   font-size: var(--text-label);
-  color: var(--ink-200);
   text-align: center;
 }
 
-.proof--map {
-  min-height: 130px;
+/* The stamp under the evidence. Caption type in muted ink, the same line the tiles and the
+   topbar meta are set in — it is a note about the picture, not a heading over it. */
+.proof__caption {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  flex: none;
+  padding: var(--space-3) var(--space-2) var(--space-1);
+  font-size: var(--text-caption);
+  color: var(--color-text-muted);
+  text-align: center;
 }
 
-/* --- audit trail ---------------------------------------------------------------------- */
+/* --- the map -------------------------------------------------------------------------------
+   A light well, not a dark one: a map is a light thing. Dashed and tinted is what an event
+   with no GPS is left with — a card waiting for a location rather than one that failed to
+   draw a map.
+
+   Fixed, and the photo above takes the slack. The map is a frame onto a place, so it wants a
+   consistent size; the photo is the thing being examined, so it is what should get the room
+   a taller window offers. */
+.proof__frame--map {
+  flex: none;
+  height: 200px;
+  background: var(--ink-50);
+  border: 1px dashed var(--color-border);
+}
+
+/* With a map in it the well is a frame, not a placeholder: no padding insetting the tiles, a
+   solid edge, and the dashes gone — those said "waiting for a map". Positioned, because the
+   link that opens the real map is laid over it. */
+.proof__frame--live {
+  position: relative;
+  padding: 0;
+  border-style: solid;
+}
+
+.map__embed {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+}
+
+/* The whole map is the link. It has to be an overlay rather than a handler on the frame: the
+   embed is another origin, and a click that lands inside it is that document's, not ours. */
+.map__open {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  padding: var(--space-2);
+}
+
+.map__open:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
+
+/* Says the card goes somewhere. Faint until it is pointed at, so the map stays the thing being
+   looked at — a permanent button over a 200px map is mostly button. */
+.map__hint {
+  padding: 2px var(--space-3);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--color-ink);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  box-shadow: var(--shadow-card);
+  opacity: 0;
+}
+
+.map__open:hover .map__hint,
+.map__open:focus-visible .map__hint {
+  opacity: 1;
+}
+
+.map__pin {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+/* The same white chip the tiles and notices carry their glyph in, in the red the map's own
+   marker is drawn in — so the card with no location reads as the same kind of thing as the
+   card with one. */
+.map__pin-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border-radius: var(--radius-sm);
+  color: var(--color-error);
+  background: var(--color-surface);
+}
+
+.map__pin-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.map__coords {
+  font-family: var(--font-heading);
+  font-weight: 600;
+  font-size: var(--text-label);
+  color: var(--color-ink);
+}
+
+/* --- the summary tiles ---------------------------------------------------------------------
+   Two of the four hold something that is not a quantity, and the tile's 32px display face is
+   sized for a quantity. A straw number set in it wrapped across two lines and pushed the row
+   out of alignment with the dashboard's. */
+.tile__value--code {
+  font-size: var(--text-h2);
+  overflow-wrap: anywhere;
+}
+
+/* The status tile states a state, and the portal already has a component for that word — the
+   pill from the events table. Setting it in display type instead would read as a figure. The
+   line keeps the tile's height so the row stays level. */
+.tile__value--pill {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: calc(var(--text-display) * var(--leading-tight));
+}
+
+/* White, the way the tile's own icon chip is — the card carries the wash, the chip carries
+   the word, the word keeps its colour. Every pill tone is drawn on the same wash as the tile
+   tone that goes with it, so `pill--info` on `tile--info` was the right words in the right
+   colour with no pill visible around them at all. */
+.tile__value--pill .pill {
+  padding: var(--space-1) var(--space-4);
+  font-size: var(--text-body);
+  background: var(--color-surface);
+}
+
+/* --- audit trail ----------------------------------------------------------------------
+   `.panel__icon` is a white chip, which is invisible on a white panel — on the dashboard it
+   always sits on a tinted one. Tinted here so the glyph reads as a chip rather than as a
+   stray mark beside the heading. */
+.trail__icon {
+  background: var(--ink-50);
+}
+
+/* The left padding is what keeps the timeline inside the box that clips it. Each step's dot
+   is drawn 7px to the left of the list's own edge, and `overflow-y: auto` makes this a scroll
+   container — which clips on both axes, not just the one named. Without the padding every dot
+   was sliced in half down its centre line and the rail behind it cut off with it. */
 .trail {
   list-style: none;
-  padding: 0;
+  padding: 0 0 0 var(--space-2);
   margin: 0;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .trail__step {
@@ -91,8 +531,116 @@
   color: var(--color-text-muted);
 }
 
+/* Below this the columns stack, and two full-width cards plus a trail cannot be made to fit a
+   window however hard the layout tries — so the page goes back to being a page and scrolls,
+   rather than squeezing the photo down to a strip to honour a rule that no longer helps. */
+/* Below this the two-column, no-scroll layout stops being honest: a photo, a map and an audit
+   trail cannot share 460px of column without the photo shrinking to something nobody can
+   identify an ear tag in. Short windows get the stacked layout and an ordinary scrollbar
+   instead — 620px was the old threshold and a 1280x720 laptop, which is most of them, fell
+   just the wrong side of it. */
+@media (max-width: 1100px), (max-height: 800px) {
+  .content {
+    display: block;
+    height: auto;
+  }
+
+  .event {
+    min-height: 0;
+  }
+
+  /* Taller floor on a stacked layout, where the photo has the full width to itself. The
+     ceiling above still stops it running away. */
+  .proof__frame {
+    min-height: 260px;
+  }
+
+  .trail {
+    overflow-y: visible;
+  }
+}
+
 @media (max-width: 1100px) {
   .event {
     grid-template-columns: 1fr;
   }
+}
+
+/* ---------------------------------------------------------------------------------------
+   The photo, full size
+   --------------------------------------------------------------------------------------- */
+
+/* --- did it take -----------------------------------------------------------------------
+ * The pregnancy chain, in the side column under "What was used".
+ *
+ * A list rather than the audit trail's timeline: the trail is one event moving through its
+ * own states, where a connecting rule reads as progress. This is a *sequence of visits*, one
+ * of which may never happen, and drawing a spine down it would promise the last one is
+ * already booked when the whole question is whether anybody walks it.
+ */
+.chain__icon {
+  background: var(--color-surface);
+  color: var(--color-primary-dark);
+}
+
+.chain {
+  list-style: none;
+  margin: 0;
+  padding: 0 var(--space-3) var(--space-3);
+}
+
+.chain__step {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+}
+
+/* An open check is the row that has not happened yet, so it is the one the eye should land
+   on — held apart with a rule rather than a tint, which at this size would read as a
+   selected row. */
+.chain__step--open {
+  border-top: 1px dashed var(--color-border);
+}
+
+.chain__step--late {
+  border-top-color: var(--yolk-300);
+}
+
+.chain__badge {
+  flex: none;
+}
+
+.chain__body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.chain__meta {
+  font-size: var(--text-caption);
+  color: var(--color-text-muted);
+}
+
+/* The one line on this panel a farmer has already been told. Inked rather than muted: it is
+   a commitment, not a timestamp. */
+.chain__calving {
+  font-size: var(--text-label);
+  font-weight: 600;
+  color: var(--color-ink);
+}
+
+.chain__note {
+  font-size: var(--text-caption);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+/* Not an empty state to apologise for: an insemination whose check is not due is the normal
+   case for the first ninety days of its life. */
+.chain__none {
+  padding: var(--space-2) 0;
+  font-size: var(--text-caption);
+  color: var(--color-text-muted);
 }

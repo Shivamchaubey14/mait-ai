@@ -1,0 +1,691 @@
+/**
+ * Store setup (W21).
+ *
+ * Almost all of it is the Zones screen's — the tiles, the table, the editor and the BMC/MCC
+ * picker — because the two screens do the same job in the operator's head: draw a line around
+ * some chilling centres. What this adds is the keeper list, the one thing a zone does not
+ * have: people who sign in and act on what the line encloses.
+ */
+
+@import url('zones.css');
+
+/* --- keepers, in the editor ----------------------------------------------------------------
+   A short list of people, each with a way off it. A table would be furniture for two rows. */
+.keepers {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  list-style: none;
+}
+
+.keeper {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.keeper__who {
+  flex: 1;
+  min-width: 0;
+}
+
+.keeper__name {
+  margin: 0;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.keeper__meta {
+  margin: 0;
+  font-size: var(--text-caption);
+  color: var(--color-text-muted);
+}
+
+/* A keeper taken off the store stays listed, greyed: the audit trail names them, and an
+   account that simply vanished from the list would read as never having existed. */
+.keeper.is-off {
+  background: var(--color-background);
+  border-style: dashed;
+}
+
+.keeper.is-off .keeper__name {
+  color: var(--color-text-muted);
+}
+
+.keeper-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.keeper-add .input {
+  flex: 1 1 180px;
+  max-width: 260px;
+}
+
+/* --- the list card --------------------------------------------------------------------------
+   Tinted, with the rows as paper on top of it. The shelf cell is a small table in its own
+   right, and on a white card its figures sat on the same white as everything around them —
+   nothing said where one store's shelf stopped and the next began. */
+.stores-panel .table tbody tr:not(.is-blocked) {
+  background: rgb(255 255 255 / 70%);
+}
+
+.stores-panel .table tbody tr:not(.is-blocked):hover {
+  background: var(--color-surface);
+}
+
+/* --- the shelf, in the table ---------------------------------------------------------------
+   One chip per item: the name, then its count on a darker cap. Wraps rather than stacking —
+   a row per item made a four-item store three times as tall as an empty one, and a table
+   whose rows are all different heights is read as a list of cards, not a table. */
+.shelf {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  max-width: 260px;
+}
+
+/* Slate on pale blue, not green. The BMC/MCC column two cells to the left is already a run of
+   green chips, and in the same colour the two columns read as one list of the same kind of
+   thing — which they are not: one is a place, this is a count. */
+.shelf__chip {
+  display: inline-flex;
+  align-items: stretch;
+  overflow: hidden;
+  font-size: var(--text-caption);
+  background: var(--color-info-wash);
+  border-radius: var(--radius-pill);
+}
+
+.shelf__item {
+  padding: 2px var(--space-2);
+  color: var(--ink-500);
+}
+
+/* The cap. Darker than the name beside it so the figure is what the eye lands on — the names
+   are read once, the counts are what an operator is actually here for. */
+.shelf__qty {
+  padding: 2px var(--space-2);
+  font-family: var(--font-heading);
+  font-weight: 600;
+  color: var(--color-surface);
+  background: var(--ink-500);
+}
+
+/* An item the store carries and has none of. Amber, the same "waiting on somebody" tone the
+   rest of the product uses — not red, because a nil count is not a fault. Ink on the cap:
+   yolk cannot carry white text (see tokens.css). */
+.shelf__chip--nil {
+  background: var(--color-secondary-wash);
+}
+
+.shelf__chip--nil .shelf__item {
+  color: var(--color-secondary-pressed);
+}
+
+.shelf__chip--nil .shelf__qty {
+  color: var(--color-ink);
+  background: var(--color-secondary);
+}
+
+/* --- the shelf chips, by kind ------------------------------------------------------------------
+   Each chip in its kind's colour, so a row's shelf is read by kind before it is read by name:
+   blue straws, green consumables, yolk equipment — the same three the zonal app draws. */
+.shelf__chip--consumable {
+  background: var(--color-primary-wash);
+}
+
+.shelf__chip--consumable .shelf__item {
+  color: var(--color-primary-dark);
+}
+
+.shelf__chip--consumable .shelf__qty {
+  background: var(--color-primary-dark);
+}
+
+.shelf__chip--asset {
+  background: var(--color-secondary-wash);
+}
+
+.shelf__chip--asset .shelf__item {
+  color: var(--yolk-800);
+}
+
+.shelf__chip--asset .shelf__qty {
+  color: var(--color-ink);
+  background: var(--color-secondary);
+}
+
+/* Stock beside Edit in the row: two actions, one line. */
+.table__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+/* =============================================================================================
+   The stock panel
+   A store's shelf on the left in its three kinds, and the change on the right as four short
+   steps. Green-washed, because this panel is about stock arriving — the store editor above it
+   keeps its blue, and the two are never open together.
+   ============================================================================================= */
+.stock-editor {
+  background: var(--color-primary-wash);
+  border-color: var(--green-200);
+}
+
+.stock-editor .editor__head {
+  border-bottom-color: var(--green-200);
+}
+
+.stock-editor__mark {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  flex: none;
+  border-radius: var(--radius-md);
+  color: var(--color-surface);
+  background: var(--color-primary);
+}
+
+.stock-editor__mark svg {
+  width: 22px;
+  height: 22px;
+}
+
+.stock-editor .editor__head > .btn {
+  margin-left: auto;
+}
+
+.stock-editor__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-5);
+  align-items: start;
+}
+
+/* Side by side only where both halves get room: the sidebar takes a quarter of a laptop
+   screen, and at 1024px two columns left the form 330px to fit three kinds across. */
+@media (max-width: 1200px) {
+  .stock-editor__grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* --- the shelf ------------------------------------------------------------------------------ */
+.stock-shelf {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.stock-shelf__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.stock-shelf__title {
+  font-family: var(--font-heading);
+  font-size: var(--text-h3);
+  color: var(--color-text);
+}
+
+.stock-shelf__key {
+  display: flex;
+  gap: var(--space-3);
+}
+
+.stock-key {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-caption);
+  color: var(--color-text-muted);
+}
+
+.stock-key::before {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.stock-key--free::before {
+  background: var(--color-primary);
+}
+
+.stock-key--packed::before {
+  background: var(--color-secondary);
+}
+
+/* One group per kind: a wash and a border in its colour, its glyph on a solid chip. */
+.shelf-group {
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+}
+
+.shelf-group--info {
+  background: var(--color-info-wash);
+  border-color: var(--color-info);
+}
+
+.shelf-group--good {
+  background: var(--green-100);
+  border-color: var(--green-300);
+}
+
+.shelf-group--warn {
+  background: var(--color-secondary-wash);
+  border-color: var(--yolk-300);
+}
+
+.shelf-group__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.shelf-group__icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: var(--radius-sm);
+  color: var(--color-surface);
+}
+
+.shelf-group__icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.shelf-group--info .shelf-group__icon {
+  background: var(--color-info);
+}
+
+.shelf-group--good .shelf-group__icon {
+  background: var(--color-primary);
+}
+
+.shelf-group--warn .shelf-group__icon {
+  color: var(--color-ink);
+  background: var(--color-secondary);
+}
+
+.shelf-group__title {
+  font-family: var(--font-heading);
+  font-size: var(--text-body);
+  font-weight: 700;
+  color: var(--color-text);
+}
+
+.shelf-group__count {
+  margin-left: auto;
+  font-size: var(--text-caption);
+  color: var(--color-text-muted);
+}
+
+.shelf-group__lines {
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A line is paper on the group's wash: name and split on the left, the count, then Correct. */
+.shelf-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.shelf-line__who {
+  flex: 1;
+  min-width: 0;
+}
+
+.shelf-line__name {
+  margin: 0;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.shelf-line__meta {
+  margin: 0;
+  font-size: var(--text-caption);
+  color: var(--color-text-muted);
+}
+
+.shelf-line__free {
+  font-weight: 600;
+  color: var(--color-primary-dark);
+}
+
+.shelf-line__packed {
+  font-weight: 600;
+  color: var(--yolk-800);
+}
+
+/* Free as green over a yolk track: the yolk left showing is what is packed for a Mait. */
+.shelf-line__bar {
+  display: block;
+  height: 6px;
+  margin-top: var(--space-1);
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--color-secondary);
+}
+
+.shelf-line__fill {
+  display: block;
+  height: 100%;
+  background: var(--color-primary);
+}
+
+.shelf-line__qty {
+  min-width: 48px;
+  font-family: var(--font-heading);
+  font-size: var(--text-h2);
+  font-weight: 700;
+  text-align: right;
+  color: var(--color-text);
+}
+
+.shelf-line--nil .shelf-line__qty {
+  color: var(--color-error);
+}
+
+.shelf-line__fix {
+  min-height: 30px;
+  padding: 0 var(--space-3);
+  font-size: var(--text-caption);
+}
+
+/* --- the change ----------------------------------------------------------------------------- */
+.stock-form {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--green-200);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+
+/* Each step numbered on a green disc, so four questions read as one short path. */
+.stock-form__step {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--text-label);
+  font-weight: 700;
+  color: var(--color-text);
+}
+
+.stock-form__step--quiet {
+  font-weight: 600;
+}
+
+.stock-form__num {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  font-family: var(--font-heading);
+  font-size: var(--text-caption);
+  color: var(--color-surface);
+  background: var(--color-primary);
+  border-radius: 50%;
+}
+
+.stock-form__pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-3);
+}
+
+@media (max-width: 560px) {
+  .stock-form__pair {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Two answers to "what are you doing", as two cards: green adds, yolk corrects. */
+.stock-modes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: var(--space-2);
+}
+
+.stock-mode {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1.5px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background);
+  cursor: pointer;
+}
+
+.stock-mode input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.stock-mode__icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: 50%;
+  color: var(--color-text-muted);
+  background: var(--color-surface);
+}
+
+.stock-mode__icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.stock-mode__text {
+  display: grid;
+  min-width: 0;
+}
+
+.stock-mode__name {
+  font-weight: 700;
+  color: var(--color-text);
+}
+
+.stock-mode__hint {
+  font-size: var(--text-caption);
+  color: var(--color-text-muted);
+}
+
+.stock-mode:has(input:focus-visible) {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.stock-mode--receive.is-on {
+  border-color: var(--color-primary);
+  background: var(--color-primary-wash);
+}
+
+.stock-mode--receive.is-on .stock-mode__icon {
+  color: var(--color-surface);
+  background: var(--color-primary);
+}
+
+.stock-mode--count.is-on {
+  border-color: var(--color-secondary);
+  background: var(--color-secondary-wash);
+}
+
+.stock-mode--count.is-on .stock-mode__icon {
+  color: var(--color-ink);
+  background: var(--color-secondary);
+}
+
+/* The three kinds, as three buttons in their own colours; the chosen one fills solid. */
+.stock-kinds {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: var(--space-2);
+}
+
+.stock-kind {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 42px;
+  padding: 0 var(--space-3);
+  font-family: var(--font-body);
+  font-size: var(--text-label);
+  font-weight: 700;
+  border: 1.5px solid;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.stock-kind__icon svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+
+.stock-kind__count {
+  margin-left: auto;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  opacity: 0.8;
+}
+
+.stock-kind--info {
+  color: var(--color-info);
+  background: var(--color-info-wash);
+  border-color: var(--color-info);
+}
+
+.stock-kind--good {
+  color: var(--color-primary-dark);
+  background: var(--color-primary-wash);
+  border-color: var(--color-primary);
+}
+
+.stock-kind--warn {
+  color: var(--yolk-800);
+  background: var(--color-secondary-wash);
+  border-color: var(--color-secondary);
+}
+
+.stock-kind--info.is-on {
+  color: var(--color-surface);
+  background: var(--color-info);
+}
+
+.stock-kind--good.is-on {
+  color: var(--color-surface);
+  background: var(--color-primary);
+}
+
+/* Ink on yolk, never white — yolk fails contrast under white text (see tokens.css). */
+.stock-kind--warn.is-on {
+  color: var(--color-ink);
+  background: var(--color-secondary);
+}
+
+.stock-kind[disabled] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* The number, with a step either side for the one-more-one-fewer a count usually is. */
+.stock-qty {
+  display: flex;
+  align-items: stretch;
+}
+
+.stock-qty__input {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-heading);
+  font-size: var(--text-h3);
+  font-weight: 700;
+  text-align: center;
+  border-radius: 0;
+}
+
+.stock-qty__step {
+  width: 40px;
+  font-size: var(--text-h3);
+  font-weight: 700;
+  color: var(--color-primary-dark);
+  background: var(--color-primary-wash);
+  border: 1px solid var(--color-border);
+  cursor: pointer;
+}
+
+.stock-qty__step:first-child {
+  border-right: 0;
+  border-radius: var(--radius-md) 0 0 var(--radius-md);
+}
+
+.stock-qty__step:last-child {
+  border-left: 0;
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+}
+
+.stock-qty__step:hover {
+  background: var(--green-100);
+}
+
+/* What saving will do: green for a delivery, yolk for a correction, red for a refusal. */
+.stock-preview {
+  padding: var(--space-3);
+  font-size: var(--text-label);
+  color: var(--color-text);
+  background: var(--color-background);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.stock-preview--good {
+  background: var(--color-primary-wash);
+  border-color: var(--color-primary);
+}
+
+.stock-preview--warn {
+  background: var(--color-secondary-wash);
+  border-color: var(--color-secondary);
+}
+
+.stock-preview--bad {
+  color: var(--color-error);
+  background: var(--color-error-wash);
+  border-color: var(--color-error);
+}
+
+.stock-preview--quiet {
+  color: var(--color-text-muted);
+}

@@ -6,7 +6,8 @@
     <title>Members · Mait AI Admin</title>
     <meta name="robots" content="noindex, nofollow" />
     <link rel="icon" href="assets/favicon.png" />
-    <link rel="stylesheet" href="assets/css/portal.css" />
+    <!-- members.css pulls in portal.css. -->
+    <link rel="stylesheet" href="assets/css/members.css" />
   </head>
 
   <body>
@@ -30,10 +31,24 @@
         <div class="notice">
           <span class="notice__icon" aria-hidden="true"></span>
           <div>
-            <p class="notice__title">Personal data is masked for everyone below Admin</p>
+            <p class="notice__title">Aadhaar is masked until you ask for it</p>
             <p class="notice__body">
-              Aadhaar and bank details are never returned in full from this screen. Every unmask is
-              logged against your account.
+              Only Admins see the Aadhaar column. <strong>Show</strong> opens one member's full
+              number so you can check a caller is who they say they are; it masks itself again after
+              30 seconds, and every view is logged against your account.
+            </p>
+          </div>
+        </div>
+
+        <!-- The rule for the one field an Admin can change here, said where the button is. -->
+        <div class="notice notice--good">
+          <span class="notice__icon" aria-hidden="true"></span>
+          <div>
+            <p class="notice__title">Only an Admin can change a member's mobile number</p>
+            <p class="notice__body">
+              It is the number payment and verification codes go to. A number the office sets is
+              marked <strong>Office</strong> and is kept when the member master is uploaded again —
+              SAP never takes it back. Every change is logged with who, when and why.
             </p>
           </div>
         </div>
@@ -43,14 +58,87 @@
             class="input filters__search"
             id="search"
             type="search"
-            placeholder="Search name, member code or mobile"
-            aria-label="Search name, member code or mobile"
+            placeholder="Search name, member code, SAP vendor or mobile"
+            aria-label="Search name, member code, SAP vendor or mobile"
           />
-          <select class="select" id="filter-mpp" aria-label="MPP">
-            <option value="">All MPPs</option>
-          </select>
+          <!-- The MPP filter, as a type-to-search box rather than a plain menu. There are
+               thousands of collection points and the API caps a page at 500, so a dropdown that
+               only ever held the first slice could never reach most of them. This queries the
+               directory as you type, by name or by MPP code (`mpp_code`, `mpp_name`), and writes
+               the chosen code into the same `state.mppCode` the list filters on. A div rather
+               than a <select>, so controls.js leaves it alone — the search lives inside it. -->
+          <div class="mpp-combo" id="mpp-combo">
+            <button
+              class="input mpp-combo__button"
+              id="mpp-combo-button"
+              type="button"
+              aria-haspopup="listbox"
+              aria-expanded="false"
+              aria-label="Filter by MPP"
+            >
+              <svg
+                class="mpp-combo__lead"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M3 7l9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4M12 11v10" />
+              </svg>
+              <span class="mpp-combo__value" id="mpp-combo-value">All MPPs</span>
+              <svg
+                class="mpp-combo__chevron"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M6 9l6 6 6-6" />
+              </svg>
+            </button>
+            <div class="mpp-combo__panel" id="mpp-combo-panel" hidden>
+              <div class="mpp-combo__search">
+                <svg
+                  class="mpp-combo__search-icon"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14M20 20l-4-4" />
+                </svg>
+                <input
+                  class="input mpp-combo__input"
+                  id="mpp-combo-input"
+                  type="search"
+                  autocomplete="off"
+                  placeholder="Search name or MPP code"
+                  aria-label="Search MPPs by name or code"
+                  aria-controls="mpp-combo-menu"
+                />
+              </div>
+              <div
+                class="mpp-combo__menu"
+                id="mpp-combo-menu"
+                role="listbox"
+                aria-label="MPPs"
+              ></div>
+            </div>
+          </div>
           <button class="chip" id="filter-no-mobile" type="button" aria-pressed="false">
             No mobile
+          </button>
+          <button class="chip" id="filter-office" type="button" aria-pressed="false">
+            Set by the office
           </button>
         </section>
 
@@ -62,13 +150,39 @@
                   <th scope="col">Member</th>
                   <th scope="col">Code</th>
                   <th scope="col">MPP</th>
+                  <th scope="col" class="aadhaar-col" hidden>Aadhaar</th>
                   <th scope="col">Mobile</th>
                   <th scope="col">Status</th>
+                  <th scope="col" class="table__action">Action</th>
                 </tr>
               </thead>
-              <tbody id="rows">
-                <tr>
-                  <td class="table__empty" colspan="5">Loading…</td>
+              <tbody id="rows" aria-busy="true">
+                <tr class="skeleton-row" aria-hidden="true">
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                </tr>
+                <tr class="skeleton-row" aria-hidden="true">
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                </tr>
+                <tr class="skeleton-row" aria-hidden="true">
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
                 </tr>
               </tbody>
             </table>
@@ -80,11 +194,120 @@
       </main>
     </div>
 
+    <!-- Changing a member's number. A `<dialog>`, like the portal's other modals: Escape closes
+         it, focus stays inside it, and the page behind is inert. -->
+    <dialog class="phone" id="phone" aria-labelledby="phone-title" tabindex="-1">
+      <form class="phone__form" id="phone-form" method="dialog" novalidate>
+        <div class="phone__head">
+          <span class="phone__mark" aria-hidden="true">
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path
+                d="M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM11 18h2"
+              />
+            </svg>
+          </span>
+          <div class="phone__who">
+            <h2 class="phone__title" id="phone-title">Change mobile number</h2>
+            <p class="phone__meta" id="phone-meta">—</p>
+          </div>
+          <button class="btn phone__close" id="phone-close" type="button" aria-label="Close">
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              aria-hidden="true"
+            >
+              <path d="M18 6 6 18M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="phone__body">
+          <!-- What is on file now, and where it came from. -->
+          <div class="phone__now">
+            <span class="phone__label">On file now</span>
+            <span class="phone__current" id="phone-current">—</span>
+            <span id="phone-source"></span>
+          </div>
+
+          <div class="phone__field">
+            <label class="phone__label" for="phone-new">
+              <span class="phone__num" aria-hidden="true">1</span>The new number
+            </label>
+            <div class="phone__input">
+              <span class="phone__prefix" aria-hidden="true">+91</span>
+              <input
+                class="input"
+                id="phone-new"
+                type="tel"
+                inputmode="numeric"
+                autocomplete="off"
+                maxlength="16"
+                placeholder="98123 45678"
+              />
+            </div>
+            <p class="field__hint" id="phone-new-hint">10 digits, starting with 6, 7, 8 or 9</p>
+          </div>
+
+          <div class="phone__field">
+            <label class="phone__label" for="phone-reason">
+              <span class="phone__num" aria-hidden="true">2</span>Why it is changing
+            </label>
+            <div class="phone__reasons" id="phone-reasons">
+              <button class="chip" type="button" data-reason="The member rang the office">
+                Member rang the office
+              </button>
+              <button class="chip" type="button" data-reason="The Mait confirmed it at the MPP">
+                Mait confirmed it
+              </button>
+              <button class="chip" type="button" data-reason="SAP had the wrong number">
+                SAP had it wrong
+              </button>
+            </div>
+            <textarea
+              class="input phone__reason"
+              id="phone-reason"
+              rows="2"
+              maxlength="255"
+              placeholder="Say why — it is kept in the audit log"
+            ></textarea>
+          </div>
+
+          <!-- What saving will do, before it is done. -->
+          <div class="phone__preview" id="phone-preview" aria-live="polite"></div>
+
+          <div class="phone__history">
+            <p class="phone__label">Changes by the office</p>
+            <ul class="phone__changes" id="phone-history">
+              <li class="phone__empty">Loading…</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="phone__foot">
+          <button class="btn btn--primary" id="phone-save" type="submit" disabled>
+            Save the number
+          </button>
+          <button class="btn" id="phone-cancel" type="button">Cancel</button>
+          <p class="field__hint" id="phone-status"></p>
+        </div>
+      </form>
+    </dialog>
+
     <script src="assets/vendor/jquery-3.7.1.min.js"></script>
-    <script src="assets/js/api.js"></script>
+    <script src="assets/js/api.js?v=20261028"></script>
     <script src="assets/js/ui.js"></script>
     <script src="assets/js/controls.js"></script>
     <script src="assets/js/shell.js"></script>
-    <script src="assets/js/members.js"></script>
+    <script src="assets/js/members.js?v=20261028"></script>
   </body>
 </html>

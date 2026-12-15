@@ -3,17 +3,14 @@
     "name": "Mait AI",
     "slug": "mait-ai",
     "scheme": "maitai",
-    "version": "0.1.0",
+    "version": "0.3.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "primaryColor": "#3BB77E",
     "icon": "./assets/icon.png",
-    "splash": {
-      "image": "./assets/splash.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#3BB77E"
-    },
-    "assetBundlePatterns": ["**/*"],
+    "assetBundlePatterns": [
+      "**/*"
+    ],
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "in.Shwetdhara.maitai"
@@ -22,21 +19,55 @@
       "package": "in.Shwetdhara.maitai",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#3BB77E"
+        "backgroundColor": "#FFFFFF"
       },
-      "permissions": ["CAMERA", "ACCESS_FINE_LOCATION"]
+      "permissions": [
+        "CAMERA",
+        "ACCESS_FINE_LOCATION"
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "minSdkVersion": 24,
+            "buildArchs": [
+              "arm64-v8a",
+              "armeabi-v7a"
+            ],
+            "enableMinifyInReleaseBuilds": true,
+            "enableShrinkResourcesInReleaseBuilds": true,
+            "enablePngCrunchInReleaseBuilds": false
+          }
+        }
+      ],
       "expo-secure-store",
+      "expo-background-task",
       "expo-font",
+      "expo-status-bar",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash.png",
+          "resizeMode": "contain",
+          "backgroundColor": "#253D4E"
+        }
+      ],
       [
         "expo-camera",
         {
-          "cameraPermission": "Mait AI uses the camera to photograph the animal as proof of the insemination.",
+          "cameraPermission": "Mait AI uses the camera to photograph the animal as proof of the insemination, and to photograph a non-member's Aadhaar card when she is registered.",
           "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Mait AI can take the proof photo from your gallery when the camera cannot be used. The record says which photos were chosen rather than taken."
         }
       ],
       [
@@ -44,10 +75,21 @@
         {
           "locationAlwaysAndWhenInUsePermission": "Mait AI stamps the AI photo with where it was taken, so the event can be tied to the right village."
         }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#3BB77E"
+        }
       ]
     ],
     "extra": {
-      "apiUrl": "http://127.0.0.1:8000/api/v1"
-    }
+      "apiUrl": "http://127.0.0.1:8000/api/v1",
+      "itSupportPhone": "",
+      "eas": {
+        "projectId": "77b3f3ab-5b47-4489-a134-2b1d732277a6"
+      }
+    },
+    "owner": "shivam1214"
   }
 }

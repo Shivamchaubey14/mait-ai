@@ -20,7 +20,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from apps.accounts.models import Role, User
 from apps.masterdata.models import MPP, DataUploadLog, Mait
-from apps.masterdata.tasks import _upsert_assignment
+from apps.masterdata.tasks import _apply_assignment
 from apps.masterdata.templates_xlsx import build_assignment_workbook
 
 pytestmark = pytest.mark.django_db
@@ -71,7 +71,7 @@ def row(mpp_code="", vendor="", name="", mobile=""):
 
 
 def apply(**kwargs):
-    _upsert_assignment(row(**kwargs), Context())
+    _apply_assignment(row(**kwargs), Context())
 
 
 class TestAssigning:
@@ -133,12 +133,12 @@ class TestRefusals:
 
     def test_the_same_mpp_twice_in_one_file_is_refused(self, mpp, mait):
         context = Context()
-        _upsert_assignment(row(mpp.mpp_code, mait.sahayak_vendor_code), context)
+        _apply_assignment(row(mpp.mpp_code, mait.sahayak_vendor_code), context)
 
         # One MPP has one Mait, so a repeat is a contradiction: the later row would silently
         # win and the count would still look clean.
         with pytest.raises(ValueError, match="more than once"):
-            _upsert_assignment(row(mpp.mpp_code, mait.sahayak_vendor_code), context)
+            _apply_assignment(row(mpp.mpp_code, mait.sahayak_vendor_code), context)
 
     def test_an_unparseable_mobile_is_refused(self, mpp, mait):
         with pytest.raises(ValueError, match="not a usable Indian mobile number"):
@@ -160,11 +160,24 @@ class TestLeavingThingsAlone:
         mait.refresh_from_db()
         assert mait.mobile_no == "9876500001"
 
-    def test_a_supplied_mobile_does_update(self, mpp, mait):
+    def test_a_supplied_mobile_does_not_overwrite_the_one_on_record(self, mpp, mait):
+        """
+        The sheet assigns coverage. It does not correct the roster.
+
+        The number is corrected on the Maits screen after a phone call far more often than
+        the sheet is regenerated, so a stale cell coming back in would put the old one back
+        and lock a working Mait out — with nothing on screen to say why.
+        """
+        mait.mobile_no = "9876500001"
+        mait.save(update_fields=["mobile_no"])
+
         apply(mpp_code=mpp.mpp_code, vendor=mait.sahayak_vendor_code, mobile="98765 43210")
 
         mait.refresh_from_db()
-        assert mait.mobile_no == "9876543210"
+        assert mait.mobile_no == "9876500001"
+        # The one thing it is for still happened.
+        mpp.refresh_from_db()
+        assert mpp.mait_id == mait.id
 
     def test_a_float_looking_code_still_matches(self, mpp, mait):
         # Real MPP codes are numeric ("001302"), and openpyxl hands those back as floats —
@@ -183,8 +196,10 @@ class TestTemplate:
         sheet = workbook.active
 
         headers = [cell.value for cell in sheet[1]]
-        # "Mait", not "Sahayak" — the MPP master's Sahayak column is a different person.
+        # Plant first; then "Mait", not "Sahayak" — the MPP master's Sahayak column is a
+        # different person.
         assert headers == [
+            "Plant Name",
             "MPP Code",
             "MPP Name",
             "District",
@@ -193,15 +208,18 @@ class TestTemplate:
             "Mobile No",
         ]
 
-        codes = {sheet.cell(row=r, column=1).value: r for r in range(2, sheet.max_row + 1)}
+        # MPP code is now the second column, the plant name having taken the first.
+        codes = {sheet.cell(row=r, column=2).value: r for r in range(2, sheet.max_row + 1)}
         assert mpp.mpp_code in codes
-        assert sheet.cell(row=codes[mpp.mpp_code], column=4).value == mait.sahayak_vendor_code
+        assert sheet.cell(row=codes[mpp.mpp_code], column=1).value == mpp.plant_name
+        assert sheet.cell(row=codes[mpp.mpp_code], column=5).value == mait.sahayak_vendor_code
 
     def test_unassigned_mpps_are_included(self, mpp):
         MPP.objects.filter(pk=mpp.pk).update(mait=None)
 
         sheet = build_assignment_workbook().active
-        rows = {sheet.cell(row=r, column=1).value for r in range(2, sheet.max_row + 1)}
+        # MPP code is the second column now (plant name leads).
+        rows = {sheet.cell(row=r, column=2).value for r in range(2, sheet.max_row + 1)}
 
         # They are the rows most likely to need filling; omitting them would hide the work.
         assert mpp.mpp_code in rows
@@ -214,12 +232,12 @@ class TestTemplate:
 
         context = Context()
         for line in range(2, sheet.max_row + 1):
-            _upsert_assignment(
+            _apply_assignment(
                 {
-                    "mpp code": sheet.cell(row=line, column=1).value,
-                    "mait vendor": sheet.cell(row=line, column=4).value,
-                    "mait name": sheet.cell(row=line, column=5).value,
-                    "mobile no": sheet.cell(row=line, column=6).value,
+                    "mpp code": sheet.cell(row=line, column=2).value,
+                    "mait vendor": sheet.cell(row=line, column=5).value,
+                    "mait name": sheet.cell(row=line, column=6).value,
+                    "mobile no": sheet.cell(row=line, column=7).value,
                 },
                 context,
             )

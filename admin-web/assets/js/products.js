@@ -55,6 +55,9 @@
       '</span></td>' +
       '<td>' +
       ui.escapeHtml(item.name) +
+      // A sexed breed is called out so the list reads at a glance which straws are sex-sorted
+      // and which are conventional — the flag any breed can carry.
+      (straws() && item.is_sex_sorted ? ' ' + ui.pill('Sexed', 'info') : '') +
       // The Hindi label is what a Mait actually reads with the toggle on, so it is shown
       // rather than left to be discovered by switching the app over.
       (straws() && item.name_hi
@@ -73,9 +76,13 @@
       '<td>' +
       (item.is_active ? ui.pill('In use', 'good') : ui.pill('Retired', 'bad')) +
       '</td>' +
-      '<td><button class="btn" type="button" data-edit="' +
+      '<td class="table__action"><button class="btn btn--warn" type="button" data-edit="' +
       item.id +
-      '">Edit</button></td>' +
+      '">' +
+      '<svg class="btn__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+      'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<path d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z" /></svg>' +
+      'Edit</button></td>' +
       '</tr>'
     );
   }
@@ -123,11 +130,13 @@
     $('#unit').val(adding ? 'piece' : item.unit || 'piece');
     $('#rate').val(adding ? '' : Number(item.rate || 0));
     $('#display-order').val(adding ? 0 : item.display_order);
+    $('#sex-sorted').prop('checked', !adding && straw && !!item.is_sex_sorted);
 
     // A breed is not a catalogue row: it has no unit and no consumable/equipment split, and
     // it does carry a second label. Showing the fields that do not apply invites filling them.
     $('#field-name-hi').prop('hidden', !straw);
     $('#field-animal').prop('hidden', !straw);
+    $('#field-sex-sorted').prop('hidden', !straw);
     $('#field-category').prop('hidden', straw);
     $('#field-unit').prop('hidden', straw);
 
@@ -154,6 +163,7 @@
     if (straws()) {
       body.name_hi = ($('#name-hi').val() || '').trim();
       body.animal_type = $('#animal-type').val();
+      body.is_sex_sorted = $('#sex-sorted').is(':checked');
     } else {
       body.category = $('#category').val();
       body.unit = ($('#unit').val() || '').trim() || 'piece';

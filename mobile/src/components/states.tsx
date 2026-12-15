@@ -11,11 +11,12 @@
  */
 
 import React from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useTranslation } from 'react-i18next';
 
 import { colors, MIN_TOUCH_TARGET, radius, shadows, spacing, typography } from '@theme/tokens';
+
+import AppText from './AppText';
 
 // --------------------------------------------------------------------------------------
 // Loading
@@ -48,32 +49,30 @@ export function SkeletonList({ rows = 3 }: { rows?: number }): React.JSX.Element
 // Empty and error
 // --------------------------------------------------------------------------------------
 function CentredState({
-  tone,
   icon,
   title,
   body,
   action,
   testID,
 }: {
-  tone: 'good' | 'bad';
   icon: React.ComponentProps<typeof Ionicons>['name'];
   title: string;
   body: string;
   action?: { label: string; onPress: () => void; busy?: boolean; testID?: string };
   testID?: string;
 }): React.JSX.Element {
-  const wash = tone === 'good' ? colors.primaryWash : colors.errorWash;
-  const tint = tone === 'good' ? colors.primary : colors.error;
+  // Only the calm one survives here: anything that has gone *wrong* is drawn by
+  // `problem.tsx`, which picks its colour from the cause rather than from the caller.
+  const wash = colors.primaryWash;
+  const tint = colors.primary;
 
   return (
     <View style={styles.centred} testID={testID}>
       <View style={[styles.centredIcon, { backgroundColor: wash }]}>
         <Ionicons name={icon} size={26} color={tint} />
       </View>
-      <Text style={styles.centredTitle}>{title}</Text>
-      <Text style={styles.centredBody} adjustsFontSizeToFit numberOfLines={2}>
-        {body}
-      </Text>
+      <AppText style={styles.centredTitle}>{title}</AppText>
+      <AppText style={styles.centredBody}>{body}</AppText>
 
       {!!action && (
         <Pressable
@@ -87,7 +86,7 @@ function CentredState({
           {action.busy ? (
             <ActivityIndicator color={colors.surface} />
           ) : (
-            <Text style={styles.centredCtaLabel}>{action.label}</Text>
+            <AppText style={styles.centredCtaLabel}>{action.label}</AppText>
           )}
         </Pressable>
       )}
@@ -107,41 +106,7 @@ export function EmptyState({
   testID?: string;
 }): React.JSX.Element {
   return (
-    <CentredState
-      tone="good"
-      icon="leaf-outline"
-      title={title}
-      body={body}
-      action={action}
-      testID={testID}
-    />
-  );
-}
-
-export function ErrorState({
-  title,
-  body,
-  onRetry,
-  busy,
-  testID = 'error-state',
-}: {
-  title: string;
-  body?: string;
-  onRetry: () => void;
-  busy?: boolean;
-  testID?: string;
-}): React.JSX.Element {
-  const { t } = useTranslation();
-  return (
-    <CentredState
-      tone="bad"
-      icon="cloud-offline-outline"
-      title={title}
-      // The default says the queued work is safe, because that is the actual question.
-      body={body ?? t('states.errorBody')}
-      action={{ label: t('states.tryAgain'), onPress: onRetry, busy, testID: 'retry' }}
-      testID={testID}
-    />
+    <CentredState icon="leaf-outline" title={title} body={body} action={action} testID={testID} />
   );
 }
 
@@ -200,13 +165,13 @@ export function SyncBanner({
       </View>
 
       <View style={styles.bannerBody}>
-        <Text style={styles.bannerTitle}>{title}</Text>
-        {!!body && <Text style={styles.bannerText}>{body}</Text>}
+        <AppText style={styles.bannerTitle}>{title}</AppText>
+        {!!body && <AppText style={styles.bannerText}>{body}</AppText>}
       </View>
 
       {!!metric && (
         <View style={[styles.bannerMetric, { backgroundColor: palette.wash }]}>
-          <Text style={[styles.bannerMetricLabel, { color: palette.tint }]}>{metric}</Text>
+          <AppText style={[styles.bannerMetricLabel, { color: palette.tint }]}>{metric}</AppText>
         </View>
       )}
 
@@ -217,7 +182,7 @@ export function SyncBanner({
           style={({ pressed }) => [styles.bannerAction, pressed && styles.bannerActionPressed]}
           testID={testID ? `${testID}-action` : undefined}
         >
-          <Text style={styles.bannerActionLabel}>{action.label}</Text>
+          <AppText style={styles.bannerActionLabel}>{action.label}</AppText>
           <Ionicons name="chevron-forward" size={14} color={colors.primaryDark} />
         </Pressable>
       )}
@@ -265,24 +230,30 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginBottom: spacing[4],
   },
-  centredTitle: { ...typography.h2, color: colors.ink, textAlign: 'center' },
+  // Across the card, like the body under it: sized to its own measurement, which Android takes
+  // narrow for Hindi, "आपके पास कोई सीमेन नहीं" lost its last word off the end of the line.
+  centredTitle: { ...typography.h2, color: colors.ink, textAlign: 'center', alignSelf: 'stretch' },
   centredBody: {
     ...typography.body,
     color: colors.textMuted,
     textAlign: 'center',
     marginTop: spacing[2],
-    // Wide enough for one line of the copy these states carry; Devanagari runs longer than
-    // English, so two lines stays available rather than clipping.
-    paddingHorizontal: 0,
+    // At its own size, wrapping as it needs to — never shrunk to fit. Shrunk to two lines it
+    // came out smaller than every other line in Hindi, which runs longer than the English.
+    // Across the card rather than sized to its own measurement, which Android takes narrow
+    // for Hindi.
+    alignSelf: 'stretch',
   },
   centredCta: {
     alignItems: 'center',
     justifyContent: 'center',
     alignSelf: 'stretch',
-    minHeight: MIN_TOUCH_TARGET + 4,
+    minHeight: 56,
     marginTop: spacing[5],
     paddingHorizontal: spacing[5],
-    borderRadius: radius.pill,
+    // A rounded rectangle, like every other primary button in the app. Pills are for labels
+    // that carry a word — a status, a count — never for something to press.
+    borderRadius: radius.md,
     backgroundColor: colors.primary,
   },
   centredCtaPressed: { backgroundColor: colors.primaryPressed },

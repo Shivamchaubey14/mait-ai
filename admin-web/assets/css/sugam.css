@@ -1,0 +1,80 @@
+/* --- Download SUGAM Format -----------------------------------------------------------------
+ * The screen is the Reports query-builder look (the date range, the panel, the notice), so it
+ * borrows that sheet wholesale. Its own piece is the progress bar under the Download button:
+ * the SUGAM file is built in memory on the server before a byte is sent, so the bar has two
+ * truths to tell — "building, length unknown" and then "downloading, N%". It is the same
+ * construction the Backup screen uses, kept here under its own names.
+ */
+@import url('reports.css');
+
+.sugam__progress {
+  grid-column: 1 / -1; /* span the whole form row, like the actions above it */
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-width: 64ch;
+}
+
+.sugam__bar {
+  height: 10px;
+  overflow: hidden;
+  background: var(--color-background);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+}
+
+.sugam__fill {
+  width: 0;
+  height: 100%;
+  background: var(--color-primary);
+  border-radius: var(--radius-pill);
+  transition: width 400ms ease;
+}
+
+/* While the server is still assembling the workbook there is no fraction yet — the file is not
+   finished and its length is not known. A travelling stripe says "working, length unknown" and
+   never has to run to the end and jump back when the real total arrives. */
+.sugam__bar.is-indeterminate .sugam__fill {
+  width: 30%;
+  transition: none;
+  animation: sugam-slide 1.1s ease-in-out infinite;
+}
+
+/* Finished: the bar fills and holds — a quiet confirmation beside the saved file. */
+.sugam__bar.is-done .sugam__fill {
+  width: 100%;
+  background: var(--color-primary-dark);
+}
+
+/* Failed: the track carries the portal's error red, so the bar itself says it. */
+.sugam__bar.is-error .sugam__fill {
+  width: 100%;
+  background: var(--color-error);
+  animation: none;
+}
+
+@keyframes sugam-slide {
+  from {
+    transform: translateX(-110%);
+  }
+
+  to {
+    transform: translateX(370%);
+  }
+}
+
+.sugam__status {
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: var(--leading-normal);
+  color: var(--color-text-muted);
+}
+
+/* The bar sits under the button; held disabled, the primary steps back so it does not look like
+   it is still inviting a second click while a file is on its way. */
+#download:disabled {
+  color: var(--ink-100);
+  background: var(--ink-500);
+  border-color: var(--ink-500);
+  cursor: default;
+}

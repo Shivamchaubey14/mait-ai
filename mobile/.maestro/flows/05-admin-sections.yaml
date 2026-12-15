@@ -1,0 +1,53 @@
+# Sign in as the office admin and open every section of the admin app, one screenshot each.
+appId: host.exp.exponent
+name: 05 Admin — every section
+---
+- runFlow: _open.yaml
+- runFlow:
+    when:
+      visible:
+        id: 'tab-settings'
+    commands:
+      - tapOn:
+          id: 'tab-settings'
+      - scrollUntilVisible:
+          element:
+            id: 'sign-out'
+      - tapOn:
+          id: 'sign-out'
+      - tapOn: 'Sign out'
+- extendedWaitUntil:
+    visible:
+      id: 'login-are-you-admin'
+    timeout: 30000
+- tapOn:
+    id: 'login-are-you-admin'
+- tapOn:
+    id: 'admin-username'
+- inputText: ${ADMIN_USER}
+- tapOn:
+    id: 'admin-password'
+- inputText: ${ADMIN_PASSWORD}
+- tapOn:
+    id: 'admin-login-submit'
+- extendedWaitUntil:
+    visible:
+      id: 'admin-rail'
+    timeout: 30000
+- runScript:
+    file: sections.js
+- repeat:
+    times: ${SECTION_COUNT}
+    commands:
+      - evalScript: ${output.key = output.sections[output.i]; output.i = output.i + 1}
+      - scrollUntilVisible:
+          element:
+            id: 'admin-rail-${output.key}'
+          direction: DOWN
+          optional: true
+      - tapOn:
+          id: 'admin-rail-${output.key}'
+      - waitForAnimationToEnd
+      - takeScreenshot: 05-admin-${output.key}
+      - scroll
+      - takeScreenshot: 05-admin-${output.key}-scrolled

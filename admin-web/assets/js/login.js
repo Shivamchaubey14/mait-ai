@@ -25,9 +25,15 @@
     // Already signed in — skip the form rather than making someone re-enter a password they
     // have a valid session for.
     if (api.tokens.get().access) {
-      window.location.replace('index.html');
+      window.location.replace(MaitAI.shell.landing());
       return;
     }
+
+    // Django's admin lives on the API's host, not the portal's. Behind nginx they are the
+    // same origin and the markup's `/admin/` is already right; on the development path the
+    // portal is static-served on another port, and left alone this link would ask the file
+    // server for a page Django is holding.
+    $('#django-admin').attr('href', api.serverUrl('/admin/'));
 
     const $form = $('#login-form');
     const $submit = $('#submit');
@@ -60,7 +66,12 @@
       api
         .login(username, password)
         .done(function () {
-          window.location.replace('index.html');
+          // The profile before the redirect, not after: it carries the sections this account
+          // holds, and the page it lands on draws its sidebar from them. Fetching it there
+          // instead means every sign-in opens on a full menu that shortens a moment later.
+          api.me().always(function () {
+            window.location.replace(MaitAI.shell.landing());
+          });
         })
         .fail(function (problem) {
           // The API returns one message for every failure — an unknown username and a wrong

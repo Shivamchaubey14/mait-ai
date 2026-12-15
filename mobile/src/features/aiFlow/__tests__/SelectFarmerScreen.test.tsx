@@ -17,6 +17,8 @@ const MPP_FIXTURE: MPP = {
   id: 1,
   mpp_code: '001303',
   mpp_name: 'BAROLI',
+  plant_code: '2001',
+  plant_name: 'AKBARPUR',
   district_code: '048',
   tehsil_code: '04803',
   village_code: '06081400',
@@ -24,6 +26,7 @@ const MPP_FIXTURE: MPP = {
   is_active: true,
   mait: 3,
   mait_name: 'SHIVKUMAR',
+  member_count: 412,
 };
 
 const withMobile = {
@@ -117,6 +120,27 @@ describe('SelectFarmerScreen', () => {
 
     expect(onSelectMember).not.toHaveBeenCalled();
     expect(screen.getByText(/No mobile number on record/i)).toBeTruthy();
+    // And what to do about it, once, under the list rather than on every blocked row.
+    expect(screen.getByTestId('member-blocked-note')).toBeTruthy();
+  });
+
+  it('says nothing about mobile numbers when every member has one', async () => {
+    mockMembers([withMobile]);
+    renderScreen();
+
+    await waitFor(() => screen.getByText('REETA DEVI'));
+
+    expect(screen.queryByTestId('member-blocked-note')).toBeNull();
+  });
+
+  it('identifies a member by initials, code and a mobile grouped as it is spoken', async () => {
+    mockMembers([withMobile]);
+    renderScreen();
+
+    await waitFor(() => screen.getByText('REETA DEVI'));
+
+    expect(screen.getByText('RD')).toBeTruthy();
+    expect(screen.getByText(`${withMobile.member_code} · 70818 20448`)).toBeTruthy();
   });
 
   it('offers non-member registration', async () => {
@@ -134,6 +158,85 @@ describe('SelectFarmerScreen', () => {
     renderScreen();
 
     await waitFor(() => expect(screen.getByText(/No members found/i)).toBeTruthy());
+  });
+
+  it('flags a member who has not poured enough milk to be eligible', async () => {
+    mockMembers([{ ...withMobile, procurement_eligible: false }]);
+    renderScreen();
+
+    await waitFor(() => screen.getByText('REETA DEVI'));
+    expect(screen.getByText(/Not eligible/i)).toBeTruthy();
+  });
+
+  it('still lets an ineligible member be chosen — the pill informs, it does not block', async () => {
+    mockMembers([{ ...withMobile, procurement_eligible: false }]);
+    renderScreen();
+
+    await waitFor(() => screen.getByText('REETA DEVI'));
+    fireEvent.press(screen.getByTestId(`member-${withMobile.member_code}`));
+    fireEvent.press(screen.getByTestId('farmer-continue'));
+
+    expect(onSelectMember).toHaveBeenCalledWith(
+      expect.objectContaining({ member_name: 'REETA DEVI' }),
+    );
+  });
+
+  it('shows no eligibility pill for a member who clears the bar (or when the gate is off)', async () => {
+    mockMembers([
+      { ...withMobile, procurement_eligible: true },
+      { ...withMobile, id: 9, member_code: 'x', member_name: 'GATE OFF MEMBER', procurement_eligible: undefined },
+    ]);
+    renderScreen();
+
+    await waitFor(() => screen.getByText('GATE OFF MEMBER'));
+    expect(screen.queryByText(/Not eligible/i)).toBeNull();
+  });
+
+  it('never shows the poured-vs-bar figures to a Mait, even for a gated member', async () => {
+    // The figures are the dairy's private milk record — the office sees them on the portal, a
+    // Mait in the yard does not. Only the eligibility verdict (the pill below) is for the Mait.
+    mockMembers([
+      {
+        ...withMobile,
+        procurement_eligible: false,
+        procurement: {
+          eligible: false,
+          gated: true,
+          threshold: '100',
+          amount: '50',
+          period: {
+            from_date: '2026-10-01',
+            to_date: '2026-10-15',
+            qty: '12.34',
+            avg_fat: '4.0',
+            avg_snf: '8.0',
+            amount: '50',
+            no_of_pouring_days: 10,
+            no_of_pouring_shift: 18,
+          },
+        },
+      },
+    ]);
+    renderScreen();
+
+    await waitFor(() => screen.getByText('REETA DEVI'));
+    // No rupee/litre figures anywhere on the row…
+    expect(screen.queryByText(/poured|bar ₹|12\.3 L|no milk on record/)).toBeNull();
+    // …but the gate the round turns on is still shown.
+    expect(screen.getByText(/Not eligible/i)).toBeTruthy();
+  });
+
+  it('shows no procurement figures while the gate is off', async () => {
+    mockMembers([
+      {
+        ...withMobile,
+        procurement: { eligible: true, gated: false, threshold: '0', amount: null },
+      },
+    ]);
+    renderScreen();
+
+    await waitFor(() => screen.getByText('REETA DEVI'));
+    expect(screen.queryByText(/poured|bar ₹/)).toBeNull();
   });
 
   it('scopes the request to the selected MPP', async () => {

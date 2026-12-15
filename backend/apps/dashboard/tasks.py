@@ -14,13 +14,13 @@ from apps.ai_events.models import AIEvent
 from apps.core.timeframe import end_of_day, local_day, start_of_day
 from apps.payments.models import Payment
 
-from .models import DailyAIAggregate, PlatformMilestone
+from .models import AGGREGATE_LOOKBACK_DAYS, DailyAIAggregate, PlatformMilestone
 
 logger = logging.getLogger(__name__)
 
 
 @shared_task(name="apps.dashboard.tasks.aggregate_daily_ai_counts")
-def aggregate_daily_ai_counts(lookback_days: int = 2) -> int:
+def aggregate_daily_ai_counts(lookback_days: int = AGGREGATE_LOOKBACK_DAYS) -> int:
     """
     Rebuild the daily aggregate slices for the recent window.
 
@@ -29,7 +29,9 @@ def aggregate_daily_ai_counts(lookback_days: int = 2) -> int:
     hours late and land on yesterday's date, and an incremental counter would miss it.
 
     ``lookback_days`` bounds the work. Backfilling further is a management command, not a
-    scheduled job.
+    scheduled job. It is also the promise the dashboards read: everything inside this
+    window is still being rewritten, so `trends` counts those days live rather than trust
+    a slice this job may be about to change (`AGGREGATE_LOOKBACK_DAYS`).
     """
     since = timezone.localdate() - timedelta(days=lookback_days)
 
@@ -39,14 +41,17 @@ def aggregate_daily_ai_counts(lookback_days: int = 2) -> int:
     # a couple of days, so the rows fit in memory by construction (apps.core.timeframe).
     events = AIEvent.objects.filter(
         status=AIEvent.Status.COMPLETED, completed_at__gte=start_of_day(since)
-    ).values_list("completed_at", "mpp_id", "mait_id", "mpp__district_code", "member_id")
+    ).values_list(
+        "completed_at", "mpp_id", "mait_id", "mpp__district_code", "mpp__plant_code", "member_id"
+    )
 
     slices: dict[tuple, dict] = {}
-    for completed_at, mpp_id, mait_id, district_code, member_id in events.iterator():
+    for completed_at, mpp_id, mait_id, district_code, plant_code, member_id in events.iterator():
         slice_ = slices.setdefault(
             (local_day(completed_at), mpp_id, mait_id),
             {
                 "district_code": district_code or "",
+                "plant_code": plant_code or "",
                 "ai_count": 0,
                 "member_ai_count": 0,
                 "non_member_ai_count": 0,
@@ -69,6 +74,7 @@ def aggregate_daily_ai_counts(lookback_days: int = 2) -> int:
                 mait_id=mait_id,
                 defaults={
                     "district_code": slice_["district_code"],
+                    "plant_code": slice_["plant_code"],
                     "ai_count": slice_["ai_count"],
                     "member_ai_count": slice_["member_ai_count"],
                     "non_member_ai_count": slice_["non_member_ai_count"],

@@ -26,6 +26,12 @@ class Payment(TimeStampedModel):
     class Mode(models.TextChoices):
         ONLINE = "ONLINE", "Online"
         COD = "COD", "Cash on delivery"
+        # A member hands over nothing. The dairy takes the charge out of her milk payment at
+        # the next payout, so the row exists to be reconciled against that payout rather than
+        # to record a collection — and it needs no authorisation, because nobody is being
+        # asked for money. The two check constraints below only bite on ONLINE and COD, so
+        # this mode can be verified on its own.
+        DEDUCTION = "DEDUCT", "Deducted from milk payment"
 
     class Status(models.TextChoices):
         PENDING = "pending", "Pending"
@@ -90,6 +96,11 @@ class Payment(TimeStampedModel):
     @property
     def requirements_met(self) -> bool:
         """Whether everything this mode needs has been collected (SRS §6.5)."""
+        # A deduction asks nothing of anybody. Nothing changed hands in the yard, so there is
+        # no authorisation to collect and no proof to upload — the dairy settles it against a
+        # milk payment it already owes her, and this row is what it settles against.
+        if self.mode == self.Mode.DEDUCTION:
+            return True
         if not self.member_otp_verified:
             return False
         if self.mode == self.Mode.ONLINE:
@@ -107,8 +118,17 @@ class OTPLog(models.Model):
 
     class Purpose(models.TextChoices):
         LOGIN = "login", "Mait login"
+        # Sent to the farmer before the capture proceeds, to establish that the person the
+        # Mait says they are standing with is reachable on the number the record carries.
+        # It is not a payment: nothing is charged and nothing moves. It is the answer to
+        # "is this her", asked of her phone rather than of the Mait.
+        FARMER_VERIFY = "farmer_verify", "Farmer identity verification"
         PAYMENT_ONLINE = "payment_online", "Online payment authorisation"
         PAYMENT_COD = "payment_cod", "COD confirmation"
+        # An Admin resetting their own portal password, when the one thing they have is the
+        # mobile number on their account. Maits never reach this — they have no password to
+        # reset — so it is only ever the office's own door back in (SRS §6.8.1).
+        PASSWORD_RESET = "password_reset", "Admin password reset"
 
     purpose = models.CharField(max_length=20, choices=Purpose.choices, db_index=True)
     mobile_no = models.CharField(max_length=15, db_index=True)
@@ -153,3 +173,94 @@ class OTPLog(models.Model):
 
     def matches(self, code: str) -> bool:
         return self.otp_code_hash == self.hash_code(code, self.mobile_no)
+
+
+class MaitPayoutScheme(TimeStampedModel):
+    """
+    What the dairy pays a Mait for a month's work, and what it takes back out of it.
+
+    Not the same direction of money as everything else in this app. `Payment` is a farmer
+    paying for one insemination; this is the dairy settling with the technician who performed
+    them all — a commission on each, a monthly retainer once the round is big enough to be
+    somebody's job, less the cost of the straws and consumables issued to them over the month.
+
+    **One row, like `PregnancyRate`.** A `TextChoices` key rather than a singleton boolean, so
+    a second payable service is a row instead of a schema change.
+
+    **Kept out of the build on purpose.** The commission and the retainer are the terms of a
+    field agent's engagement; they change by negotiation, not by deploy, and a constant here
+    would mean the office asking an engineer to change somebody's pay.
+
+    The consumable side of the recovery is *not* held here — it is `Consumable.rate`, already
+    maintained on the Products screen. Two places naming the price of a glove is one place
+    where the report and the indent disagree about what a glove costs. Only the straw rate
+    lives here, because a straw is a `SemenBatch` and carries no price of its own.
+    """
+
+    class Scheme(models.TextChoices):
+        AI = "ai", "Artificial insemination"
+
+    scheme = models.CharField(max_length=20, choices=Scheme.choices, default=Scheme.AI, unique=True)
+    commission_per_ai = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=0,
+        help_text="Paid to the Mait for one completed insemination, in rupees.",
+    )
+    sex_sorted_commission_per_ai = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=725,
+        help_text=(
+            "Paid to the Mait for one completed insemination done with a sex-sorted (sexed) "
+            "straw, in rupees — in place of `commission_per_ai`, not on top of it."
+        ),
+    )
+    monthly_fixed_amount = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=0,
+        help_text=(
+            "A flat monthly amount on top of the commission, paid only to a Mait who "
+            "reached `fixed_min_ai` inseminations in the month. Zero switches it off."
+        ),
+    )
+    fixed_min_ai = models.PositiveSmallIntegerField(
+        default=0,
+        help_text=(
+            "Inseminations needed in the month to earn `monthly_fixed_amount`. The test is "
+            "'at least this many' — a Mait on exactly the threshold earns it."
+        ),
+    )
+    straw_rate = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=0,
+        help_text=(
+            "Recovered from the payout for each semen straw issued to the Mait during the "
+            "month, in rupees. Consumables are recovered at `Consumable.rate` instead — the "
+            "Products screen owns those."
+        ),
+    )
+
+    class Meta:
+        db_table = "mait_payout_scheme"
+
+    def __str__(self) -> str:
+        return (
+            f"{self.get_scheme_display()}: ₹{self.commission_per_ai}/AI, "
+            f"₹{self.monthly_fixed_amount} above {self.fixed_min_ai}"
+        )
+
+    @classmethod
+    def current(cls) -> MaitPayoutScheme:
+        """
+        The scheme in force, created empty if the row has somehow gone.
+
+        Every figure defaults to zero rather than to the terms that happened to be current
+        when this was written. A payout report is read as a bank instruction, and a number
+        invented by a fallback is the worst possible thing for it to carry — a zero is
+        visibly wrong and gets fixed, a plausible 220 gets paid.
+        """
+        scheme, _ = cls.objects.get_or_create(scheme=cls.Scheme.AI)
+        return scheme

@@ -32,19 +32,39 @@ class BreedConfig(TimeStampedModel):
         max_digits=10,
         decimal_places=2,
         default=0,
-        help_text="Cost of one straw of this breed, in rupees. Zero means not priced — the "
-        "list is maintained by hand and a rate nobody has entered must not read as free.",
+        help_text="What a member is charged for one insemination of this breed, in rupees. "
+        "She hands over nothing: the dairy deducts it from her milk payment at the next "
+        "payout. Zero means not priced — the list is maintained by hand and a rate nobody "
+        "has entered must not read as free.",
+    )
+    non_member_rate = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=0,
+        help_text="What a non-member pays the Mait on the spot, in rupees. Kept apart from "
+        "the member rate because the two are different prices for the same service: one is "
+        "settled against a milk payout the dairy already owes, the other is cash in a yard.",
     )
     display_order = models.PositiveSmallIntegerField(default=100)
     is_active = models.BooleanField(default=True, db_index=True)
+    is_sex_sorted = models.BooleanField(
+        default=False,
+        db_index=True,
+        help_text="Marks this breed as sex-sorted (sexed) semen rather than conventional. It is "
+        "a kind of semen that can apply to any breed, so it is a flag here rather than a breed "
+        "of its own — the app labels and groups these across the list.",
+    )
 
     class Meta:
         db_table = "breed_config"
         ordering = ["animal_type", "display_order", "name"]
         constraints = [
-            models.UniqueConstraint(
-                fields=["animal_type", "code"], name="uniq_breed_per_animal_type"
-            ),
+            # The code is the identity every straw, indent and stock row keys on — and none of
+            # them record the animal type alongside it (``semen_batch.breed``, ``by_breed``).
+            # So a code must be unique across the whole list, not merely within one animal type:
+            # a cow breed and a buffalo breed sharing a code (GIR vs MURRAH sexed semen, once)
+            # made every lookup resolve to whichever sorted first, and pooled their stock.
+            models.UniqueConstraint(fields=["code"], name="uniq_breed_code"),
         ]
 
     def __str__(self) -> str:
@@ -80,8 +100,37 @@ class Animal(TimeStampedModel):
         related_name="animals",
     )
 
+    #: Minted on the handset when the Mait fills the form, and the idempotency key for this
+    #: registration (ADR 0003).
+    #:
+    #: An animal is now registered in the yard with no signal as often as with one — a farmer
+    #: whose cow is not yet on her roster is the ordinary case in a young deployment, not an
+    #: edge. The queue retries blindly and cannot tell "never arrived" from "arrived and the
+    #: reply was lost", so without this a dropped response registered the same cow twice and
+    #: the Mait was left choosing between two identical rows.
+    #:
+    #: Nullable, because every animal registered before this existed has none, and because the
+    #: portal registers animals too and has no handset to mint one. Unique where present, so
+    #: the database refuses a duplicate even if a code path forgets to look.
+    client_uuid = models.UUIDField(
+        null=True,
+        blank=True,
+        unique=True,
+        help_text="Device-generated id for a registration that may be retried (ADR 0003).",
+    )
+
     animal_type = models.CharField(max_length=4, choices=AnimalType.choices, db_index=True)
-    breed = models.CharField(max_length=30, help_text="BreedConfig.code at time of capture.")
+    breed = models.CharField(
+        max_length=30,
+        blank=True,
+        default="",
+        help_text=(
+            "BreedConfig.code, and the animal's own breed — not the semen's. Optional, "
+            "because a Mait registering a cow in a yard often cannot say what she is, and a "
+            "flow that insists would collect guesses. Fill it in later from the portal or "
+            "the animal endpoint."
+        ),
+    )
     ear_tag_no = models.CharField(
         max_length=20,
         null=True,
@@ -89,6 +138,14 @@ class Animal(TimeStampedModel):
         unique=True,
         db_index=True,
         help_text="Optional, but unique across the platform when present (SRS §6.3 step 3).",
+    )
+    photo_url = models.CharField(
+        max_length=255,
+        blank=True,
+        help_text=(
+            "A portrait taken when she was registered, so the Mait recognises her on the next "
+            "visit. Most animals here carry no ear tag, and 'the black one' is not a record."
+        ),
     )
 
     class Meta:

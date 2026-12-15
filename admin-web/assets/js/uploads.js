@@ -46,7 +46,17 @@
     { endpoint: 'mpp', type: 'mpp' },
   ];
 
-  const STORED_TYPE = MASTERS.reduce(function (map, master) {
+  /* Everything this screen can upload. The procurement report rides the same pipeline, card
+     and history as the masters, but it is not a downloadable master (there is no formatted
+     copy to hand back), so it is kept out of MASTERS, which drives the download dialog. */
+  const UPLOADABLE = MASTERS.concat([
+    { endpoint: 'procurement', type: 'procurement' },
+    // The Final Payment (ZRPAYTM) tile posts to its own endpoint so the backend can flag its
+    // rows as settling the cycle, but it is the same procurement data and shares that history.
+    { endpoint: 'procurement-final', type: 'procurement' },
+  ]);
+
+  const STORED_TYPE = UPLOADABLE.reduce(function (map, master) {
     map[master.endpoint] = master.type;
     return map;
   }, {});
@@ -59,6 +69,7 @@
     mait: 'Mait',
     mpp: 'MPP',
     assignment: 'Mait ↔ MPP assignment',
+    procurement: 'Member procurement',
   };
 
   const STATUS_TONE = {
@@ -75,14 +86,28 @@
       '<tr' +
       (upload.status === 'failed' ? ' class="is-blocked"' : failed ? ' class="is-waiting"' : '') +
       '>' +
-      '<td><span class="table__name">' +
+      // The file name opens a small dialog offering the original file for download — the exact
+      // workbook that was uploaded for this row. A button, not a link: it opens a modal rather
+      // than navigating, and it carries the row id so the dialog knows which file to fetch.
+      '<td><button type="button" class="filelink" data-file-id="' +
+      upload.id +
+      '">' +
       ui.escapeHtml(upload.file_name) +
-      '</span></td>' +
+      '</button></td>' +
       '<td>' +
       ui.escapeHtml(TYPE_LABEL[upload.upload_type] || upload.upload_type_display) +
       '</td>' +
       '<td class="table__num">' +
       ui.number(upload.total_rows) +
+      '</td>' +
+      '<td class="table__num">' +
+      ui.number(upload.success_rows || 0) +
+      '</td>' +
+      '<td class="table__num">' +
+      // A master is uploaded again far more often than it changes, so this is the column
+      // most rows will be counted in. Left as a dash at zero rather than a 0, which reads
+      // as a figure that failed to load.
+      (upload.skipped_rows ? ui.number(upload.skipped_rows) : '—') +
       '</td>' +
       '<td class="table__num">' +
       (failed
@@ -230,7 +255,25 @@
       ui.number(run.processed) + (total ? ' of ' + ui.number(total) + ' read' : ' rows read'),
       run.sending ? '' : reading ? 'is-live' : 'is-done'
     );
-    stage($el, 'written', ui.number(run.success) + ' written', reading ? '' : 'is-live');
+    // "Written" used to be the only word here, and on a re-upload of an unchanged master it
+    // read 0 — which looks exactly like an import that did nothing because it was broken.
+    // Saying what was added *and* what was already on record is the difference between a
+    // no-op an operator understands and one they raise a ticket about.
+    stage(
+      $el,
+      'written',
+      ui.number(run.success) +
+        ' added' +
+        (run.skipped ? ' · ' + ui.number(run.skipped) + ' already on record' : '') +
+        // A member master that disagreed with a number the office set, and lost: said, so
+        // nobody wonders whether the upload quietly undid a correction.
+        (run.kept
+          ? ' · ' +
+            ui.number(run.kept) +
+            (run.kept === 1 ? ' office-set number kept' : ' office-set numbers kept')
+          : ''),
+      reading ? '' : 'is-live'
+    );
     stage(
       $el,
       'report',
@@ -296,6 +339,8 @@
     run.total = upload.total_rows || 0;
     run.processed = upload.processed_rows || 0;
     run.success = upload.success_rows || 0;
+    run.skipped = upload.skipped_rows || 0;
+    run.kept = upload.kept_rows || 0;
     run.failed = upload.failed_rows || 0;
     run.sending = Boolean((extra || {}).sending);
     run.sentPercent = (extra || {}).sentPercent || 0;
@@ -380,7 +425,7 @@
    * another type pushed it onto page two.
    */
   function loadCards() {
-    MASTERS.forEach(function (master) {
+    UPLOADABLE.forEach(function (master) {
       const $meta = $('[data-last="' + master.type + '"]');
       MaitAI.api
         .uploadHistory({ upload_type: master.type, limit: 1 })
@@ -408,7 +453,7 @@
     MaitAI.api
       .uploadHistory({ limit: LIMIT, offset: state.offset })
       .done(function (page) {
-        ui.rows($('#rows'), page.results, row, 'Nothing has been uploaded yet.', 6);
+        ui.rows($('#rows'), page.results, row, 'Nothing has been uploaded yet.', 8);
         ui.pager(
           $('#pager'),
           { count: page.count, limit: LIMIT, offset: state.offset },
@@ -434,7 +479,348 @@
       })
       .fail(function (problem) {
         MaitAI.shell.alert(problem.detail);
-        ui.rows($('#rows'), [], row, 'Could not load the upload history.', 6);
+        ui.rows($('#rows'), [], row, 'Could not load the upload history.', 8);
+      });
+  }
+
+  /* --- downloading a master --------------------------------------------------------------
+   * The button used to say "Download templates" and then explain that there were none — the
+   * templates are the SAP exports themselves, which is true and was no help to anybody. What
+   * an admin actually wants before re-uploading a corrected master is the one currently in
+   * force: open it, check a column, be sure the platform is running on what they think.
+   *
+   * So the modal offers the three masters and hands back the last upload that landed for
+   * each, rebuilt and locked. The locking is the server's (`snapshots.py`); what is here is
+   * the choosing, the progress and the honesty about which files exist.
+   */
+
+  // Derived from the list above rather than written out again. The two would drift the day a
+  // fourth master arrives, and the failure would be a dialog quietly missing a row.
+  const MASTER_TYPES = MASTERS.map(function (master) {
+    return master.type;
+  });
+
+  /** "12 Aug 2026 · 105,433 rows · Member.xlsx" — provenance, in the order it gets asked. */
+  function masterMeta(row) {
+    if (!row.available) {
+      // Not an error and not empty: a master nobody has uploaded yet is an ordinary state on
+      // a fresh deployment, and the row should say which of the three it is waiting for.
+      return 'Nothing uploaded yet';
+    }
+    return (
+      ui.date(row.uploaded_at) +
+      ' · ' +
+      ui.number(row.success_rows) +
+      (row.failed_rows ? ' of ' + ui.number(row.total_rows) : '') +
+      ' rows · ' +
+      row.file_name +
+      // The workbook is normally built when the import finishes, so a download is a file
+      // read. An upload that predates that — or whose warm-up failed — is built on the click,
+      // and the Member master takes minutes. A button that looks identical either way is a
+      // button an operator gives up on halfway through.
+      (row.ready ? '' : ' · first download will take a few minutes')
+    );
+  }
+
+  function paintMasters(rows) {
+    rows.forEach(function (row) {
+      $('[data-meta="' + row.upload_type + '"]').text(masterMeta(row));
+      $('[data-get="' + row.upload_type + '"]').prop('disabled', !row.available);
+    });
+  }
+
+  function openMasters() {
+    const dialog = document.getElementById('masters');
+    if (!dialog.open) {
+      // `showModal`, not `show`: it is what makes the page behind inert and gives Escape its
+      // meaning.
+      dialog.showModal();
+    }
+
+    MASTER_TYPES.forEach(function (key) {
+      $('[data-meta="' + key + '"]').text('Checking…');
+      $('[data-get="' + key + '"]').prop('disabled', true);
+      resetProgress(key);
+    });
+
+    // Read on open rather than cached from page load: an upload may have finished in the
+    // meantime, and a dialog offering yesterday's file is the specific mistake this feature
+    // exists to prevent.
+    MaitAI.api
+      .uploadSnapshots()
+      .done(function (data) {
+        paintMasters(data.results || []);
+      })
+      .fail(function (problem) {
+        MASTER_TYPES.forEach(function (key) {
+          $('[data-meta="' + key + '"]').text('Could not check');
+        });
+        MaitAI.shell.alert(problem.detail);
+      });
+  }
+
+  function closeMasters() {
+    const dialog = document.getElementById('masters');
+    if (dialog.open) {
+      dialog.close();
+    }
+  }
+
+  /**
+   * A click on a dialog's backdrop is dispatched to the dialog element itself — there is no
+   * backdrop node to listen on — so the hit has to be tested against its box. `e.target ===
+   * dialog` alone would also fire on the dialog's own padding.
+   */
+  function backdropCloses(event) {
+    const box = event.currentTarget.getBoundingClientRect();
+    const outside =
+      event.clientX < box.left ||
+      event.clientX > box.right ||
+      event.clientY < box.top ||
+      event.clientY > box.bottom;
+    if (outside) {
+      closeMasters();
+    }
+  }
+
+  function resetProgress(key) {
+    $('[data-progress="' + key + '"]').prop('hidden', true);
+    $('[data-bar="' + key + '"]').removeClass('is-indeterminate');
+    $('[data-fill="' + key + '"]').css('width', 0);
+    $('[data-phase="' + key + '"]').text('');
+    $('[data-percent="' + key + '"]').text('');
+  }
+
+  /**
+   * Show where the download has got to, in the two phases it actually has.
+   *
+   * The wait on these is not one thing. An xlsx is a zip and cannot be valid until its central
+   * directory is written, so the server builds the whole workbook before it sends a byte —
+   * which on the Member master is most of the wait, and during it there is genuinely no
+   * fraction to draw. Calling that 0% and then filling the bar in a single frame is what made
+   * this look like a delay followed by a green rectangle rather than a download.
+   *
+   * So: a travelling stripe and the word "Preparing" while the server works, then a real
+   * percentage counting up as the bytes arrive. Both are true, and between them they say what
+   * is happening at every moment.
+   */
+  function showProgress(key, update) {
+    const $bar = $('[data-bar="' + key + '"]');
+    const $fill = $('[data-fill="' + key + '"]');
+    $('[data-progress="' + key + '"]').prop('hidden', false);
+
+    if (update.phase === 'preparing') {
+      // A fraction arrives once the server has reached its first checkpoint. Before that
+      // there is nothing to be a percentage of, and the stripe says so.
+      if (update.fraction === null || update.fraction === undefined) {
+        $bar.addClass('is-indeterminate');
+        $('[data-phase="' + key + '"]').text('Preparing the file…');
+        $('[data-percent="' + key + '"]').text('');
+        return;
+      }
+      const built = Math.round(update.fraction * 100);
+      $bar.removeClass('is-indeterminate');
+      $fill.css('width', built + '%');
+      $('[data-phase="' + key + '"]').text('Preparing the file…');
+      $('[data-percent="' + key + '"]').text(built + '%');
+      return;
+    }
+
+    if (update.phase === 'done') {
+      $bar.removeClass('is-indeterminate');
+      $fill.css('width', '100%');
+      $('[data-phase="' + key + '"]').text('Saved to your downloads');
+      $('[data-percent="' + key + '"]').text('100%');
+      return;
+    }
+
+    // `fraction === null` is a body with no declared length, so there is nothing to be a
+    // percentage of. The stripe says "working" honestly; a guessed number does not.
+    if (update.fraction === null) {
+      $bar.addClass('is-indeterminate');
+      $('[data-phase="' + key + '"]').text('Downloading…');
+      $('[data-percent="' + key + '"]').text('');
+      return;
+    }
+
+    const percent = Math.round(update.fraction * 100);
+    $bar.removeClass('is-indeterminate');
+    $fill.css('width', percent + '%');
+    $('[data-phase="' + key + '"]').text('Downloading…');
+    $('[data-percent="' + key + '"]').text(percent + '%');
+  }
+
+  /**
+   * A key for one download, minted here.
+   *
+   * Not a counter and not the master's name: two tabs open on this screen would collide on
+   * either, and the second download would watch the first one's progress.
+   */
+  function progressToken() {
+    return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+  }
+
+  function downloadMaster(key) {
+    const $button = $('[data-get="' + key + '"]').prop('disabled', true);
+    resetProgress(key);
+
+    // The build is the wait, and the transfer is not: the server cannot send a byte of an
+    // xlsx until the whole workbook is finished. So the rows being copied are polled while
+    // the request is in flight, and the bar spends the long phase counting something real.
+    const token = progressToken();
+    let building = true;
+
+    const poll = function () {
+      if (!building) {
+        return;
+      }
+      MaitAI.api
+        .uploadSnapshotProgress(token)
+        .done(function (position) {
+          if (building && position.total) {
+            showProgress(key, {
+              phase: 'preparing',
+              fraction: Math.min(1, position.rows / position.total),
+            });
+          }
+        })
+        .always(function () {
+          if (building) {
+            // Chained rather than on an interval: a slow poll must not stack up behind
+            // itself on a connection that is already carrying the download.
+            window.setTimeout(poll, 400);
+          }
+        });
+    };
+    window.setTimeout(poll, 250);
+
+    MaitAI.api
+      .download(
+        '/admin/uploads/snapshots/' + key + '/?progress=' + encodeURIComponent(token),
+        key + '-master.xlsx',
+        function (update) {
+          if (update.phase !== 'preparing') {
+            // The first byte has landed, so the build is over and the poll has nothing left
+            // to say. Stopped here rather than in `.then`, or a reply already in flight would
+            // paint a stale build percentage over the transfer.
+            building = false;
+          }
+          showProgress(key, update);
+        }
+      )
+      .then(function () {
+        // Left on screen for a moment rather than cleared on the same frame: a bar that
+        // vanishes the instant it fills never showed the operator that it finished.
+        window.setTimeout(function () {
+          resetProgress(key);
+        }, 1400);
+      })
+      .catch(function () {
+        resetProgress(key);
+        MaitAI.shell.alert('That master could not be prepared. Try again in a moment.');
+      })
+      .finally(function () {
+        building = false;
+        $button.prop('disabled', false);
+      });
+  }
+
+  /* --- downloading one history row's original file ---------------------------------------
+   * The file name in the history table opens a small confirming dialog — the file named, then
+   * Download or Cancel — and Download streams back the exact file that was uploaded for that
+   * row (`GET /admin/uploads/{id}/file/`). It reuses the masters dialog's `.picker` chrome and
+   * the same progress bar, so the two downloads look and behave the same. */
+
+  const fileDl = { id: null };
+
+  function resetFileProgress() {
+    $('#file-dl-progress').prop('hidden', true);
+    $('#file-dl-bar').removeClass('is-indeterminate');
+    $('#file-dl-fill').css('width', 0);
+    $('#file-dl-phase').text('');
+    $('#file-dl-percent').text('');
+  }
+
+  function showFileProgress(update) {
+    $('#file-dl-progress').prop('hidden', false);
+    const $bar = $('#file-dl-bar');
+    const $fill = $('#file-dl-fill');
+    if (update.phase === 'done') {
+      $bar.removeClass('is-indeterminate');
+      $fill.css('width', '100%');
+      $('#file-dl-phase').text('Saved to your downloads');
+      $('#file-dl-percent').text('100%');
+      return;
+    }
+    // `fraction === null` is a body with no declared length — the stripe says "working"
+    // honestly rather than a guessed number, the same choice the master download makes.
+    if (update.fraction === null || update.fraction === undefined) {
+      $bar.addClass('is-indeterminate');
+      $('#file-dl-phase').text('Downloading…');
+      $('#file-dl-percent').text('');
+      return;
+    }
+    const percent = Math.round(update.fraction * 100);
+    $bar.removeClass('is-indeterminate');
+    $fill.css('width', percent + '%');
+    $('#file-dl-phase').text('Downloading…');
+    $('#file-dl-percent').text(percent + '%');
+  }
+
+  function openFileDialog(id, name) {
+    fileDl.id = id;
+    $('#file-dl-name').text(name || 'the uploaded file');
+    resetFileProgress();
+    $('#file-dl-download').prop('disabled', false);
+    const dialog = document.getElementById('file-dl');
+    if (!dialog.open) {
+      // `showModal`, not `show`: it is what makes the page behind inert and gives Escape its
+      // meaning — the same reason the masters dialog uses it.
+      dialog.showModal();
+    }
+  }
+
+  function closeFileDialog() {
+    const dialog = document.getElementById('file-dl');
+    if (dialog.open) {
+      dialog.close();
+    }
+  }
+
+  /* A click on a dialog's backdrop is dispatched to the dialog element itself, so the hit is
+     tested against its box — the same handling the masters dialog uses. */
+  function fileBackdropCloses(event) {
+    const box = event.currentTarget.getBoundingClientRect();
+    const outside =
+      event.clientX < box.left ||
+      event.clientX > box.right ||
+      event.clientY < box.top ||
+      event.clientY > box.bottom;
+    if (outside) {
+      closeFileDialog();
+    }
+  }
+
+  function downloadFile() {
+    if (!fileDl.id) {
+      return;
+    }
+    const name = $('#file-dl-name').text();
+    const $button = $('#file-dl-download').prop('disabled', true);
+    resetFileProgress();
+
+    MaitAI.api
+      .download('/admin/uploads/' + encodeURIComponent(fileDl.id) + '/file/', name, showFileProgress)
+      .then(function () {
+        // Left on screen for a beat so the operator sees it finish, then the dialog closes.
+        window.setTimeout(closeFileDialog, 1000);
+      })
+      .catch(function () {
+        resetFileProgress();
+        MaitAI.shell.alert('That file could not be downloaded — it may no longer be stored.');
+      })
+      .finally(function () {
+        $button.prop('disabled', false);
       });
   }
 
@@ -470,6 +856,7 @@
         total_rows: 0,
         processed_rows: 0,
         success_rows: 0,
+        skipped_rows: 0,
         failed_rows: 0,
         created_at: startedAt,
       };
@@ -496,11 +883,19 @@
       this.value = '';
     });
 
-    $('#templates').on('click', function () {
-      MaitAI.shell.alert(
-        'Templates are the SAP exports themselves — upload the file SAP produces, unedited.',
-        'warn'
-      );
+    $('#templates').on('click', openMasters);
+    $('#masters-close').on('click', closeMasters);
+    $('#masters').on('click', backdropCloses);
+    $('#masters').on('click', '[data-get]', function () {
+      downloadMaster(String($(this).data('get')));
     });
+
+    // The file name in each history row opens the download dialog for that row's original file.
+    $('#rows').on('click', '.filelink', function () {
+      openFileDialog(String($(this).data('file-id')), $(this).text());
+    });
+    $('#file-dl-close, #file-dl-cancel').on('click', closeFileDialog);
+    $('#file-dl').on('click', fileBackdropCloses);
+    $('#file-dl-download').on('click', downloadFile);
   });
 })(window.MaitAI, jQuery);

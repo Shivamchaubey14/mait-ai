@@ -54,6 +54,7 @@
             <option value="">Role: all</option>
             <option value="super_admin">Super admin</option>
             <option value="admin">Admin</option>
+            <option value="normal_user">Normal user</option>
             <option value="mait">Mait</option>
           </select>
         </section>
@@ -148,6 +149,40 @@
             </div>
 
             <div class="field field--iconed">
+              <label class="field__label" for="new-mobile">
+                <span class="field__icon field__icon--mobile" aria-hidden="true">
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M7 2h10v20H7zM11 18h2" />
+                  </svg>
+                </span>
+                Mobile number
+              </label>
+              <input
+                class="input field__control"
+                id="new-mobile"
+                type="tel"
+                inputmode="numeric"
+                maxlength="10"
+                autocomplete="off"
+                placeholder="9876543210"
+              />
+              <!-- Said here rather than left to be discovered: this box is the difference
+                   between an account that works at a desk and one that also works in a yard.
+                   An office admin needs no number at all. -->
+              <p class="field__hint">
+                Optional. For a zonal manager it is the number they sign into the app with — give
+                them a zone as well, and the app opens for them.
+              </p>
+            </div>
+
+            <div class="field field--iconed">
               <label class="field__label" for="new-role">
                 <span class="field__icon field__icon--role" aria-hidden="true">
                   <svg
@@ -166,8 +201,12 @@
               <select class="select field__control" id="new-role">
                 <option value="admin">Admin</option>
                 <option value="super_admin">Super Admin</option>
+                <option value="normal_user">Normal User</option>
               </select>
-              <p class="field__hint">Super Admin can create more accounts</p>
+              <p class="field__hint">
+                Super Admin can create more accounts. A Normal User works the same pages as an
+                Admin but cannot delete AI events.
+              </p>
             </div>
 
             <div class="field field--iconed">
@@ -190,12 +229,47 @@
               <p class="field__hint">They are asked to change it on first sign-in</p>
             </div>
 
+            <!-- Full width, under the five short fields: it is seventeen ticks, and it is
+                 the field that decides what this account is for. -->
+            <div class="field field--iconed field--wide" id="new-access-field">
+              <label class="field__label" for="new-access">
+                <span class="field__icon field__icon--pages" aria-hidden="true">
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M3 3h7v7H3zM14 3h7v4h-7zM14 11h7v10h-7zM3 14h7v7H3z" />
+                  </svg>
+                </span>
+                Pages they can open
+                <span class="field__count" id="new-access-count">—</span>
+              </label>
+              <div class="access__quick">
+                <button class="btn btn--good-outline" type="button" id="new-access-all">
+                  Select all
+                </button>
+                <button class="btn" type="button" id="new-access-none">Clear</button>
+              </div>
+              <div class="access" id="new-access" role="group" aria-label="Pages"></div>
+              <p class="field__hint" id="new-access-hint">
+                This is the whole sidebar they will see. It can be changed afterwards.
+              </p>
+            </div>
+
             <div class="form-actions">
               <button class="btn btn--primary" type="submit">Create account</button>
               <button class="btn" type="button" id="create-cancel">Cancel</button>
             </div>
           </form>
         </section>
+
+        <!-- The access editor renders itself in here, the way the Mait editor does on the
+             two screens that open it. -->
+        <div id="access-editor"></div>
 
         <section class="panel panel--flush" aria-labelledby="roster-title">
           <div class="panel__head panel__head--flush">
@@ -218,13 +292,49 @@
             </h2>
             <span class="panel__count" id="active-count">—</span>
           </div>
+          <!-- Only on screen once something is ticked. A bar that is always there is a row of
+               disabled buttons an operator learns to read past, and this one carries the two
+               things that matter — how many, and what will happen to them. -->
+          <section class="bulk" id="bulk" hidden aria-label="Selected accounts">
+            <p class="bulk__count" id="bulk-count">—</p>
+            <div class="bulk__actions">
+              <button class="btn btn--good-outline" type="button" id="bulk-activate" hidden>
+                Activate
+              </button>
+              <button class="btn btn--danger-outline" type="button" id="bulk-deactivate" hidden>
+                Deactivate
+              </button>
+              <!-- The training / SMS-outage switch for a whole group at once — the same code
+                   123456, on or off, for every ticked account. -->
+              <button class="btn btn--warn-outline" type="button" id="bulk-fixed-on" hidden>
+                Fixed code on
+              </button>
+              <button class="btn btn--soft" type="button" id="bulk-fixed-off" hidden>
+                Fixed code off
+              </button>
+              <button class="btn btn--soft" type="button" id="bulk-clear">Clear</button>
+            </div>
+            <p class="bulk__status" id="bulk-status" role="status" aria-live="polite"></p>
+          </section>
+
           <div class="table-wrap">
             <table class="table">
               <thead>
                 <tr>
+                  <th class="col-pick" scope="col">
+                    <input
+                      class="pick pick--all"
+                      id="pick-all"
+                      type="checkbox"
+                      aria-label="Select every account on this page"
+                    />
+                  </th>
                   <th scope="col">User</th>
                   <th scope="col">Username</th>
                   <th scope="col">Role</th>
+                  <!-- What the account is for, in a column of its own. Role says what kind
+                       of account it is; this says which of the seventeen screens it works. -->
+                  <th scope="col">Pages</th>
                   <th scope="col">Scope</th>
                   <th scope="col">Last sign-in</th>
                   <th scope="col">Status</th>
@@ -234,9 +344,61 @@
                   <th scope="col">Action</th>
                 </tr>
               </thead>
-              <tbody id="rows">
-                <tr>
-                  <td class="table__empty" colspan="7">Loading…</td>
+              <tbody id="rows" aria-busy="true">
+                <tr class="skeleton-row" aria-hidden="true">
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                </tr>
+                <tr class="skeleton-row" aria-hidden="true">
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                </tr>
+                <tr class="skeleton-row" aria-hidden="true">
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                </tr>
+                <tr class="skeleton-row" aria-hidden="true">
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                </tr>
+                <tr class="skeleton-row" aria-hidden="true">
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
                 </tr>
               </tbody>
             </table>
@@ -250,7 +412,9 @@
             <p class="notice__title">Field staff never get a portal account</p>
             <p class="notice__body">
               Maits sign in to the app with an OTP. Portal roles are Admin and Super Admin only, and
-              a Mait is activated from their SAP record on the Maits screen.
+              a Mait is activated from their SAP record on the Maits screen. A Super Admin reaches
+              every page by role, so only an Admin has pages to assign — and nobody changes their
+              own.
             </p>
           </div>
         </div>

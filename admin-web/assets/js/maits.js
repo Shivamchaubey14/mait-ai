@@ -14,7 +14,13 @@
   const ui = MaitAI.ui;
   const LIMIT = 25;
 
-  const state = { offset: 0, rows: [], needsMobile: false, pendingOnly: false };
+  const state = {
+    offset: 0,
+    rows: [],
+    needsMobile: false,
+    pendingOnly: false,
+    deactivatedOnly: false,
+  };
 
   function statusCell(mait) {
     if (!mait.is_active) {
@@ -26,15 +32,22 @@
     if (!mait.activated) {
       return ui.pill('Not activated', 'warn');
     }
+    // Activated, then switched off on the Users screen. Checked after "Not activated" because a
+    // deactivated account is by definition one that activated first — `account_active` is null
+    // for anyone who never did, and only `false` says the login was turned off.
+    if (mait.account_active === false) {
+      return ui.pill('Deactivated', 'bad');
+    }
     return ui.pill('Active', 'good');
   }
 
   function row(mait) {
-    const cls = mait.needs_mobile
-      ? ' class="is-blocked"'
-      : !mait.activated
-        ? ' class="is-waiting"'
-        : '';
+    const cls =
+      mait.needs_mobile || mait.account_active === false
+        ? ' class="is-blocked"'
+        : !mait.activated
+          ? ' class="is-waiting"'
+          : '';
     return (
       '<tr' +
       cls +
@@ -59,9 +72,13 @@
       '<td>' +
       statusCell(mait) +
       '</td>' +
-      '<td><button class="btn" type="button" data-edit="' +
+      '<td class="table__action"><button class="btn btn--warn" type="button" data-edit="' +
       ui.escapeHtml(mait.sahayak_vendor_code) +
-      '">Edit</button></td>' +
+      '">' +
+      '<svg class="btn__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+      'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<path d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z" /></svg>' +
+      'Edit</button></td>' +
       '</tr>'
     );
   }
@@ -77,6 +94,9 @@
     }
     if (state.pendingOnly) {
       params.activated = 'false';
+    }
+    if (state.deactivatedOnly) {
+      params.account_active = 'false';
     }
     return params;
   }
@@ -207,6 +227,15 @@
       $(this)
         .toggleClass('is-active', state.pendingOnly)
         .attr('aria-pressed', String(state.pendingOnly));
+      load();
+    });
+
+    $('#filter-deactivated').on('click', function () {
+      state.deactivatedOnly = !state.deactivatedOnly;
+      state.offset = 0;
+      $(this)
+        .toggleClass('is-active', state.deactivatedOnly)
+        .attr('aria-pressed', String(state.deactivatedOnly));
       load();
     });
   });

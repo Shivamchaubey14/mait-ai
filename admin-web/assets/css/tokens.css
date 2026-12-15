@@ -92,6 +92,10 @@
   --color-error-wash: #fdecea;
   --color-info-wash: #d8e7fa;
 
+  /* Red has no 100 step of its own the way Green and Yolk do, and a washed button still has to
+     answer the cursor. This is that one step down from `--color-error-wash`. */
+  --color-error-wash-pressed: #fbd8d4;
+
   --color-text: var(--ink-600);
   --color-text-muted: #7a8893;
   --color-text-disabled: var(--ink-300);
@@ -130,6 +134,48 @@
   --chart-4: var(--green-300);
   --chart-5: var(--ink-300);
   --chart-alert: var(--yolk-500);
+
+  /* --- Motion ------------------------------------------------------------------------
+     Three durations, because a screen only makes three kinds of promise.
+
+     `fast` is the portal's existing state change — a hover, a chevron turning, a tooltip
+     appearing. It was already 120ms everywhere it was written by hand; naming it is what
+     stops the next hover being 100 and the one after 150.
+
+     `base` is something arriving that was not there before. It has to be long enough to be
+     read as movement rather than a jump, and short enough that nobody waits for it.
+
+     `slow` is reserved for a shape being drawn — a bar growing out of its baseline. Motion
+     that carries a *quantity* is the one case worth spending time on, because the growing is
+     the thing being understood, not decoration on top of it.
+
+     The easing curve matters more than the numbers. `--ease-out` leaves fast and settles,
+     which is how a thing that was already on its way behaves; a linear arrival reads as a
+     machine placing an object, and a symmetric ease reads as slow at both ends.
+
+     Not mirrored in `mobile/src/theme/tokens.ts`. React Native drives motion through
+     `Animated` in JavaScript rather than through style values, and its timings live at their
+     call sites (`mobile/src/components/pullToRefresh.tsx`) where the gesture defines them. A
+     duration token that nothing on that side can read would be a promise this file cannot
+     keep. */
+  --motion-fast: 120ms;
+  --motion-base: 240ms;
+  --motion-slow: 420ms;
+  /* Between siblings arriving in a row. Small on purpose: a stagger is meant to say "these
+     came in an order", not to make the last card wait for a queue. */
+  --motion-stagger: 40ms;
+
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* A digit turning on its reel, which is a different job from anything above.
+     `--ease-out` is deliberately front-loaded — three quarters of the distance in the first
+     quarter of the time — because a thing arriving should feel like it was already on its
+     way. A digit is not arriving from anywhere: it is a column being turned, and turned
+     through most of its travel in the first eighty milliseconds is a digit that has snapped,
+     which is precisely what a figure updating on its own must not look like. So this one
+     leaves unhurriedly, spends its middle actually travelling, and settles. */
+  --ease-reel: cubic-bezier(0.45, 0.05, 0.15, 1);
 
   /* --- Layout ------------------------------------------------------------------------ */
   --sidebar-width: 248px;

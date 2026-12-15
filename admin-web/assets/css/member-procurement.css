@@ -1,0 +1,175 @@
+/* The member milk-procurement history screen.
+ *
+ * Reuses portal.css for the tiles, panels and tables; adds only what this page introduces — the
+ * member search box, the date range (same control AI events uses), and the cycle-table head and
+ * current-cycle highlight. Every colour is a token; nothing is spelled in hex here. */
+
+@import url('portal.css');
+
+/* --- filter bar sizing (shared shape with AI events) ---------------------------------------- */
+.filters > .input,
+.filters > .select,
+.filters > .pick,
+.filters > .chip,
+.filters > .range,
+.filters > .psearch {
+  height: 38px;
+  min-height: 38px;
+  align-self: center;
+}
+
+/* The member search grows to fill the bar; the range and chip stay their own size beside it. */
+.psearch {
+  position: relative;
+  flex: 1 1 320px;
+  min-width: 240px;
+}
+
+.psearch__icon {
+  position: absolute;
+  left: var(--space-3);
+  top: 50%;
+  transform: translateY(-50%);
+  width: 18px;
+  height: 18px;
+  color: var(--color-text-muted);
+  pointer-events: none;
+}
+
+.psearch__input {
+  width: 100%;
+  height: 100%;
+  padding-left: calc(var(--space-3) + 24px);
+}
+
+/* The matches, dropped under the box and floated over the table rather than pushing it down. */
+.psearch__results {
+  position: absolute;
+  z-index: 20;
+  left: 0;
+  right: 0;
+  top: calc(100% + var(--space-1));
+  max-height: 320px;
+  overflow-y: auto;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-raised);
+  padding: var(--space-1);
+}
+
+.psearch__option {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  border-radius: var(--radius-sm);
+  padding: var(--space-2) var(--space-3);
+  cursor: pointer;
+  color: var(--color-text);
+  font: inherit;
+}
+
+.psearch__option:hover,
+.psearch__option.is-active {
+  background: var(--ink-50);
+}
+
+.psearch__option-name {
+  display: block;
+  font-weight: 600;
+}
+
+.psearch__option-sub {
+  display: block;
+  font-size: 0.82em;
+  color: var(--color-text-muted);
+}
+
+.psearch__empty {
+  padding: var(--space-2) var(--space-3);
+  color: var(--color-text-muted);
+}
+
+/* --- the date range (same as AI events) ----------------------------------------------------- */
+.range {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 38px;
+  padding: 0 var(--space-1);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.range .pick {
+  height: 100%;
+}
+
+.range .pick__button {
+  min-height: 0;
+  height: 100%;
+  border: 0;
+  border-radius: calc(var(--radius-md) - 1px);
+  background: transparent;
+}
+
+.range .pick__button:hover {
+  background: var(--ink-50);
+}
+
+.range__arrow {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--color-text-muted);
+}
+
+/* --- the cycle table card ------------------------------------------------------------------- */
+.cycles__head {
+  padding-bottom: var(--space-4);
+  background: var(--ink-50);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.cycles__icon {
+  color: var(--color-primary-dark);
+  background: var(--color-surface);
+}
+
+/* The open, running cycle is the one this screen is read for, so its row carries a soft wash and
+   a leading accent — it should be found at a glance among the settled months below it. */
+.cycle-row--current {
+  background: var(--color-primary-wash);
+  box-shadow: inset 3px 0 0 0 var(--color-primary);
+}
+
+/* A cycle's day-count, under its dates, in the muted key the other tables use for a sub-line. */
+.cycle-row__days {
+  display: block;
+  font-size: 0.82em;
+  color: var(--color-text-muted);
+}
+
+/* An unrecovered AI carried forward — shown in the warn key (same token the warn tiles use) and
+   a touch heavier, so a debt reads apart from the plain figures in its column. */
+.cycle-row__owing {
+  color: var(--color-secondary-pressed);
+  font-weight: 600;
+}
+
+/* The one-line explainer above the table: how milk is split (share first, then AI, then a carried
+   balance). Muted, roomy, so it reads as a caption rather than a row. */
+.cycles__note {
+  margin: 0 0 var(--space-4);
+  color: var(--color-text-muted);
+  font-size: 0.9em;
+  line-height: 1.5;
+}
+
+.cycles__note strong {
+  color: var(--color-text);
+  font-weight: 600;
+}
