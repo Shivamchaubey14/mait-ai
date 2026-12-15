@@ -23,6 +23,7 @@ param(
     [string]$TaskName = 'MaitAI-Live-Django',
     [string]$BackupDir = 'D:\mait-ai-backups',
     [string]$LogDir = 'D:\mait-ai-live-logs',
+    [string]$ToolsDir = 'D:\mait-ai-live-tools',
     [switch]$SkipMigrate,
     [switch]$SkipBackup,
     [switch]$Force
@@ -69,8 +70,19 @@ function Install-Waitress {
     }
 }
 
+# The scheduled task runs run-django.ps1 from a fixed folder outside the checkout, so deploying
+# (or rolling back to) a commit without these files cannot break the restart. Each deploy
+# refreshes them from the copy of the scripts running this deploy.
+function Update-LaunchScripts {
+    New-Item -ItemType Directory -Force $ToolsDir | Out-Null
+    foreach ($f in 'run-django.ps1', 'run-django.cmd') {
+        Copy-Item (Join-Path $PSScriptRoot $f) (Join-Path $ToolsDir $f) -Force
+    }
+}
+
 function Restart-Django {
     Install-Waitress
+    Update-LaunchScripts
     Step "Restarting Django ($TaskName on port $Port)"
     try { Stop-ScheduledTask -TaskName $TaskName -ErrorAction Stop } catch { }
     # Stopping the task ends its PowerShell host; the waitress process under it is ended by port.

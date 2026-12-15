@@ -27,6 +27,7 @@ param(
     [string]$RunnerDir = 'D:\actions-runner-mait',
     [string]$RunnerName = "$env:COMPUTERNAME-mait-live",
     [string]$TaskName = 'MaitAI-Live-Django',
+    [string]$ToolsDir = 'D:\mait-ai-live-tools',
     [switch]$SkipRunner
 )
 
@@ -86,7 +87,10 @@ try {
 
 # --- 4. Scheduled task that serves Django ---------------------------------------------
 Step "Registering scheduled task $TaskName"
-$runDjango = Join-Path $LiveDir 'scripts\deploy\run-django.ps1'
+# The launch scripts live outside the checkout, so a deploy of any commit cannot remove them.
+New-Item -ItemType Directory -Force $ToolsDir | Out-Null
+foreach ($f in 'run-django.ps1', 'run-django.cmd') { Copy-Item (Join-Path $PSScriptRoot $f) (Join-Path $ToolsDir $f) -Force }
+$runDjango = Join-Path $ToolsDir 'run-django.ps1'
 $action = New-ScheduledTaskAction -Execute 'powershell.exe' `
     -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$runDjango`" -LiveDir `"$LiveDir`" -Port $Port"
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew `

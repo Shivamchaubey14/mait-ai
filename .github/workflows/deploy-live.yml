@@ -87,9 +87,11 @@ jobs:
             Start-Sleep -Seconds 20
           }
 
+      # The deploy scripts come from this workflow's own commit (main), not from the commit being
+      # deployed, so a rollback to a commit from before the pipeline still has them.
       - uses: actions/checkout@v4
         with:
-          ref: ${{ steps.target.outputs.sha }}
+          ref: ${{ github.sha }}
           sparse-checkout: scripts/deploy
 
       - name: Deploy
