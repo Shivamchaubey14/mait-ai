@@ -4,7 +4,7 @@ name: Deploy live (office server)
 #
 #   merge a PR into main ─▶ Backend CI runs on GitHub ─▶ this workflow waits for its Tests job
 #   on the same commit ─▶ if the tests passed, the self-hosted runner on the office machine runs
-#   scripts/deploy/deploy-live.ps1, which updates D:\mait-ai-live, migrates (after a database
+#   scripts/deploy/deploy-live.ps1, which updates D:\mait-ai in place, migrates (after a database
 #   dump), restarts Django and health-checks it, rolling back on failure.
 #
 # Set-up and operation: docs/DEPLOY_LIVE.md.

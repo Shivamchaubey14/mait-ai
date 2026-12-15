@@ -7,7 +7,7 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\deploy\deploy-live.ps1 -Sha <commit>
 #
 # What it does, in order (the running server is only touched after the new code checks out):
-#   1. check out <Sha> in the live folder (D:\mait-ai-live) — never in the editing folder
+#   1. check out <Sha> in the live app folder (D:\mait-ai on the office desktop)
 #   2. reinstall Python packages, but only if backend/requirements changed
 #   3. `manage.py check` — a broken import stops here, with the old code put back
 #   4. if migrations are pending: dump the database to D:\mait-ai-backups, then migrate
@@ -18,7 +18,7 @@
 # =======================================================================================
 param(
     [Parameter(Mandatory = $true)][string]$Sha,
-    [string]$LiveDir = 'D:\mait-ai-live',
+    [string]$LiveDir = 'D:\mait-ai',
     [int]$Port = 8010,
     [string]$TaskName = 'MaitAI-Live-Django',
     [string]$BackupDir = 'D:\mait-ai-backups',

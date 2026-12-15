@@ -13,7 +13,7 @@ feature branch ──PR──▶ develop ──release PR──▶ main
                                                  ▼
           "Deploy live" workflow on the office desktop's self-hosted runner
                                                  │
-                       scripts/deploy/deploy-live.ps1  (D:\mait-ai-live)
+                       scripts/deploy/deploy-live.ps1  (D:\mait-ai)
      checkout ─▶ pip (if requirements changed) ─▶ manage.py check ─▶ DB dump + migrate (if
      migrations are pending) ─▶ collectstatic ─▶ restart Django ─▶ health check ─▶ live
                                                      (or automatic rollback)
@@ -25,10 +25,9 @@ Nothing is copied by hand. **Merging into `main` is the release.**
 
 | Path | What it is |
 | --- | --- |
-| `D:\mait-ai` | The app folder the desktop ran before the pipeline. No longer served; it still holds the photo store. |
-| `D:\mait-ai-live` | The live checkout. Only the pipeline changes it (detached at the deployed commit). |
-| `D:\mait-ai-live\backend\.env` | **Live settings** (OTP mode, SMS keys, database). Edit here, then restart Django. |
-| `D:\mait-ai-live\backend\media` | Junction to `D:\mait-ai\backend\media`: one store of uploaded photos. |
+| `D:\mait-ai` | The live app, a git checkout that the pipeline updates in place (detached at the deployed commit). **Do not edit code here**: each deploy resets it to `main`. |
+| `D:\mait-ai\backend\.env` | **Live settings** (OTP mode, SMS keys, database). Edit here, then restart Django. Git never touches it. |
+| `D:\mait-ai\backend\media` | The uploaded photos. Git ignores this folder; deploys never touch it. Back it up separately. |
 | `D:\mait-ai-live-logs` | `django-8010.log` (server output) and `deploy-history.log` (every deploy and rollback). |
 | `D:\mait-ai-backups` | A `mysqldump` taken before every deploy that runs migrations (newest 10 kept). |
 | `D:\actions-runner-mait` | The GitHub Actions runner (label `mait-live`). |
@@ -50,8 +49,8 @@ Two scheduled tasks (Task Scheduler, current user):
   *ref*. Code goes back; a migration is not reversed (restore the dump in `D:\mait-ai-backups` if
   one must be).
 * **Deploy by hand** (e.g. GitHub is down):
-  `powershell -ExecutionPolicy Bypass -File D:\mait-ai-live\scripts\deploy\deploy-live.ps1 -Sha origin/main`
-* **Change a live setting:** edit `D:\mait-ai-live\backend\.env`, then
+  `powershell -ExecutionPolicy Bypass -File D:\mait-ai\scripts\deploy\deploy-live.ps1 -Sha origin/main`
+* **Change a live setting:** edit `D:\mait-ai\backend\.env`, then
   `schtasks /end /tn MaitAI-Live-Django` and `schtasks /run /tn MaitAI-Live-Django`.
 
 What is **not** deployed by this pipeline: the mobile app (build an APK with
@@ -86,9 +85,10 @@ Do this once, on the desktop, after the pipeline is on `main`:
 
    If the app does not run from `D:\mait-ai` today, add `-SourceDir <that folder>`.
 
-It installs Git (and Python 3.13) if they are missing and creates the live folder, copying `.env`
-and the certificate and linking the photo store. Then it registers the two scheduled tasks and the
-runner, and runs the first deploy, which moves Django over to the live folder on the same port.
+It installs Git (and Python 3.13) if they are missing and turns the existing `D:\mait-ai` into a
+git checkout of `main` in place, keeping `.env`, `.venv`, the photos and the certificate as they
+are. Then it registers the two scheduled tasks and the runner, and runs the first deploy, which
+restarts Django under the scheduled task on the same port.
 Caddy keeps running, so the site is down only for the seconds of the restart. Finally it points
 `D:\start_all.ps1` at `D:\mait-ai-live-tools\start-live.ps1`, keeping a `.before-cicd.bak` copy.
 Running it again is safe.

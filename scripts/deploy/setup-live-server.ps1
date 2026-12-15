@@ -10,15 +10,14 @@
 #
 # What it does (each step is skipped if already done, so it is safe to run again):
 #   1. installs Git if it is missing, and finds Python 3.13 (installs it if missing)
-#   2. D:\mait-ai-live — a clean checkout of main that only the pipeline changes
-#        backend\.env       copied once from the app folder that runs today (-SourceDir);
-#                           live settings are edited HERE from now on
-#        backend\media      a junction to the existing photo store (nothing is moved)
-#        infra\caddy\certs  copied from the app folder
+#   2. D:\mait-ai — the app folder that runs today is updated IN PLACE: it becomes (or already
+#        is) a git checkout of main. .env, .venv, the photos in backend\media, the certificate
+#        and node_modules are ignored by git and are never touched. Do not edit code here:
+#        every deploy resets the code to what is on main.
 #   3. scheduled task "MaitAI-Live-Django" (waitress on 127.0.0.1:8010, restarted by deploys)
 #   4. a GitHub Actions runner in D:\actions-runner-mait (label mait-live), started at logon
 #   5. the first deploy: database backup if migrations are pending, migrate, collectstatic,
-#      then Django is switched to the live folder on the same port — Caddy keeps running and
+#      then Django is restarted under the scheduled task on the same port — Caddy keeps running and
 #      keeps forwarding to 127.0.0.1:8010, so the site stays up apart from a few seconds
 #   6. D:\start_all.ps1 (if present) is pointed at the live launcher (a backup is kept)
 #
@@ -26,7 +25,7 @@
 # =======================================================================================
 param(
     [string]$SourceDir = 'D:\mait-ai',
-    [string]$LiveDir = 'D:\mait-ai-live',
+    [string]$LiveDir = 'D:\mait-ai',
     [string]$Repo = 'Shivamchaubey14/mait-ai',
     [string]$Ref = 'origin/main',
     [int]$Port = 8010,
@@ -84,15 +83,28 @@ if (-not (Test-Path $Python)) { throw "Python not found at $Python. Pass -Python
 Write-Host "    Python: $Python"
 
 # --- 2. Live checkout and shared files ------------------------------------------------
+$repoUrl = "https://github.com/$Repo.git"
 if (-not (Test-Path (Join-Path $LiveDir '.git'))) {
-    Step "Cloning $Repo into $LiveDir"
-    Invoke-Native git @('clone', '--quiet', "https://github.com/$Repo.git", $LiveDir)
+    if (Test-Path $LiveDir) {
+        # The app folder that runs today, pasted without git: make it a checkout in place.
+        # Files git ignores (.env, .venv, media, certificates, node_modules) are kept as they are.
+        Step "Turning $LiveDir into a git checkout of $Repo"
+        Invoke-Native git @('-C', $LiveDir, 'init', '--quiet')
+    } else {
+        Step "Cloning $Repo into $LiveDir"
+        Invoke-Native git @('clone', '--quiet', $repoUrl, $LiveDir)
+    }
+}
+if (git -C $LiveDir remote 2>$null | Where-Object { $_ -eq 'origin' }) {
+    Invoke-Native git @('-C', $LiveDir, 'remote', 'set-url', 'origin', $repoUrl)
+} else {
+    Invoke-Native git @('-C', $LiveDir, 'remote', 'add', 'origin', $repoUrl)
 }
 Invoke-Native git @('-C', $LiveDir, 'fetch', '--quiet', '--prune', 'origin')
 $backend = Join-Path $LiveDir 'backend'
 $deployScripts = Join-Path $LiveDir 'scripts\deploy'
 if (-not (Test-Path (Join-Path $deployScripts 'deploy-live.ps1'))) {
-    # The default branch may predate the pipeline; take the scripts from the release.
+    # A pasted or older copy predates the pipeline; move it to the release (same app code).
     Invoke-Native git @('-C', $LiveDir, 'checkout', '--quiet', '--force', '--detach', $Ref)
 }
 
@@ -102,7 +114,8 @@ if (-not (Test-Path $liveEnv)) {
     Copy-Item (Join-Path $SourceDir 'backend\.env') $liveEnv
 }
 $liveMedia = Join-Path $backend 'media'
-if (-not (Test-Path $liveMedia)) {
+$inPlace = (Resolve-Path $SourceDir).Path.TrimEnd('\') -eq (Resolve-Path $LiveDir).Path.TrimEnd('\')
+if (-not $inPlace -and -not (Test-Path $liveMedia)) {
     Step 'Linking backend\media to the existing photo store'
     $srcMedia = Join-Path $SourceDir 'backend\media'
     New-Item -ItemType Directory -Force $srcMedia | Out-Null
@@ -204,6 +217,6 @@ if (Test-Path $StartAll) {
 if (-not $SkipRunner) { Start-ScheduledTask -TaskName 'MaitAI-GitHub-Runner' }
 
 Write-Host ''
-Write-Host "Done. Mait AI now runs from $LiveDir (code $((git -C $LiveDir rev-parse --short HEAD).Trim()))," -ForegroundColor Green
+Write-Host "Done. Mait AI runs from $LiveDir (code $((git -C $LiveDir rev-parse --short HEAD).Trim()))," -ForegroundColor Green
 Write-Host 'and every merge into main is deployed here automatically.' -ForegroundColor Green
-Write-Host "The old app folder $SourceDir is no longer served; keep it until you are happy with the new setup."
+if (-not $inPlace) { Write-Host "The old app folder $SourceDir is no longer served; keep it until you are happy with the new setup." }
