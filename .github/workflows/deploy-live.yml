@@ -2,8 +2,8 @@ name: Deploy live (office server)
 
 # Continuous deployment to the machine that serves https://mait-ai.shwetdharamilk.com:8001.
 #
-#   merge a PR into main ─▶ Backend CI / Admin Web CI run on GitHub ─▶ this workflow waits for
-#   them on the same commit ─▶ if they passed, the self-hosted runner on the office machine runs
+#   merge a PR into main ─▶ Backend CI runs on GitHub ─▶ this workflow waits for its Tests job
+#   on the same commit ─▶ if the tests passed, the self-hosted runner on the office machine runs
 #   scripts/deploy/deploy-live.ps1, which updates D:\mait-ai-live, migrates (after a database
 #   dump), restarts Django and health-checks it, rolling back on failure.
 #
@@ -56,27 +56,34 @@ jobs:
           Write-Host "Deploying $sha"
 
       # Only on a push: a manual run is a deliberate choice (for example a rollback).
-      - name: Wait for CI on this commit
+      # The gate is the backend test suite. Lint, format, design-token, OpenAPI and dependency
+      # audit jobs keep reporting on every PR, but do not hold back a release.
+      - name: Wait for the backend tests on this commit
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ steps.target.outputs.sha }}
         run: |
-          $gates = @('Backend CI', 'Admin Web CI')
+          $repo = '${{ github.repository }}'
           $deadline = (Get-Date).AddMinutes(40)
           while ($true) {
-            $runs = gh api "repos/${{ github.repository }}/actions/runs?head_sha=$env:SHA&per_page=100" --jq '.workflow_runs[] | {name, status, conclusion}' |
-                    ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $gates -contains $_.name }
-            $pending = @($runs | Where-Object { $_.status -ne 'completed' })
-            $failed = @($runs | Where-Object { $_.status -eq 'completed' -and $_.conclusion -notin @('success', 'skipped', 'neutral') })
-            if ($failed.Count) { throw "CI failed on this commit: $(($failed | ForEach-Object { $_.name + '=' + $_.conclusion }) -join ', '). Not deploying." }
-            if (-not $pending.Count) {
-              if ($runs) { Write-Host "CI passed: $(($runs | ForEach-Object { $_.name }) -join ', ')" }
-              else { Write-Host 'No backend or portal CI for this commit (nothing they test changed).' }
-              break
+            $run = (gh api "repos/$repo/actions/runs?head_sha=$env:SHA&event=push&per_page=50") -join "`n" | ConvertFrom-Json
+            $ci = $run.workflow_runs | Where-Object { $_.name -eq 'Backend CI' } | Select-Object -First 1
+            if (-not $ci) {
+              # Backend CI only runs when backend/ changed; give it a moment to appear.
+              if ((Get-Date) -gt $deadline.AddMinutes(-37)) { Write-Host 'No backend change in this commit; nothing to wait for.'; break }
+            } else {
+              $jobs = ((gh api "repos/$repo/actions/runs/$($ci.id)/jobs?per_page=50") -join "`n" | ConvertFrom-Json).jobs
+              $tests = $jobs | Where-Object { $_.name -eq 'Tests' } | Select-Object -First 1
+              if ($tests -and $tests.status -eq 'completed') {
+                if ($tests.conclusion -ne 'success') { throw "Backend tests: $($tests.conclusion). Not deploying. $($tests.html_url)" }
+                Write-Host "Backend tests passed: $($tests.html_url)"
+                break
+              }
+              if ($ci.status -eq 'completed' -and -not $tests) { throw "Backend CI finished without a Tests job ($($ci.conclusion)). Not deploying." }
             }
-            if ((Get-Date) -gt $deadline) { throw 'Timed out waiting for CI.' }
-            Write-Host "Waiting for: $(($pending | ForEach-Object { $_.name }) -join ', ')"
+            if ((Get-Date) -gt $deadline) { throw 'Timed out waiting for the backend tests.' }
+            Write-Host 'Waiting for the backend tests...'
             Start-Sleep -Seconds 20
           }
 

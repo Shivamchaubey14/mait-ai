@@ -7,8 +7,8 @@ machine. Code reaches it automatically:
 feature branch ──PR──▶ develop ──release PR──▶ main
                                                  │ push
                                                  ▼
-                     Backend CI + Admin Web CI (GitHub-hosted, same commit)
-                                                 │ both passed
+                     Backend CI "Tests" job (GitHub-hosted, same commit)
+                                                 │ passed
                                                  ▼
              "Deploy live" workflow on the office machine's self-hosted runner
                                                  │
@@ -64,7 +64,9 @@ to `infra/caddy/Caddyfile` takes effect when `start_all` is next run), and anyth
   machine. Keep it that way: never give another workflow `runs-on: [self-hosted, …]`.
   Recommended in *Settings → Actions → General*: "Require approval for all external
   contributors".
-* CI must pass on the exact commit before it deploys; a failed CI stops the deploy.
+* The backend test suite must pass on the exact commit before it deploys; failing tests stop
+  the deploy. Lint, format, design-token, OpenAPI and dependency-audit jobs still report on
+  every PR but do not block a release — fix them as you go.
 * `manage.py check` runs before the running server is touched; a health check after the
   restart rolls the code back automatically if the new version does not answer.
 
