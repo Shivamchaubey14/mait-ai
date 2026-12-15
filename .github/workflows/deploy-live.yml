@@ -50,7 +50,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REF: ${{ github.event.inputs.ref || github.sha }}
         run: |
-          $sha = gh api "repos/${{ github.repository }}/commits/$env:REF" --jq .sha
+          # Plain REST calls: the office machine does not need the GitHub CLI.
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+          $h = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          $sha = (Invoke-RestMethod -Headers $h -Uri "https://api.github.com/repos/${{ github.repository }}/commits/$env:REF").sha
           if (-not $sha) { throw "Unknown ref $env:REF" }
           "sha=$sha" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
           Write-Host "Deploying $sha"
@@ -65,15 +68,17 @@ jobs:
           SHA: ${{ steps.target.outputs.sha }}
         run: |
           $repo = '${{ github.repository }}'
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+          $h = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
           $deadline = (Get-Date).AddMinutes(40)
           while ($true) {
-            $run = (gh api "repos/$repo/actions/runs?head_sha=$env:SHA&event=push&per_page=50") -join "`n" | ConvertFrom-Json
+            $run = Invoke-RestMethod -Headers $h -Uri "https://api.github.com/repos/$repo/actions/runs?head_sha=$env:SHA&event=push&per_page=50"
             $ci = $run.workflow_runs | Where-Object { $_.name -eq 'Backend CI' } | Select-Object -First 1
             if (-not $ci) {
               # Backend CI only runs when backend/ changed; give it a moment to appear.
               if ((Get-Date) -gt $deadline.AddMinutes(-37)) { Write-Host 'No backend change in this commit; nothing to wait for.'; break }
             } else {
-              $jobs = ((gh api "repos/$repo/actions/runs/$($ci.id)/jobs?per_page=50") -join "`n" | ConvertFrom-Json).jobs
+              $jobs = (Invoke-RestMethod -Headers $h -Uri "https://api.github.com/repos/$repo/actions/runs/$($ci.id)/jobs?per_page=50").jobs
               $tests = $jobs | Where-Object { $_.name -eq 'Tests' } | Select-Object -First 1
               if ($tests -and $tests.status -eq 'completed') {
                 if ($tests.conclusion -ne 'success') { throw "Backend tests: $($tests.conclusion). Not deploying. $($tests.html_url)" }

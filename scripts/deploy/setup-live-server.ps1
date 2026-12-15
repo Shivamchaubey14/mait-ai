@@ -1,59 +1,104 @@
 ﻿# =======================================================================================
-# One-time set-up of this machine as the Mait AI live server with automatic deploys.
+# One-time set-up of the OFFICE DESKTOP (the machine that serves Mait AI) for automatic
+# deploys. Run it ON THAT MACHINE, as the user who is logged in there, in PowerShell:
 #
-#   powershell -ExecutionPolicy Bypass -File scripts\deploy\setup-live-server.ps1
+#   iwr https://raw.githubusercontent.com/Shivamchaubey14/mait-ai/main/scripts/deploy/setup-live-server.ps1 -OutFile $env:TEMP\mait-setup.ps1
+#   powershell -ExecutionPolicy Bypass -File $env:TEMP\mait-setup.ps1 -RunnerToken <token>
 #
-# Creates (each step is skipped if it is already done, so it is safe to run again):
-#   D:\mait-ai-live            a clean checkout that only the pipeline changes (live code)
-#     backend\.env             copied once from the editing folder; edit LIVE settings here
-#     backend\media            a junction to the editing folder's media (one photo store)
-#     infra\caddy\certs        copied from the editing folder (TLS certificate + key)
-#     backend\.venv            the live Python environment
-#   Scheduled task "MaitAI-Live-Django"   runs run-django.ps1 (waitress on 127.0.0.1:8010)
-#   D:\actions-runner-mait     a GitHub Actions self-hosted runner (label: mait-live) that
-#                              runs the deploy job, started at logon by the scheduled task
-#                              "MaitAI-GitHub-Runner"
+# <token>: GitHub → the repo → Settings → Actions → Runners → "New self-hosted runner" → the
+# value after --token (valid one hour). Not needed if the GitHub CLI is signed in here.
 #
-# Needs: git, the GitHub CLI signed in (gh auth status) with admin rights on the repo, and
-# Python 3.13. Does not need administrator rights.
+# What it does (each step is skipped if already done, so it is safe to run again):
+#   1. installs Git if it is missing, and finds Python 3.13 (installs it if missing)
+#   2. D:\mait-ai-live — a clean checkout of main that only the pipeline changes
+#        backend\.env       copied once from the app folder that runs today (-SourceDir);
+#                           live settings are edited HERE from now on
+#        backend\media      a junction to the existing photo store (nothing is moved)
+#        infra\caddy\certs  copied from the app folder
+#   3. scheduled task "MaitAI-Live-Django" (waitress on 127.0.0.1:8010, restarted by deploys)
+#   4. a GitHub Actions runner in D:\actions-runner-mait (label mait-live), started at logon
+#   5. the first deploy: database backup if migrations are pending, migrate, collectstatic,
+#      then Django is switched to the live folder on the same port — Caddy keeps running and
+#      keeps forwarding to 127.0.0.1:8010, so the site stays up apart from a few seconds
+#   6. D:\start_all.ps1 (if present) is pointed at the live launcher (a backup is kept)
+#
+# No administrator rights needed.
 # =======================================================================================
 param(
-    [string]$LiveDir = 'D:\mait-ai-live',
     [string]$SourceDir = 'D:\mait-ai',
+    [string]$LiveDir = 'D:\mait-ai-live',
     [string]$Repo = 'Shivamchaubey14/mait-ai',
     [string]$Ref = 'origin/main',
     [int]$Port = 8010,
-    [string]$Python = 'D:\Dev\Apps\Python313\python.exe',
+    [string]$Python = '',
+    [string]$RunnerToken = '',
     [string]$RunnerDir = 'D:\actions-runner-mait',
     [string]$RunnerName = "$env:COMPUTERNAME-mait-live",
     [string]$TaskName = 'MaitAI-Live-Django',
     [string]$ToolsDir = 'D:\mait-ai-live-tools',
-    [switch]$SkipRunner
+    [string]$StartAll = 'D:\start_all.ps1',
+    [switch]$SkipRunner,
+    [switch]$SkipDeploy
 )
 
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 function Step($text) { Write-Host "==> $text" -ForegroundColor Cyan }
 function Invoke-Native([string]$Exe, [string[]]$Arguments) {
     & $Exe @Arguments
     if ($LASTEXITCODE -ne 0) { throw "$Exe $($Arguments -join ' ') failed with exit code $LASTEXITCODE" }
 }
+function Update-Path {
+    $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+}
 
-# --- 1. Live checkout -----------------------------------------------------------------
+if (-not (Test-Path (Join-Path $SourceDir 'backend\.env'))) {
+    throw "No $SourceDir\backend\.env. Pass -SourceDir with the folder Mait AI runs from today."
+}
+
+# --- 1. Tools: Git and Python ---------------------------------------------------------
+if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+    Step 'Installing Git'
+    Invoke-Native winget @('install', '--id', 'Git.Git', '-e', '--silent', '--accept-package-agreements', '--accept-source-agreements')
+    Update-Path
+}
+if (-not $Python) {
+    # The Python the current live virtualenv was built with is known to work with the app.
+    $cfg = Join-Path $SourceDir 'backend\.venv\pyvenv.cfg'
+    if (Test-Path $cfg) {
+        $homeLine = Get-Content $cfg | Where-Object { $_ -match '^\s*home\s*=' } | Select-Object -First 1
+        if ($homeLine) { $candidate = Join-Path ($homeLine -replace '^\s*home\s*=\s*', '').Trim() 'python.exe'; if (Test-Path $candidate) { $Python = $candidate } }
+    }
+}
+if (-not $Python -and (Get-Command py -ErrorAction SilentlyContinue)) {
+    $found = & py -3.13 -c "import sys; print(sys.executable)" 2>$null
+    if ($LASTEXITCODE -eq 0 -and $found) { $Python = $found.Trim() }
+}
+if (-not $Python) {
+    Step 'Installing Python 3.13'
+    Invoke-Native winget @('install', '--id', 'Python.Python.3.13', '-e', '--silent', '--accept-package-agreements', '--accept-source-agreements')
+    $Python = Join-Path $env:LOCALAPPDATA 'Programs\Python\Python313\python.exe'
+}
+if (-not (Test-Path $Python)) { throw "Python not found at $Python. Pass -Python <path to python.exe>." }
+Write-Host "    Python: $Python"
+
+# --- 2. Live checkout and shared files ------------------------------------------------
 if (-not (Test-Path (Join-Path $LiveDir '.git'))) {
     Step "Cloning $Repo into $LiveDir"
     Invoke-Native git @('clone', '--quiet', "https://github.com/$Repo.git", $LiveDir)
 }
 Invoke-Native git @('-C', $LiveDir, 'fetch', '--quiet', '--prune', 'origin')
-if (-not (Test-Path (Join-Path $LiveDir 'backend\.venv'))) {
-    Step "Checking out $Ref"
+$backend = Join-Path $LiveDir 'backend'
+$deployScripts = Join-Path $LiveDir 'scripts\deploy'
+if (-not (Test-Path (Join-Path $deployScripts 'deploy-live.ps1'))) {
+    # The default branch may predate the pipeline; take the scripts from the release.
     Invoke-Native git @('-C', $LiveDir, 'checkout', '--quiet', '--force', '--detach', $Ref)
 }
-$backend = Join-Path $LiveDir 'backend'
 
-# --- 2. Shared files: settings, uploaded photos, certificates -------------------------
 $liveEnv = Join-Path $backend '.env'
 if (-not (Test-Path $liveEnv)) {
-    Step 'Copying backend\.env (live settings live here from now on)'
+    Step 'Copying backend\.env (live settings are edited in the live folder from now on)'
     Copy-Item (Join-Path $SourceDir 'backend\.env') $liveEnv
 }
 $liveMedia = Join-Path $backend 'media'
@@ -65,7 +110,7 @@ if (-not (Test-Path $liveMedia)) {
     if ($LASTEXITCODE -ne 0) { throw 'Could not create the media junction.' }
 }
 $liveCerts = Join-Path $LiveDir 'infra\caddy\certs'
-if (-not (Test-Path (Join-Path $liveCerts 'fullchain.crt'))) {
+if (-not (Test-Path (Join-Path $liveCerts 'fullchain.crt')) -and (Test-Path (Join-Path $SourceDir 'infra\caddy\certs'))) {
     Step 'Copying the TLS certificate and key'
     New-Item -ItemType Directory -Force $liveCerts | Out-Null
     Copy-Item (Join-Path $SourceDir 'infra\caddy\certs\*') $liveCerts
@@ -74,22 +119,20 @@ if (-not (Test-Path (Join-Path $liveCerts 'fullchain.crt'))) {
 # --- 3. Python environment ------------------------------------------------------------
 $py = Join-Path $backend '.venv\Scripts\python.exe'
 if (-not (Test-Path $py)) {
-    Step "Creating the live virtualenv with $Python"
+    Step 'Creating the live virtualenv'
     Invoke-Native $Python @('-m', 'venv', (Join-Path $backend '.venv'))
 }
-Step 'Installing Python packages'
+Step 'Installing Python packages (first time takes a few minutes)'
 Push-Location $backend
 try {
     Invoke-Native $py @('-m', 'pip', 'install', '--disable-pip-version-check', '-q', '-r', 'requirements\dev.txt')
-    # waitress serves the live site; older commits do not list it in their requirements.
     Invoke-Native $py @('-m', 'pip', 'install', '--disable-pip-version-check', '-q', 'waitress==3.0.2')
 } finally { Pop-Location }
 
 # --- 4. Scheduled task that serves Django ---------------------------------------------
 Step "Registering scheduled task $TaskName"
-# The launch scripts live outside the checkout, so a deploy of any commit cannot remove them.
 New-Item -ItemType Directory -Force $ToolsDir | Out-Null
-foreach ($f in 'run-django.ps1', 'run-django.cmd', 'start-live.ps1') { Copy-Item (Join-Path $PSScriptRoot $f) (Join-Path $ToolsDir $f) -Force }
+foreach ($f in 'run-django.ps1', 'run-django.cmd', 'start-live.ps1') { Copy-Item (Join-Path $deployScripts $f) (Join-Path $ToolsDir $f) -Force }
 $runDjango = Join-Path $ToolsDir 'run-django.ps1'
 $action = New-ScheduledTaskAction -Execute 'powershell.exe' `
     -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$runDjango`" -LiveDir `"$LiveDir`" -Port $Port"
@@ -104,8 +147,7 @@ if (-not $SkipRunner) {
     if (-not (Test-Path (Join-Path $RunnerDir 'config.cmd'))) {
         Step "Downloading the GitHub Actions runner into $RunnerDir"
         New-Item -ItemType Directory -Force $RunnerDir | Out-Null
-        # Parsed here rather than with --jq: PowerShell 5.1 strips the quotes a jq filter needs.
-        $release = (gh api repos/actions/runner/releases/latest) -join "`n" | ConvertFrom-Json
+        $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/actions/runner/releases/latest' -UseBasicParsing
         $asset = ($release.assets | Where-Object { $_.name -match '^actions-runner-win-x64-[0-9.]+\.zip$' } |
                   Select-Object -First 1).browser_download_url
         if (-not $asset) { throw 'Could not find the Windows runner download.' }
@@ -115,12 +157,17 @@ if (-not $SkipRunner) {
         Remove-Item $zip
     }
     if (-not (Test-Path (Join-Path $RunnerDir '.runner'))) {
-        Step "Registering runner '$RunnerName' (label mait-live) with $Repo"
-        $token = gh api -X POST "repos/$Repo/actions/runners/registration-token" --jq .token
-        if (-not $token) { throw 'Could not get a runner registration token (gh needs admin rights on the repo).' }
+        if (-not $RunnerToken -and (Get-Command gh -ErrorAction SilentlyContinue)) {
+            $RunnerToken = gh api -X POST "repos/$Repo/actions/runners/registration-token" --jq .token 2>$null
+        }
+        if (-not $RunnerToken) {
+            throw ("A runner token is needed. On GitHub open $Repo -> Settings -> Actions -> Runners -> " +
+                   "New self-hosted runner, copy the value after --token, and run this again with -RunnerToken <value>.")
+        }
+        Step "Registering runner '$RunnerName' (label mait-live)"
         Push-Location $RunnerDir
         try {
-            Invoke-Native '.\config.cmd' @('--unattended', '--url', "https://github.com/$Repo", '--token', $token,
+            Invoke-Native '.\config.cmd' @('--unattended', '--url', "https://github.com/$Repo", '--token', $RunnerToken,
                 '--name', $RunnerName, '--labels', 'mait-live', '--work', '_work', '--replace')
         } finally { Pop-Location }
     }
@@ -132,9 +179,31 @@ if (-not $SkipRunner) {
         -RestartCount 10 -RestartInterval (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
     Register-ScheduledTask -TaskName 'MaitAI-GitHub-Runner' -Action $rAction -Trigger $rTrigger -Settings $rSettings `
         -Principal $principal -Description 'GitHub Actions runner that deploys Mait AI to this machine.' -Force | Out-Null
-    Start-ScheduledTask -TaskName 'MaitAI-GitHub-Runner'
 }
 
+# --- 6. First deploy: switch Django over to the live folder ---------------------------
+if (-not $SkipDeploy) {
+    Step "First deploy of $Ref (backs up the database first if migrations are pending)"
+    & (Join-Path $deployScripts 'deploy-live.ps1') -Sha $Ref -LiveDir $LiveDir -Port $Port -TaskName $TaskName -ToolsDir $ToolsDir -Force
+}
+
+# --- 7. start_all.ps1 -----------------------------------------------------------------
+if (Test-Path $StartAll) {
+    $text = Get-Content $StartAll -Raw
+    $launcher = Join-Path $ToolsDir 'start-live.ps1'
+    if ($text -notmatch [regex]::Escape($launcher)) {
+        $new = [regex]::Replace($text, '(?m)^(\s*\$MaitLauncher\s*=\s*)".*"', "`${1}`"$launcher`"")
+        if ($new -ne $text) {
+            Copy-Item $StartAll "$StartAll.before-cicd.bak" -Force
+            [IO.File]::WriteAllText($StartAll, $new, (New-Object Text.UTF8Encoding $true))
+            Step "Pointed $StartAll at $launcher (backup: $StartAll.before-cicd.bak)"
+        } else { Write-Host "    $StartAll has no `$MaitLauncher line; start Mait AI with $launcher" -ForegroundColor Yellow }
+    }
+}
+
+if (-not $SkipRunner) { Start-ScheduledTask -TaskName 'MaitAI-GitHub-Runner' }
+
 Write-Host ''
-Write-Host "Live server set up in $LiveDir (code: $((git -C $LiveDir rev-parse --short HEAD).Trim()))." -ForegroundColor Green
-Write-Host "Start it with scripts\deploy\start-live.ps1 (start_all.ps1 does this)."
+Write-Host "Done. Mait AI now runs from $LiveDir (code $((git -C $LiveDir rev-parse --short HEAD).Trim()))," -ForegroundColor Green
+Write-Host 'and every merge into main is deployed here automatically.' -ForegroundColor Green
+Write-Host "The old app folder $SourceDir is no longer served; keep it until you are happy with the new setup."
