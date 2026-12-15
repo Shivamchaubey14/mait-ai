@@ -86,6 +86,32 @@ class SemenBatchFactory(factory.django.DjangoModelFactory):
 # --------------------------------------------------------------------------------------
 # Fixtures
 # --------------------------------------------------------------------------------------
+@pytest.fixture(autouse=True)
+def _blank_reference_catalogue(request):
+    """
+    Start every database test with an empty breed, consumable and SAP catalogue.
+
+    Data migrations seed these tables (animals 0002, inventory 0003, masterdata 0018/0019), so
+    the test database already holds GIR, SHEATH, CATTLE_FEED and the rest. Tests build exactly
+    the rows they need, and with breed codes now globally unique (animals 0009) a test creating
+    GIR would otherwise collide with the seeded one. Tests that do not touch the database are
+    left alone.
+    """
+    if not {"db", "transactional_db", "django_db_setup"} & set(request.fixturenames) and not (
+        request.node.get_closest_marker("django_db")
+    ):
+        return
+    request.getfixturevalue("db")
+    from apps.animals.models import BreedConfig
+    from apps.inventory.models import Consumable
+    from apps.masterdata.models import SapCategoryConfig, SapMaterialMapping
+
+    SapMaterialMapping.objects.all().delete()
+    SapCategoryConfig.objects.all().delete()
+    Consumable.objects.all().delete()
+    BreedConfig.objects.all().delete()
+
+
 @pytest.fixture
 def mait(db):
     return MaitFactory()
