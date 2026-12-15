@@ -80,6 +80,8 @@ Step 'Installing Python packages'
 Push-Location $backend
 try {
     Invoke-Native $py @('-m', 'pip', 'install', '--disable-pip-version-check', '-q', '-r', 'requirements\dev.txt')
+    # waitress serves the live site; older commits do not list it in their requirements.
+    Invoke-Native $py @('-m', 'pip', 'install', '--disable-pip-version-check', '-q', 'waitress==3.0.2')
 } finally { Pop-Location }
 
 # --- 4. Scheduled task that serves Django ---------------------------------------------

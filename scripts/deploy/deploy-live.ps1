@@ -61,7 +61,16 @@ function Install-Requirements {
     Invoke-Native $py @('-m', 'pip', 'install', '--disable-pip-version-check', '-q', '-r', 'requirements\dev.txt')
 }
 
+# The live server is waitress; older commits do not list it in their requirements yet.
+function Install-Waitress {
+    if (-not (Test-Path (Join-Path $backend '.venv\Scripts\waitress-serve.exe'))) {
+        Step 'Installing waitress'
+        Invoke-Native $py @('-m', 'pip', 'install', '--disable-pip-version-check', '-q', 'waitress==3.0.2')
+    }
+}
+
 function Restart-Django {
+    Install-Waitress
     Step "Restarting Django ($TaskName on port $Port)"
     try { Stop-ScheduledTask -TaskName $TaskName -ErrorAction Stop } catch { }
     # Stopping the task ends its PowerShell host; the waitress process under it is ended by port.
