@@ -75,7 +75,7 @@ function Install-Waitress {
 # refreshes them from the copy of the scripts running this deploy.
 function Update-LaunchScripts {
     New-Item -ItemType Directory -Force $ToolsDir | Out-Null
-    foreach ($f in 'run-django.ps1', 'run-django.cmd') {
+    foreach ($f in 'run-django.ps1', 'run-django.cmd', 'start-live.ps1') {
         Copy-Item (Join-Path $PSScriptRoot $f) (Join-Path $ToolsDir $f) -Force
     }
 }

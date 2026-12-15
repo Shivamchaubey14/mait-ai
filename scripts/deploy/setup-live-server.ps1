@@ -89,7 +89,7 @@ try {
 Step "Registering scheduled task $TaskName"
 # The launch scripts live outside the checkout, so a deploy of any commit cannot remove them.
 New-Item -ItemType Directory -Force $ToolsDir | Out-Null
-foreach ($f in 'run-django.ps1', 'run-django.cmd') { Copy-Item (Join-Path $PSScriptRoot $f) (Join-Path $ToolsDir $f) -Force }
+foreach ($f in 'run-django.ps1', 'run-django.cmd', 'start-live.ps1') { Copy-Item (Join-Path $PSScriptRoot $f) (Join-Path $ToolsDir $f) -Force }
 $runDjango = Join-Path $ToolsDir 'run-django.ps1'
 $action = New-ScheduledTaskAction -Execute 'powershell.exe' `
     -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$runDjango`" -LiveDir `"$LiveDir`" -Port $Port"

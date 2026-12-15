@@ -44,7 +44,7 @@ Two scheduled tasks (Task Scheduler, current user):
 * **Ship a feature:** merge it to `main` (through `develop` and a release PR, per
   `docs/BRANCHING.md`). Watch it under *Actions → Deploy live* on GitHub.
 * **Start everything after a reboot:** `start_all` as before. Mait AI now starts from the live
-  folder (`scripts\deploy\start-live.ps1`).
+  folder (`D:\mait-ai-live-tools\start-live.ps1`).
 * **Roll back:** *Actions → Deploy live → Run workflow* with the previous commit or tag in
   *ref*. Code goes back; a migration is not reversed (restore the dump in `D:\mait-ai-backups` if
   one must be).
@@ -77,4 +77,4 @@ cd D:\mait-ai
 powershell -ExecutionPolicy Bypass -File scripts\deploy\setup-live-server.ps1
 ```
 
-Then point `D:\start_all.ps1` at `D:\mait-ai-live\scripts\deploy\start-live.ps1`.
+Then point `D:\start_all.ps1` at `D:\mait-ai-live-tools\start-live.ps1` (a copy each deploy refreshes).
