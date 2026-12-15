@@ -97,3 +97,6 @@ desktop.ini
 /dumps/
 *.sql
 *.dump
+
+# TLS certificate and key for Caddy: copied onto each machine by hand, never committed.
+infra/caddy/certs/

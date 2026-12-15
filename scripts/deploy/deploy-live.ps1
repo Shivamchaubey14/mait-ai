@@ -51,9 +51,9 @@ function Get-Head { (git -C $LiveDir rev-parse HEAD).Trim() }
 
 function Set-Code([string]$commit) {
     Invoke-Native git @('-C', $LiveDir, 'checkout', '--force', '--detach', $commit) $LiveDir
-    # Untracked leftovers of the previous version go; ignored files (.env, .venv, media, certs,
-    # staticfiles) stay.
-    Invoke-Native git @('-C', $LiveDir, 'clean', '-fd') $LiveDir
+    # No 'git clean': the live folder also holds files git does not track (.env, .venv, media,
+    # the TLS certificate), and older commits do not list all of them in .gitignore.
+
 }
 
 function Install-Requirements {

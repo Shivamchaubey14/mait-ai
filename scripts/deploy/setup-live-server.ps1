@@ -98,7 +98,10 @@ if (-not $SkipRunner) {
     if (-not (Test-Path (Join-Path $RunnerDir 'config.cmd'))) {
         Step "Downloading the GitHub Actions runner into $RunnerDir"
         New-Item -ItemType Directory -Force $RunnerDir | Out-Null
-        $asset = gh api repos/actions/runner/releases/latest --jq '.assets[] | select(.name | test("^actions-runner-win-x64-[0-9.]+\\.zip$")) | .browser_download_url'
+        # Parsed here rather than with --jq: PowerShell 5.1 strips the quotes a jq filter needs.
+        $release = (gh api repos/actions/runner/releases/latest) -join "`n" | ConvertFrom-Json
+        $asset = ($release.assets | Where-Object { $_.name -match '^actions-runner-win-x64-[0-9.]+\.zip$' } |
+                  Select-Object -First 1).browser_download_url
         if (-not $asset) { throw 'Could not find the Windows runner download.' }
         $zip = Join-Path $env:TEMP 'actions-runner-win-x64.zip'
         Invoke-WebRequest -Uri $asset -OutFile $zip -UseBasicParsing

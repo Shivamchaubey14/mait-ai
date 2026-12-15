@@ -17,14 +17,12 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $backend = Join-Path $LiveDir 'backend'
-$waitress = Join-Path $backend '.venv\Scripts\waitress-serve.exe'
 New-Item -ItemType Directory -Force $LogDir | Out-Null
 $log = Join-Path $LogDir "django-$Port.log"
 
-Set-Location $backend
-$env:DJANGO_SETTINGS_MODULE = 'config.settings.dev'
-$env:PYTHONUNBUFFERED = '1'
+
 "`n===== $(Get-Date -Format s)  starting waitress on 127.0.0.1:$Port from $LiveDir ($(git -C $LiveDir rev-parse --short HEAD)) =====" |
     Out-File -Append -Encoding utf8 $log
-# cmd does the redirection so waitress's stderr (where it logs) lands in the file as plain text.
-cmd.exe /c "`"$waitress`" --listen=127.0.0.1:$Port --threads=12 config.wsgi:application >> `"$log`" 2>&1"
+# run-django.cmd does the redirection, so waitress's stderr (where it logs) lands in the file as
+# plain text; PowerShell 5.1 would wrap every line of it in an error record.
+& cmd.exe /c (Join-Path $PSScriptRoot 'run-django.cmd') $LiveDir $Port $log
