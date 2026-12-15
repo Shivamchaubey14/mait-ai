@@ -1,0 +1,170 @@
+﻿# =======================================================================================
+# Deploy one commit of Mait AI to the live server on this machine.
+#
+# Called by .github/workflows/deploy-live.yml on the self-hosted runner after CI passes, and
+# usable by hand for a manual deploy or a rollback:
+#
+#   powershell -ExecutionPolicy Bypass -File scripts\deploy\deploy-live.ps1 -Sha <commit>
+#
+# What it does, in order (the running server is only touched after the new code checks out):
+#   1. check out <Sha> in the live folder (D:\mait-ai-live) — never in the editing folder
+#   2. reinstall Python packages, but only if backend/requirements changed
+#   3. `manage.py check` — a broken import stops here, with the old code put back
+#   4. if migrations are pending: dump the database to D:\mait-ai-backups, then migrate
+#   5. collectstatic, restart the "MaitAI-Live-Django" scheduled task
+#   6. health check http://127.0.0.1:<Port>/api/v1/health/ — on failure, roll back to the
+#      previous commit, restart, and fail the job (a migration is not reversed; the dump is
+#      there for that)
+# =======================================================================================
+param(
+    [Parameter(Mandatory = $true)][string]$Sha,
+    [string]$LiveDir = 'D:\mait-ai-live',
+    [int]$Port = 8010,
+    [string]$TaskName = 'MaitAI-Live-Django',
+    [string]$BackupDir = 'D:\mait-ai-backups',
+    [string]$LogDir = 'D:\mait-ai-live-logs',
+    [switch]$SkipMigrate,
+    [switch]$SkipBackup,
+    [switch]$Force
+)
+
+$ErrorActionPreference = 'Stop'
+$backend = Join-Path $LiveDir 'backend'
+$py = Join-Path $backend '.venv\Scripts\python.exe'
+$env:DJANGO_SETTINGS_MODULE = 'config.settings.dev'
+New-Item -ItemType Directory -Force $LogDir, $BackupDir | Out-Null
+$history = Join-Path $LogDir 'deploy-history.log'
+
+function Step($text) { Write-Host "==> $text" -ForegroundColor Cyan }
+
+# Run a native command and stop on a non-zero exit (PowerShell 5.1 does not do this itself).
+function Invoke-Native {
+    param([string]$Exe, [string[]]$Arguments, [string]$WorkDir = $backend)
+    Push-Location $WorkDir
+    try {
+        & $Exe @Arguments
+        if ($LASTEXITCODE -ne 0) { throw "$Exe $($Arguments -join ' ') failed with exit code $LASTEXITCODE" }
+    } finally { Pop-Location }
+}
+
+function Get-Head { (git -C $LiveDir rev-parse HEAD).Trim() }
+
+function Set-Code([string]$commit) {
+    Invoke-Native git @('-C', $LiveDir, 'checkout', '--force', '--detach', $commit) $LiveDir
+    # Untracked leftovers of the previous version go; ignored files (.env, .venv, media, certs,
+    # staticfiles) stay.
+    Invoke-Native git @('-C', $LiveDir, 'clean', '-fd') $LiveDir
+}
+
+function Install-Requirements {
+    Step 'Installing Python packages (requirements changed)'
+    Invoke-Native $py @('-m', 'pip', 'install', '--disable-pip-version-check', '-q', '-r', 'requirements\dev.txt')
+}
+
+function Restart-Django {
+    Step "Restarting Django ($TaskName on port $Port)"
+    try { Stop-ScheduledTask -TaskName $TaskName -ErrorAction Stop } catch { }
+    # Stopping the task ends its PowerShell host; the waitress process under it is ended by port.
+    $listeners = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
+    foreach ($c in $listeners) { Stop-Process -Id $c.OwningProcess -Force -ErrorAction SilentlyContinue }
+    Start-Sleep -Seconds 2
+    Start-ScheduledTask -TaskName $TaskName
+}
+
+function Test-Health {
+    $url = "http://127.0.0.1:$Port/api/v1/health/"
+    for ($i = 0; $i -lt 30; $i++) {
+        Start-Sleep -Seconds 3
+        try {
+            $r = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 5
+            if ($r.StatusCode -eq 200) { Write-Host "    healthy: $url"; return $true }
+        } catch { }
+    }
+    return $false
+}
+
+function Backup-Database([string]$label) {
+    $envFile = Join-Path $backend '.env'
+    $line = Get-Content $envFile | Where-Object { $_ -match '^\s*DATABASE_URL\s*=' } | Select-Object -First 1
+    if ($line -notmatch 'mysql://([^:]+):([^@]*)@([^:/]+)(?::(\d+))?/([^?\s]+)') {
+        throw 'DATABASE_URL in backend\.env is not a mysql:// URL; cannot back up before migrating.'
+    }
+    $user = [uri]::UnescapeDataString($Matches[1]); $pass = [uri]::UnescapeDataString($Matches[2])
+    $dbHost = $Matches[3]; $dbPort = if ($Matches[4]) { $Matches[4] } else { '3306' }; $db = $Matches[5]
+    $dump = Get-Command mysqldump -ErrorAction SilentlyContinue
+    $dumpExe = if ($dump) { $dump.Source } else {
+        Get-ChildItem 'C:\Program Files\MySQL' -Recurse -Filter mysqldump.exe -ErrorAction SilentlyContinue |
+            Select-Object -First 1 -ExpandProperty FullName }
+    if (-not $dumpExe) { throw 'mysqldump not found; cannot back up before migrating.' }
+    $file = Join-Path $BackupDir ("pre-deploy-{0}-{1}.sql" -f (Get-Date -Format 'yyyyMMdd-HHmmss'), $label)
+    Step "Backing up database '$db' to $file"
+    $env:MYSQL_PWD = $pass
+    try {
+        & $dumpExe "--host=$dbHost" "--port=$dbPort" "--user=$user" '--single-transaction' '--routines' `
+            '--default-character-set=utf8mb4' "--result-file=$file" $db
+        if ($LASTEXITCODE -ne 0) { throw "mysqldump failed with exit code $LASTEXITCODE" }
+    } finally { Remove-Item Env:MYSQL_PWD -ErrorAction SilentlyContinue }
+    # Keep the newest 10 pre-deploy dumps.
+    Get-ChildItem $BackupDir -Filter 'pre-deploy-*.sql' | Sort-Object LastWriteTime -Descending |
+        Select-Object -Skip 10 | Remove-Item -Force
+}
+
+# ---------------------------------------------------------------------------------------
+if (-not (Test-Path (Join-Path $LiveDir '.git'))) {
+    throw "$LiveDir is not set up. Run scripts\deploy\setup-live-server.ps1 once first."
+}
+if (-not (Test-Path $py)) { throw "No virtualenv at $py. Run setup-live-server.ps1 first." }
+
+Step "Fetching $Sha"
+Invoke-Native git @('-C', $LiveDir, 'fetch', '--prune', '--quiet', 'origin') $LiveDir
+$Sha = (git -C $LiveDir rev-parse "$Sha^{commit}").Trim()
+$previous = Get-Head
+$short = $Sha.Substring(0, 7)
+
+if ($previous -eq $Sha -and -not $Force) {
+    Write-Host "$short is already live."
+    if (Test-Health) { exit 0 } else { Restart-Django; if (Test-Health) { exit 0 } else { throw 'Live server is not healthy.' } }
+}
+
+Step "Checking out $short (was $($previous.Substring(0, 7)))"
+Set-Code $Sha
+$requirementsChanged = [bool](git -C $LiveDir diff --name-only $previous $Sha -- backend/requirements)
+
+try {
+    if ($requirementsChanged) { Install-Requirements }
+    Step 'Django system check'
+    Invoke-Native $py @('manage.py', 'check')
+} catch {
+    Write-Host "Check failed — putting $($previous.Substring(0, 7)) back; the running server was not touched." -ForegroundColor Red
+    Set-Code $previous
+    if ($requirementsChanged) { Install-Requirements }
+    throw
+}
+
+if (-not $SkipMigrate) {
+    # Through cmd so its output is discarded without PowerShell 5.1 turning stderr into an error.
+    cmd.exe /c "cd /d `"$backend`" && `"$py`" manage.py migrate --check >nul 2>&1"
+    if ($LASTEXITCODE -ne 0) {
+        if (-not $SkipBackup) { Backup-Database $short }
+        Step 'Applying migrations'
+        Invoke-Native $py @('manage.py', 'migrate', '--noinput')
+    } else { Write-Host '    no migrations to apply' }
+}
+
+Step 'Collecting static files'
+Invoke-Native $py @('manage.py', 'collectstatic', '--noinput', '-v', '0')
+
+Restart-Django
+if (Test-Health) {
+    "$(Get-Date -Format s)  live  $Sha  (previous $previous)" | Out-File -Append -Encoding utf8 $history
+    Write-Host "Deployed $short — live." -ForegroundColor Green
+    exit 0
+}
+
+Write-Host "Health check failed — rolling back to $($previous.Substring(0, 7))." -ForegroundColor Red
+Set-Code $previous
+if ($requirementsChanged) { Install-Requirements }
+Restart-Django
+$ok = Test-Health
+"$(Get-Date -Format s)  FAILED $Sha  rolled back to $previous (healthy: $ok)" | Out-File -Append -Encoding utf8 $history
+throw "Deploy of $short failed its health check and was rolled back (rollback healthy: $ok). See $LogDir\django-$Port.log."

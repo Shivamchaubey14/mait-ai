@@ -1,0 +1,96 @@
+name: Deploy live (office server)
+
+# Continuous deployment to the machine that serves https://mait-ai.shwetdharamilk.com:8001.
+#
+#   merge a PR into main ─▶ Backend CI / Admin Web CI run on GitHub ─▶ this workflow waits for
+#   them on the same commit ─▶ if they passed, the self-hosted runner on the office machine runs
+#   scripts/deploy/deploy-live.ps1, which updates D:\mait-ai-live, migrates (after a database
+#   dump), restarts Django and health-checks it, rolling back on failure.
+#
+# Set-up and operation: docs/DEPLOY_LIVE.md.
+#
+# Security: this repository is public, so the self-hosted runner must never run code from a
+# pull request. This workflow therefore has no pull_request trigger, and the job refuses any
+# event other than a push to main or a manual run by someone with write access.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Commit, tag or branch to deploy (default: main). Use an older commit to roll back."
+        required: false
+        default: main
+
+# One deploy at a time, in order; a deploy is never cancelled half-way.
+concurrency:
+  group: deploy-live
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy to office server
+    if: github.repository == 'Shivamchaubey14/mait-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main')
+    runs-on: [self-hosted, windows, mait-live]
+    timeout-minutes: 60
+    environment:
+      name: live
+      url: https://mait-ai.shwetdharamilk.com:8001/
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - name: Resolve the commit to deploy
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ github.event.inputs.ref || github.sha }}
+        run: |
+          $sha = gh api "repos/${{ github.repository }}/commits/$env:REF" --jq .sha
+          if (-not $sha) { throw "Unknown ref $env:REF" }
+          "sha=$sha" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+          Write-Host "Deploying $sha"
+
+      # Only on a push: a manual run is a deliberate choice (for example a rollback).
+      - name: Wait for CI on this commit
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.target.outputs.sha }}
+        run: |
+          $gates = @('Backend CI', 'Admin Web CI')
+          $deadline = (Get-Date).AddMinutes(40)
+          while ($true) {
+            $runs = gh api "repos/${{ github.repository }}/actions/runs?head_sha=$env:SHA&per_page=100" --jq '.workflow_runs[] | {name, status, conclusion}' |
+                    ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $gates -contains $_.name }
+            $pending = @($runs | Where-Object { $_.status -ne 'completed' })
+            $failed = @($runs | Where-Object { $_.status -eq 'completed' -and $_.conclusion -notin @('success', 'skipped', 'neutral') })
+            if ($failed.Count) { throw "CI failed on this commit: $(($failed | ForEach-Object { $_.name + '=' + $_.conclusion }) -join ', '). Not deploying." }
+            if (-not $pending.Count) {
+              if ($runs) { Write-Host "CI passed: $(($runs | ForEach-Object { $_.name }) -join ', ')" }
+              else { Write-Host 'No backend or portal CI for this commit (nothing they test changed).' }
+              break
+            }
+            if ((Get-Date) -gt $deadline) { throw 'Timed out waiting for CI.' }
+            Write-Host "Waiting for: $(($pending | ForEach-Object { $_.name }) -join ', ')"
+            Start-Sleep -Seconds 20
+          }
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.target.outputs.sha }}
+          sparse-checkout: scripts/deploy
+
+      - name: Deploy
+        run: |
+          & .\scripts\deploy\deploy-live.ps1 -Sha "${{ steps.target.outputs.sha }}"
+
+      - name: Summary
+        if: always()
+        run: |
+          $last = Get-Content D:\mait-ai-live-logs\deploy-history.log -Tail 1 -ErrorAction SilentlyContinue
+          "### Live deploy`n`n``$last``" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
