@@ -1,8 +1,8 @@
 ﻿# =======================================================================================
-# Start the LIVE Mait AI (HTTPS) from the deploy-managed folder D:\mait-ai-live.
+# Start the LIVE Mait AI (HTTPS) from the deploy-managed folder D:\mait-ai.
 # start_all.ps1 calls this in place of start-https.ps1 once automatic deploys are set up.
 #
-#   phone / browser ──https──▶ :8001 Caddy (D:\mait-ai-live\infra\caddy)
+#   phone / browser ──https──▶ :8001 Caddy (D:\mait-ai\infra\caddy)
 #                                   │
 #                                   ▼
 #                         127.0.0.1:8010 Django/waitress — scheduled task "MaitAI-Live-Django"
@@ -12,7 +12,7 @@
 # the editing folder, as before.
 # =======================================================================================
 param(
-    [string]$LiveDir = 'D:\mait-ai-live',
+    [string]$LiveDir = 'D:\mait-ai',
     [string]$DevDir = 'D:\mait-ai',
     [int]$Port = 8010,
     [string]$TaskName = 'MaitAI-Live-Django',

@@ -10,7 +10,7 @@
 # Output is appended to a log outside the checkout, so a deploy never loses it.
 # =======================================================================================
 param(
-    [string]$LiveDir = 'D:\mait-ai-live',
+    [string]$LiveDir = 'D:\mait-ai',
     [int]$Port = 8010,
     [string]$LogDir = 'D:\mait-ai-live-logs'
 )

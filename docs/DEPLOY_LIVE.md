@@ -1,7 +1,8 @@
 # Live deploys (office server)
 
-The Mait AI backend and portal at **https://mait-ai.shwetdharamilk.com:8001** run on the office
-machine. Code reaches it automatically:
+The Mait AI backend and portal at **https://mait-ai.shwetdharamilk.com:8001** run on the **office
+desktop** (the FortiGate forwards :8001 to it). Development happens on a separate laptop, which
+never serves the live site. Code reaches the desktop automatically:
 
 ```
 feature branch ──PR──▶ develop ──release PR──▶ main
@@ -10,9 +11,9 @@ feature branch ──PR──▶ develop ──release PR──▶ main
                      Backend CI "Tests" job (GitHub-hosted, same commit)
                                                  │ passed
                                                  ▼
-             "Deploy live" workflow on the office machine's self-hosted runner
+          "Deploy live" workflow on the office desktop's self-hosted runner
                                                  │
-                       scripts/deploy/deploy-live.ps1  (D:\mait-ai-live)
+                       scripts/deploy/deploy-live.ps1  (D:\mait-ai)
      checkout ─▶ pip (if requirements changed) ─▶ manage.py check ─▶ DB dump + migrate (if
      migrations are pending) ─▶ collectstatic ─▶ restart Django ─▶ health check ─▶ live
                                                      (or automatic rollback)
@@ -20,14 +21,13 @@ feature branch ──PR──▶ develop ──release PR──▶ main
 
 Nothing is copied by hand. **Merging into `main` is the release.**
 
-## Folders on the office machine
+## Folders on the office desktop
 
 | Path | What it is |
 | --- | --- |
-| `D:\mait-ai` | Your editing checkout. Not served; changes here are never live until merged into `main`. |
-| `D:\mait-ai-live` | The live checkout. Only the pipeline changes it (detached at the deployed commit). |
-| `D:\mait-ai-live\backend\.env` | **Live settings** (OTP mode, SMS keys, database). Edit here, then restart Django. |
-| `D:\mait-ai-live\backend\media` | Junction to `D:\mait-ai\backend\media`: one store of uploaded photos. |
+| `D:\mait-ai` | The live app, a git checkout that the pipeline updates in place (detached at the deployed commit). **Do not edit code here**: each deploy resets it to `main`. |
+| `D:\mait-ai\backend\.env` | **Live settings** (OTP mode, SMS keys, database). Edit here, then restart Django. Git never touches it. |
+| `D:\mait-ai\backend\media` | The uploaded photos. Git ignores this folder; deploys never touch it. Back it up separately. |
 | `D:\mait-ai-live-logs` | `django-8010.log` (server output) and `deploy-history.log` (every deploy and rollback). |
 | `D:\mait-ai-backups` | A `mysqldump` taken before every deploy that runs migrations (newest 10 kept). |
 | `D:\actions-runner-mait` | The GitHub Actions runner (label `mait-live`). |
@@ -49,8 +49,8 @@ Two scheduled tasks (Task Scheduler, current user):
   *ref*. Code goes back; a migration is not reversed (restore the dump in `D:\mait-ai-backups` if
   one must be).
 * **Deploy by hand** (e.g. GitHub is down):
-  `powershell -ExecutionPolicy Bypass -File D:\mait-ai-live\scripts\deploy\deploy-live.ps1 -Sha origin/main`
-* **Change a live setting:** edit `D:\mait-ai-live\backend\.env`, then
+  `powershell -ExecutionPolicy Bypass -File D:\mait-ai\scripts\deploy\deploy-live.ps1 -Sha origin/main`
+* **Change a live setting:** edit `D:\mait-ai\backend\.env`, then
   `schtasks /end /tn MaitAI-Live-Django` and `schtasks /run /tn MaitAI-Live-Django`.
 
 What is **not** deployed by this pipeline: the mobile app (build an APK with
@@ -70,11 +70,28 @@ to `infra/caddy/Caddyfile` takes effect when `start_all` is next run), and anyth
 * `manage.py check` runs before the running server is touched; a health check after the
   restart rolls the code back automatically if the new version does not answer.
 
-## One-time set-up (already done on the office machine)
+## One-time set-up of the office desktop
 
-```powershell
-cd D:\mait-ai
-powershell -ExecutionPolicy Bypass -File scripts\deploy\setup-live-server.ps1
-```
+Do this once, on the desktop, after the pipeline is on `main`:
 
-Then point `D:\start_all.ps1` at `D:\mait-ai-live-tools\start-live.ps1` (a copy each deploy refreshes).
+1. On GitHub: *Settings → Actions → Runners → New self-hosted runner*, choose **Windows**, and copy
+   the value after `--token` in the "Configure" box (it is valid for one hour).
+2. On the desktop, in PowerShell, as the user who is normally logged in there:
+
+   ```powershell
+   iwr https://raw.githubusercontent.com/Shivamchaubey14/mait-ai/main/scripts/deploy/setup-live-server.ps1 -OutFile $env:TEMP\mait-setup.ps1
+   powershell -ExecutionPolicy Bypass -File $env:TEMP\mait-setup.ps1 -RunnerToken <token>
+   ```
+
+   If the app does not run from `D:\mait-ai` today, add `-SourceDir <that folder>`.
+
+It installs Git (and Python 3.13) if they are missing and turns the existing `D:\mait-ai` into a
+git checkout of `main` in place, keeping `.env`, `.venv`, the photos and the certificate as they
+are. Then it registers the two scheduled tasks and the runner, and runs the first deploy, which
+restarts Django under the scheduled task on the same port.
+Caddy keeps running, so the site is down only for the seconds of the restart. Finally it points
+`D:\start_all.ps1` at `D:\mait-ai-live-tools\start-live.ps1`, keeping a `.before-cicd.bak` copy.
+Running it again is safe.
+
+**Going back to the old way:** restore `D:\start_all.ps1.before-cicd.bak`, disable the two
+scheduled tasks, and run `start_all`.
