@@ -578,3 +578,8 @@
   background: var(--color-secondary-wash);
   border-color: var(--color-secondary);
 }
+
+/* The item search sits right above the list it narrows. */
+.addstock__find {
+  margin-bottom: 8px;
+}

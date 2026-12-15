@@ -104,7 +104,8 @@
 
   function animalCell(event) {
     const type = event.animal_type === 'BUFF' ? 'Buffalo' : 'Cow';
-    return type + ' · ' + ui.escapeHtml(event.breed || '—');
+    // The breed by its name, not the code stored on the event.
+    return type + ' · ' + ui.escapeHtml(MaitAI.api.breedName(event.breed) || '—');
   }
 
   /**
@@ -157,9 +158,13 @@
     if (p.amount === null || p.amount === undefined) {
       poured = 'no milk on record';
     } else {
-      poured = '₹' + Math.round(parseFloat(p.amount)) + ' poured';
-      if (p.period && p.period.qty) {
-        poured += ' · ' + parseFloat(p.period.qty).toFixed(1) + ' L';
+      // `p.amount` is this cycle's milk left to recover against — the current decadal cycle
+      // (1–10 / 11–20 / 21–end) net of the AI she has already drawn from it, which is what the
+      // bar is read against. `p.qty` is the same cycle's litres poured (gross — the netting is a
+      // rupee recovery, not milk unpoured), so the two read as "credit left · milk poured".
+      poured = '₹' + Math.round(parseFloat(p.amount)) + ' available';
+      if (p.qty !== null && p.qty !== undefined) {
+        poured += ' · ' + parseFloat(p.qty).toFixed(1) + ' L';
       }
     }
     return (
@@ -170,6 +175,36 @@
       ' · bar ' +
       ui.escapeHtml(bar) +
       '</div>'
+    );
+  }
+
+  /**
+   * The farmer cell: her name, with the member code beneath as a link to her full record.
+   *
+   * The code carries the green identifier treatment (`table__code`, the same the event number
+   * uses) so it reads as clickable and opens the member page — her details, cycles and history —
+   * the way the event number opens the event. The MPP code stays muted beside it. A non-member
+   * has no record to open, so she keeps the plain name-over-label identity cell.
+   */
+  function ownerCell(event) {
+    if (event.owner_type !== 'member') {
+      return ui.identity(event.owner_name, 'Non-member');
+    }
+    const codeLink = event.member_code
+      ? '<a class="table__code" href="member.html?code=' +
+        encodeURIComponent(event.member_code) +
+        '">' +
+        ui.escapeHtml(event.member_code) +
+        '</a> · '
+      : '';
+    return (
+      '<span class="table__name">' +
+      ui.escapeHtml(event.owner_name || '—') +
+      '</span>' +
+      '<span class="table__sub">' +
+      codeLink +
+      ui.escapeHtml(event.mpp_code || '') +
+      '</span>'
     );
   }
 
@@ -203,12 +238,7 @@
       event.id +
       '</a></td>' +
       '<td>' +
-      ui.identity(
-        event.owner_name,
-        event.owner_type === 'member'
-          ? (event.member_code ? event.member_code + ' · ' : '') + event.mpp_code
-          : 'Non-member'
-      ) +
+      ownerCell(event) +
       otherCodes(event) +
       procurementNote(event.procurement) +
       '</td>' +
@@ -699,7 +729,13 @@
       $('#filter-unfinished').attr('aria-pressed', 'true').addClass('is-active');
     }
 
-    load();
+    // Warm the breed-name cache before the first render so each row's breed reads as a name,
+    // not a code; `always`, so the list still loads if the breed fetch fails.
+    // `always(load)` would hand the resolved breed list to `load`'s `flash` argument, which it
+    // then shows as a success toast — "[object Object]" at the top of the page. Call it cleanly.
+    MaitAI.api.loadBreedNames().always(function () {
+      load();
+    });
 
     $('#filter-status, #filter-mpp, #filter-from, #filter-to').on('change', function () {
       // A chosen status is the more specific answer, so picking one releases the Unfinished

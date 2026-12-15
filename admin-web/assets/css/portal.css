@@ -1133,6 +1133,12 @@ a.btn:hover {
   color: var(--color-error);
 }
 
+/* The informational tint (the unsettled-AI panel). Its glyph carries the info blue the same
+   way the good/warn/bad panels carry theirs. */
+.panel--info .panel__icon {
+  color: var(--color-info);
+}
+
 .panel__count {
   font-family: var(--font-heading);
   font-weight: 700;
@@ -1178,6 +1184,20 @@ a.btn:hover {
   position: absolute;
   inset: 0;
   border-radius: var(--radius-md);
+}
+
+/* A discrete action sharing a linked card with the card-wide link (e.g. the Unsettled AI card's
+   "Export Excel" beside "Open"). It must NOT stretch an overlay over the whole card — two stretched
+   links fight for the same clicks and the later one wins, so pressing Export used to land on Open's
+   overlay and raise the dialog instead of downloading. It drops the stretch and sits above the
+   card-wide overlay so its own clicks land. */
+.panel__link--action::after {
+  content: none;
+}
+
+.panel__link--action {
+  position: relative;
+  z-index: 1;
 }
 
 .panel__link svg {

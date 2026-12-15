@@ -66,7 +66,7 @@
       '</td>' +
       '<td>' +
       (animal.breed
-        ? ui.escapeHtml(animal.breed)
+        ? ui.escapeHtml(MaitAI.api.breedName(animal.breed))
         : '<span class="table__sub">Not recorded</span>') +
       '</td>' +
       '<td>' +
@@ -212,7 +212,77 @@
     );
   }
 
-  /** One insemination, saying which of her codes it was recorded against. */
+  /**
+   * One milk cycle — a decadal payment window, de-duplicated by the server from SAP's overlapping
+   * snapshots. A settled cycle shows what was paid and what was recovered; the current, open one
+   * shows the AI drawn against it so far and the milk credit left to recover another charge from.
+   */
+  function cycleRow(cycle) {
+    const open = cycle.status === 'open';
+    const recovered = open ? cycle.ai_taken : cycle.deduction;
+    const leftOrPaid = open ? cycle.available : cycle.net_value;
+    const money = function (value) {
+      const n = Number(value);
+      return value === null || value === undefined || isNaN(n) || n === 0 ? '—' : ui.money(n);
+    };
+    return (
+      '<tr>' +
+      '<td>' +
+      ui.escapeHtml(ui.date(cycle.from_date) + ' – ' + ui.date(cycle.to_date)) +
+      (cycle.is_current ? ' ' + ui.pill('Current', 'info') : '') +
+      (cycle.pouring_days
+        ? '<span class="table__sub">' +
+          ui.escapeHtml(cycle.pouring_days + ' pouring days') +
+          '</span>'
+        : '') +
+      '</td>' +
+      '<td class="table__num">' +
+      ui.number(Number(cycle.qty)) +
+      '</td>' +
+      '<td class="table__num">' +
+      ui.money(Number(cycle.amount)) +
+      '</td>' +
+      '<td class="table__num">' +
+      money(recovered) +
+      '</td>' +
+      '<td class="table__num">' +
+      (leftOrPaid === null || leftOrPaid === undefined ? '—' : ui.money(Number(leftOrPaid))) +
+      '</td>' +
+      '<td>' +
+      ui.pill(open ? 'Open' : 'Settled', open ? 'info' : 'good') +
+      '</td>' +
+      '</tr>'
+    );
+  }
+
+  /**
+   * The current cycle and the one before it — the running credit and the last settled month. The
+   * whole run, searchable and date-filtered, lives on the dedicated milk-history page this links
+   * to, so this detail card stays a glance rather than a ledger.
+   */
+  function loadProcurement(code) {
+    $('#procurement-full').attr('href', 'member-procurement.html?code=' + encodeURIComponent(code));
+    MaitAI.api
+      .memberProcurement(code)
+      .done(function (data) {
+        const cycles = data.cycles || [];
+        const shown = cycles.slice(0, 2); // current + the one past cycle
+        $('#procurement-count').text(
+          cycles.length ? cycles.length + (cycles.length === 1 ? ' cycle' : ' cycles') : ''
+        );
+        ui.rows(
+          $('#procurement-rows'),
+          shown,
+          cycleRow,
+          'No milk procurement on record yet.',
+          6
+        );
+      })
+      .fail(function () {
+        ui.rows($('#procurement-rows'), [], cycleRow, 'Could not load her milk procurement.', 6);
+      });
+  }
+
   function historyRow(current) {
     return function (event) {
       const other = event.member_code !== current;
@@ -238,7 +308,9 @@
         ui.escapeHtml(event.mpp_code || '') +
         '</span></td>' +
         '<td>' +
-        ui.escapeHtml([event.animal_type, event.breed].filter(Boolean).join(' · ') || '—') +
+        ui.escapeHtml(
+          [event.animal_type, MaitAI.api.breedName(event.breed)].filter(Boolean).join(' · ') || '—'
+        ) +
         (event.ear_tag_no
           ? '<span class="table__sub">Tag ' + ui.escapeHtml(event.ear_tag_no) + '</span>'
           : '') +
@@ -328,7 +400,13 @@
       shell.alert('No member was named in the link. Open one from the list.');
       return;
     }
-    load(code);
-    loadHistory(code);
+    // Warm the breed-name cache before the renders that show breeds, so her animals and
+    // insemination history read breeds by name, not by code; `always`, so the page still
+    // loads if the breed list cannot be fetched.
+    MaitAI.api.loadBreedNames().always(function () {
+      load(code);
+      loadHistory(code);
+      loadProcurement(code);
+    });
   });
 })(window.MaitAI, jQuery);

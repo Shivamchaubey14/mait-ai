@@ -288,6 +288,16 @@
                 <label class="addstock__step" for="add-item">
                   <span class="addstock__num">2</span>Which item?
                 </label>
+                <!-- Type to find: the list narrows as each letter lands (name, code, Cow/Buffalo,
+                     unit), and a single match is picked for you — no scrolling a long catalogue. -->
+                <input
+                  class="input field__control addstock__find"
+                  id="add-item-search"
+                  type="search"
+                  placeholder="Search item — name or code (e.g. HF, Murrah, gloves)"
+                  autocomplete="off"
+                  aria-label="Search for the item"
+                />
                 <select class="select field__control" id="add-item"></select>
                 <p class="field__hint" id="add-item-hint">—</p>
               </div>

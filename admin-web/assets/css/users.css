@@ -283,3 +283,9 @@
   font-size: var(--text-caption);
   color: var(--color-text-muted);
 }
+
+/* The mobile app sections switch sits under the Pages count, on its own line. */
+.app-link {
+  display: flex;
+  margin-top: 4px;
+}

@@ -331,7 +331,7 @@
       '</td>' +
       '<td>' +
       (animal.breed
-        ? ui.escapeHtml(animal.breed)
+        ? ui.escapeHtml(MaitAI.api.breedName(animal.breed))
         : '<span class="table__sub">Not recorded</span>') +
       '</td>' +
       '<td>' +
@@ -480,6 +480,10 @@
       shell.alert('No non-member was named in the link. Open one from the list.');
       return;
     }
-    load(id);
+    // Warm the breed-name cache before the render so her animals read breeds by name, not by
+    // code; `always`, so the record still loads if the breed list cannot be fetched.
+    MaitAI.api.loadBreedNames().always(function () {
+      load(id);
+    });
   });
 })(window.MaitAI, jQuery);

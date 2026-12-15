@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SUGAM Compiler · Mait AI Admin</title>
+    <meta name="robots" content="noindex, nofollow" />
+    <link rel="icon" href="assets/favicon.png" />
+    <!-- uploads.css (→ portal.css) for the drop-card look; sugam-compile.css adds the compile
+         bar, the result tiles and the action table. -->
+    <link rel="stylesheet" href="assets/css/uploads.css" />
+    <link rel="stylesheet" href="assets/css/sugam-compile.css" />
+  </head>
+
+  <body>
+    <div class="shell" data-page="sugam-compile">
+      <main class="content">
+        <header class="topbar">
+          <div>
+            <h1 class="topbar__title">SUGAM Compiler</h1>
+            <p class="topbar__meta">Check each member's demand against the milk the dairy can deduct</p>
+          </div>
+          <div class="topbar__actions">
+            <button class="btn btn--logout" id="account" type="button">Log out</button>
+          </div>
+        </header>
+
+        <div id="alert-region" role="alert" aria-live="polite"></div>
+
+        <!-- One card per sheet, laid out across the top exactly like SAP upload. The details
+             (summary + the members to act on) come below, written by sugam-compile.js. -->
+        <section class="drops" aria-label="Choose the three sheets">
+          <article class="drop drop--rate" data-field="rate_file">
+            <span class="drop__icon drop__icon--rate" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+                   stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />
+              </svg>
+            </span>
+            <h2 class="drop__title">Product rate master</h2>
+            <p class="drop__meta" data-file>Price book — product and rate</p>
+            <label class="btn btn--primary drop__button">
+              Choose file
+              <input class="visually-hidden" type="file" accept=".xlsx" data-upload="rate_file" />
+            </label>
+          </article>
+
+          <article class="drop drop--money" data-field="money_file">
+            <span class="drop__icon drop__icon--money" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+                   stroke-linecap="round" stroke-linejoin="round">
+                <path d="M5 7c0-1.66 3.13-3 7-3s7 1.34 7 3-3.13 3-7 3-7-1.34-7-3ZM5 7v10c0 1.66 3.13 3 7 3s7-1.34 7-3V7M5 12c0 1.66 3.13 3 7 3s7-1.34 7-3" />
+              </svg>
+            </span>
+            <h2 class="drop__title">Procurement sheet (Sarthak)</h2>
+            <p class="drop__meta" data-file>Sarthak milk procurement report — amount per member</p>
+            <label class="btn btn--primary drop__button">
+              Choose file
+              <input class="visually-hidden" type="file" accept=".xlsx" data-upload="money_file" />
+            </label>
+          </article>
+
+          <article class="drop drop--demand" data-field="demand_files">
+            <span class="drop__icon drop__icon--demand" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+                   stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 4h16v16H4zM4 10h16M4 16h16M10 4v16" />
+              </svg>
+            </span>
+            <h2 class="drop__title">SUGAM demand sheet</h2>
+            <p class="drop__meta" data-file>What members demanded — one or more files</p>
+            <label class="btn btn--primary drop__button">
+              Choose file
+              <input class="visually-hidden" type="file" accept=".xlsx" multiple data-upload="demand_files" />
+            </label>
+          </article>
+        </section>
+
+        <!-- The one bar that turns the three sheets into the compiled demand. -->
+        <section class="panel sugam__bar-panel">
+          <label class="check">
+            <input class="check__box" id="approved-only" type="checkbox" checked />
+            <span class="check__label">Approved demand lines only</span>
+          </label>
+          <button class="btn btn--primary sugam__compile" id="compile" type="button" disabled>
+            <svg class="btn__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 4h16v4H4zM4 12h10v8H4zM18 12h2v8h-2z" />
+            </svg>
+            Compile demand
+          </button>
+          <div class="sugam__progress" id="progress" hidden>
+            <div class="sugam__spin" aria-hidden="true"></div>
+            <span id="status">Reading the sheets…</span>
+          </div>
+        </section>
+
+        <!-- Details below, like SAP upload's history. Empty state until a compile has run. -->
+        <section class="sugam__results" id="results" aria-live="polite">
+          <div class="sugam__empty" id="empty">
+            <span class="sugam__emptyIcon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"
+                   stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 4h16v16H4zM4 10h16M10 4v16" />
+              </svg>
+            </span>
+            <h2 class="sugam__emptyTitle">The compiled demand will show here</h2>
+            <p class="sugam__emptyBody">
+              Choose the rate master, the Sarthak procurement sheet and the SUGAM demand above, then
+              press Compile. Members whose demand is over the milk the dairy can deduct are flagged,
+              with the products to remove so it settles.
+            </p>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <script src="assets/vendor/jquery-3.7.1.min.js"></script>
+    <script src="assets/js/api.js"></script>
+    <script src="assets/js/ui.js"></script>
+    <script src="assets/js/controls.js"></script>
+    <script src="assets/js/shell.js"></script>
+    <script src="assets/js/sugam-compile.js"></script>
+  </body>
+</html>

@@ -1,0 +1,574 @@
+/**
+ * AI Service Verification & Fraud Monitoring.
+ *
+ * The desk where flagged proof photos are looked at and a verdict is recorded. The verification
+ * itself has already run on the server by the time a row appears here — this screen never scores a
+ * photo, it reads the result, shows the evidence, and takes a reviewer's decision with a reason.
+ *
+ * A verdict here is evidence for a person's decision about a Mait, not the decision: it moves no
+ * money and does not reopen the event. That is why the money tile is what was already recorded
+ * against flagged events, not a figure this screen invents.
+ */
+
+(function (MaitAI, $) {
+  'use strict';
+
+  const ui = MaitAI.ui;
+  const api = MaitAI.api;
+  const PAGE = 50;
+
+  /* Risk → the tile/badge tone the rest of the portal already uses. */
+  const RISK_TONE = { critical: 'bad', high: 'bad', medium: 'warn', low: 'good' };
+  const RISK_LABEL = { critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low' };
+
+  const DECISIONS = [
+    { value: 'approved', label: 'Approve — evidence is genuine' },
+    { value: 'rejected', label: 'Reject — evidence does not stand up' },
+    { value: 'recapture', label: 'Request recapture' },
+    { value: 'escalated', label: 'Escalate for investigation' },
+    { value: 'inconclusive', label: 'Inconclusive' },
+  ];
+  const DECISION_LABEL = DECISIONS.reduce(function (map, d) {
+    map[d.value] = d.label.split(' — ')[0];
+    return map;
+  }, {});
+
+  const state = {
+    risk: '',
+    reviewed: 'false',
+    search: '',
+    from: '',
+    to: '',
+    offset: 0,
+    total: 0,
+    rows: [],
+  };
+
+  function showError(problem) {
+    $('#alert-region').html(
+      $('<div class="alert alert--error"></div>').text(api.problemToLines(problem)[0])
+    );
+  }
+
+  function clearError() {
+    $('#alert-region').empty();
+  }
+
+  function escape(value) {
+    return ui.escapeHtml(value);
+  }
+
+  // ------------------------------------------------------------------------------------
+  // Summary tiles
+  // ------------------------------------------------------------------------------------
+  function loadSummary() {
+    return api
+      .request({ path: '/admin/ai-verification/summary/' })
+      .done(function (data) {
+        $('[data-kpi="total"]').text(ui.number(data.total));
+        $('[data-kpi="total-foot"]').text(ui.number(data.by_status.pending) + ' still processing');
+        $('[data-kpi="flagged"]').text(ui.number(data.flagged));
+        $('[data-kpi="pending-review"]').text(ui.number(data.pending_review));
+        $('[data-kpi="duplicates"]').text(ui.number(data.duplicate_events));
+        $('[data-kpi="duplicates-foot"]').text(
+          ui.number(data.exact_duplicate_events) + ' exact match'
+        );
+
+        // The tile is the whole recorded value behind flagged bands; the exposure dict is keyed by
+        // band for anyone who wants the split later.
+        const exposure = Object.keys(data.exposure || {}).reduce(function (sum, band) {
+          return sum + Number(data.exposure[band] || 0);
+        }, 0);
+        $('[data-kpi="exposure"]').text(ui.money(exposure));
+      })
+      .fail(showError);
+  }
+
+  // ------------------------------------------------------------------------------------
+  // Queue
+  // ------------------------------------------------------------------------------------
+  function query() {
+    const params = [];
+    // "All flagged" (no band chosen) means medium-and-up; a specific chip filters to that band,
+    // low included, so a reviewer can audit what the engine waved through.
+    if (state.risk) {
+      params.push('risk_level=' + encodeURIComponent(state.risk));
+    } else {
+      params.push('flagged=true');
+    }
+    if (state.reviewed !== '') {
+      params.push('reviewed=' + state.reviewed);
+    }
+    if (state.search) {
+      params.push('search=' + encodeURIComponent(state.search));
+    }
+    if (state.from) {
+      params.push('from_date=' + state.from);
+    }
+    if (state.to) {
+      params.push('to_date=' + state.to);
+    }
+    params.push('limit=' + PAGE);
+    params.push('offset=' + state.offset);
+    return '/admin/ai-verification/?' + params.join('&');
+  }
+
+  function loadList(reset) {
+    if (reset) {
+      state.offset = 0;
+      state.rows = [];
+    }
+    return api
+      .request({ path: query() })
+      .done(function (data) {
+        clearError();
+        state.total = data.count;
+        state.rows = state.rows.concat(data.results || []);
+        renderRows();
+      })
+      .fail(showError);
+  }
+
+  function riskBadge(level) {
+    const tone = RISK_TONE[level] || 'info';
+    return (
+      '<span class="pill pill--' + tone + '">' + escape(RISK_LABEL[level] || level) + '</span>'
+    );
+  }
+
+  function renderRows() {
+    const $body = $('#rows').empty();
+    $('[data-count="rows"]').text(ui.number(state.total));
+
+    if (!state.rows.length) {
+      $body.append(
+        '<tr><td colspan="9" class="table__empty">Nothing here — no evidence matches these ' +
+          'filters.</td></tr>'
+      );
+      $('.pager').attr('hidden', true);
+      return;
+    }
+
+    state.rows.forEach(function (row) {
+      const thumb = api.mediaUrl(row.thumbnail_url);
+      const when = ui.dateTime(row.performed_at || row.created_at);
+      const reason = (row.reasons && row.reasons[0]) || '';
+      const reviewed = row.reviewed
+        ? '<span class="pill pill--good">' +
+          escape(DECISION_LABEL[row.review_decision] || 'Reviewed') +
+          '</span>'
+        : '<button class="btn btn--soft btn--sm" type="button" data-review="' +
+          row.event_id +
+          '">Review</button>';
+
+      const $tr = $(
+        '<tr>' +
+          '<td>' +
+          riskBadge(row.risk_level) +
+          '</td>' +
+          '<td class="verif__thumb-cell"></td>' +
+          '<td>' +
+          escape(when) +
+          '</td>' +
+          '<td>' +
+          escape(row.mait_name) +
+          '</td>' +
+          '<td>' +
+          escape(row.mpp_name || row.mpp_code) +
+          '</td>' +
+          '<td>' +
+          escape(row.owner_name) +
+          '</td>' +
+          '<td class="table__num">' +
+          ui.number(row.duplicate_count) +
+          '</td>' +
+          '<td class="verif__reason">' +
+          escape(reason) +
+          '</td>' +
+          '<td>' +
+          reviewed +
+          '</td>' +
+          '</tr>'
+      );
+
+      if (thumb) {
+        $('<img class="verif__thumb" alt="Proof photo">')
+          .attr('src', thumb)
+          .attr('data-detail', row.event_id)
+          .appendTo($tr.find('.verif__thumb-cell'));
+      } else {
+        $tr.find('.verif__thumb-cell').text('—');
+      }
+      $body.append($tr);
+    });
+
+    $('.pager').attr('hidden', state.rows.length >= state.total);
+  }
+
+  // ------------------------------------------------------------------------------------
+  // Evidence detail
+  // ------------------------------------------------------------------------------------
+  const detail = document.getElementById('detail');
+  let detailEventId = null;
+
+  function photoFigure(url, label, altText) {
+    const src = api.mediaUrl(url);
+    if (!src) {
+      return (
+        '<figure class="verif__photo verif__photo--empty"><div class="verif__photo-blank">' +
+        'No photo</div><figcaption>' +
+        escape(label) +
+        '</figcaption></figure>'
+      );
+    }
+    return (
+      '<figure class="verif__photo"><img src="' +
+      escape(src) +
+      '" alt="' +
+      escape(altText) +
+      '" data-photo="' +
+      escape(url) +
+      '"><figcaption>' +
+      escape(label) +
+      '</figcaption></figure>'
+    );
+  }
+
+  function detectedPill(part) {
+    if (!part || typeof part !== 'object') {
+      return '<span class="pill">—</span>';
+    }
+    const conf =
+      part.confidence === undefined || part.confidence === null
+        ? ''
+        : ' (' + Math.round(part.confidence * 100) + '%)';
+    return part.detected
+      ? '<span class="pill pill--good">Detected' + conf + '</span>'
+      : '<span class="pill pill--warn">Not seen' + conf + '</span>';
+  }
+
+  /**
+   * Lighting and person/animal detection, read from `checks.object_detection`. Surfaced plainly
+   * because the night rule lives or dies here: a reviewer must see "low light — inconclusive" so a
+   * genuine evening capture is not rejected for being dark.
+   */
+  function renderDetection(checks) {
+    const det = checks && checks.object_detection;
+    if (!det) {
+      return '';
+    }
+    if (det.status === 'not_run') {
+      return (
+        '<p class="verif__muted">Object detection: ' +
+        escape(det.note || 'not run in this build') +
+        (det.low_light === true ? ' · captured in low light (evening/night).' : '') +
+        '</p>'
+      );
+    }
+    const light =
+      det.low_light === true
+        ? '<span class="pill pill--warn">Low light</span>'
+        : '<span class="pill pill--good">Well lit</span>';
+    const inconclusive = det.quality === 'inconclusive_low_light';
+    return (
+      '<div class="verif__detection">' +
+      '<p><strong>Lighting:</strong> ' +
+      light +
+      (det.brightness !== undefined && det.brightness !== null
+        ? ' <span class="verif__muted">(luma ' + escape(det.brightness) + '/255)</span>'
+        : '') +
+      '</p>' +
+      '<p><strong>Person:</strong> ' +
+      detectedPill(det.person) +
+      ' &nbsp; <strong>Animal:</strong> ' +
+      detectedPill(det.animal) +
+      '</p>' +
+      (inconclusive
+        ? '<p class="verif__muted">' +
+          escape(
+            det.note ||
+              'Low light (evening/night AI is routine) — content could not be confirmed; ' +
+                'treated as inconclusive, not missing.'
+          ) +
+          '</p>'
+        : '') +
+      '<p class="verif__muted">AI gun & gloves: not detected in this build (no model).</p>' +
+      '</div>'
+    );
+  }
+
+  function renderDuplicates(duplicates) {
+    if (!duplicates || !duplicates.length) {
+      return '<p class="verif__muted">No other event carries a matching photo.</p>';
+    }
+    const cards = duplicates.map(function (d) {
+      const thumb = api.mediaUrl(d.thumbnail_url);
+      const kind =
+        d.kind === 'exact' ? 'Exact copy' : 'Near-identical (distance ' + d.distance + ')';
+      const img = thumb
+        ? '<img src="' +
+          escape(thumb) +
+          '" alt="Matching photo" data-photo="' +
+          escape(d.photo_url) +
+          '">'
+        : '<div class="verif__photo-blank">No photo</div>';
+      return (
+        '<div class="verif__dupe">' +
+        img +
+        '<div><p class="verif__dupe-kind">' +
+        escape(kind) +
+        '</p>' +
+        '<p class="verif__muted">Event #' +
+        escape(d.matched_event_id) +
+        ' · ' +
+        escape(d.mait_name || '—') +
+        ' · ' +
+        escape(ui.dateTime(d.performed_at)) +
+        '</p></div></div>'
+      );
+    });
+    return '<div class="verif__dupes">' + cards.join('') + '</div>';
+  }
+
+  function renderHistory(reviews) {
+    if (!reviews || !reviews.length) {
+      return '<p class="verif__muted">No verdict recorded yet.</p>';
+    }
+    const items = reviews.map(function (r) {
+      return (
+        '<li><p class="verif__history-head"><strong>' +
+        escape(DECISION_LABEL[r.decision] || r.decision) +
+        '</strong> · ' +
+        escape(r.actor || 'Unknown') +
+        ' · ' +
+        escape(ui.dateTime(r.created_at)) +
+        '</p>' +
+        '<p class="verif__muted">' +
+        escape(r.note) +
+        '</p></li>'
+      );
+    });
+    return '<ul class="verif__history">' + items.join('') + '</ul>';
+  }
+
+  function renderReviewForm(data) {
+    const options = DECISIONS.map(function (d) {
+      const selected = data.review.decision === d.value ? ' selected' : '';
+      return '<option value="' + d.value + '"' + selected + '>' + escape(d.label) + '</option>';
+    }).join('');
+    return (
+      '<form class="verif__form" id="review-form">' +
+      '<label class="verif__field"><span>Verdict</span>' +
+      '<select class="input" id="review-decision">' +
+      options +
+      '</select></label>' +
+      '<label class="verif__field"><span>Reason <em>(required)</em></span>' +
+      '<textarea class="input" id="review-note" rows="3" ' +
+      'placeholder="What made you decide this? This is kept as the audit record."></textarea>' +
+      '</label>' +
+      '<div class="verif__form-actions">' +
+      '<button class="btn btn--primary" type="submit" id="review-submit">Record verdict</button>' +
+      '</div></form>'
+    );
+  }
+
+  function gpsLine(event) {
+    if (event.gps_lat === null || event.gps_lat === undefined) {
+      return 'No location recorded';
+    }
+    const source = event.gps_source ? ' · ' + event.gps_source : '';
+    return event.gps_lat + ', ' + event.gps_lng + source;
+  }
+
+  function renderDetail(data) {
+    const event = data.event;
+    const score =
+      data.risk_score === null || data.risk_score === undefined
+        ? ''
+        : ' · score ' + data.risk_score;
+    $('#detail-title').html('Evidence ' + riskBadge(data.risk_level) + score);
+    $('#detail-sub').text(
+      (event.mait_name || '—') +
+        ' · ' +
+        (event.mpp_name || event.mpp_code || '—') +
+        ' · ' +
+        ui.dateTime(event.performed_at || event.created_at)
+    );
+
+    const reasons =
+      data.reasons && data.reasons.length
+        ? '<ul class="verif__reasons">' +
+          data.reasons
+            .map(function (r) {
+              return '<li>' + escape(r) + '</li>';
+            })
+            .join('') +
+          '</ul>'
+        : '<p class="verif__muted">No risk reasons on file.</p>';
+
+    $('#detail-body').html(
+      '<div class="verif__grid">' +
+        '<section class="verif__panel">' +
+        '<h3>Photos</h3>' +
+        '<div class="verif__photos">' +
+        photoFigure(event.proof_photo_url, 'AI proof photo', 'Proof photo') +
+        photoFigure(event.animal_photo_url, 'Animal at registration', 'Registration photo') +
+        '</div>' +
+        '<p class="verif__muted">Farmer: ' +
+        escape(event.owner_name || '—') +
+        ' · Straw: ' +
+        escape(event.straw_unique_no || '—') +
+        '</p>' +
+        '<p class="verif__muted">Location: ' +
+        escape(gpsLine(event)) +
+        '</p>' +
+        '</section>' +
+        '<section class="verif__panel">' +
+        '<h3>Why it was flagged</h3>' +
+        reasons +
+        '<h3>Lighting &amp; detection</h3>' +
+        renderDetection(data.checks) +
+        '<h3>Duplicate photos</h3>' +
+        renderDuplicates(data.duplicates) +
+        '</section>' +
+        '<section class="verif__panel">' +
+        '<h3>Record a verdict</h3>' +
+        renderReviewForm(data) +
+        '<h3>Review history</h3>' +
+        renderHistory(data.reviews) +
+        '</section>' +
+        '</div>'
+    );
+  }
+
+  function openDetail(eventId) {
+    detailEventId = eventId;
+    $('#detail-body').html('<p class="verif__muted">Loading evidence…</p>');
+    if (detail && !detail.open) {
+      detail.showModal();
+    }
+    api
+      .request({ path: '/admin/ai-verification/' + eventId + '/' })
+      .done(renderDetail)
+      .fail(function (problem) {
+        $('#detail-body').html(
+          '<p class="alert alert--error">' + escape(api.problemToLines(problem)[0]) + '</p>'
+        );
+      });
+  }
+
+  function submitReview() {
+    const decision = $('#review-decision').val();
+    const note = $('#review-note').val();
+    if (!note || !note.trim()) {
+      $('#review-note').addClass('input--error').focus();
+      return;
+    }
+    const $btn = $('#review-submit').prop('disabled', true).text('Recording…');
+    api
+      .request({
+        path: '/admin/ai-verification/' + detailEventId + '/review/',
+        method: 'POST',
+        body: { decision: decision, note: note.trim() },
+      })
+      .done(function () {
+        if (detail && detail.open) {
+          detail.close();
+        }
+        // The row's state changed (now reviewed); the tiles' pending-review count did too.
+        loadList(true);
+        loadSummary();
+      })
+      .fail(function (problem) {
+        $btn.prop('disabled', false).text('Record verdict');
+        $('#detail-body').prepend(
+          '<p class="alert alert--error">' + escape(api.problemToLines(problem)[0]) + '</p>'
+        );
+      });
+  }
+
+  // ------------------------------------------------------------------------------------
+  // Wiring
+  // ------------------------------------------------------------------------------------
+  let searchTimer = null;
+
+  function wire() {
+    $('[data-chips="risk"]').on('click', '.chip', function () {
+      $('[data-chips="risk"] .chip').removeClass('is-active');
+      $(this).addClass('is-active');
+      state.risk = $(this).data('risk') || '';
+      loadList(true);
+    });
+
+    $('#reviewed').on('change', function () {
+      state.reviewed = $(this).val();
+      loadList(true);
+    });
+
+    $('#search').on('input', function () {
+      const value = $(this).val();
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(function () {
+        state.search = value.trim();
+        loadList(true);
+      }, 300);
+    });
+
+    $('#from-date').on('change', function () {
+      state.from = $(this).val();
+      loadList(true);
+    });
+    $('#to-date').on('change', function () {
+      state.to = $(this).val();
+      loadList(true);
+    });
+
+    $('#more').on('click', function () {
+      state.offset += PAGE;
+      loadList(false);
+    });
+
+    $('#refresh').on('click', function () {
+      loadSummary();
+      loadList(true);
+    });
+
+    // A row's thumbnail or its Review button both open the evidence; a thumbnail inside the
+    // dialog opens the full photo in the shared lightbox.
+    $('#rows').on('click', '[data-review]', function () {
+      openDetail($(this).data('review'));
+    });
+    $('#rows').on('click', '[data-detail]', function () {
+      openDetail($(this).data('detail'));
+    });
+
+    $('#detail-close').on('click', function () {
+      if (detail && detail.open) {
+        detail.close();
+      }
+    });
+    $('#detail-body').on('submit', '#review-form', function (e) {
+      e.preventDefault();
+      submitReview();
+    });
+    $('#detail-body').on('click', '[data-photo]', function () {
+      const src = api.mediaUrl($(this).data('photo'));
+      if (src && MaitAI.lightbox) {
+        MaitAI.lightbox.open([{ src: src, alt: 'Evidence photo', caption: '' }], 0);
+      }
+    });
+  }
+
+  $(function () {
+    // Same boot as every other portal page: bounce to login without a session, then render the
+    // sidebar/topbar (and wire the Log out button) before fetching. Without `mount()` the page
+    // came up with no shell at all, which is half of what "something went wrong" was.
+    if (!MaitAI.shell.requireSession()) {
+      return;
+    }
+    MaitAI.shell.mount();
+    wire();
+    loadSummary();
+    loadList(true);
+  });
+})(window.MaitAI, jQuery);

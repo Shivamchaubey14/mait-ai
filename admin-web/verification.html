@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AI verification · Mait AI Admin</title>
+    <meta name="robots" content="noindex, nofollow" />
+    <link rel="icon" href="assets/favicon.png" />
+    <link rel="stylesheet" href="assets/css/portal.css" />
+    <link rel="stylesheet" href="assets/css/dashboard.css" />
+    <link rel="stylesheet" href="assets/css/verification.css" />
+  </head>
+
+  <body>
+    <div class="shell" data-page="verification">
+      <main class="content">
+        <header class="topbar">
+          <div>
+            <h1 class="topbar__title">AI verification</h1>
+            <p class="topbar__meta">Proof-photo evidence that needs a second look</p>
+          </div>
+          <div class="topbar__actions">
+            <button class="btn btn--soft" id="refresh" type="button">Refresh</button>
+            <button class="btn btn--logout" id="account" type="button">Log out</button>
+          </div>
+        </header>
+
+        <div id="alert-region" role="alert" aria-live="polite"></div>
+
+        <!-- The headline. A verdict here feeds a person's decision about a Mait; it is never the
+             decision itself, so the exposure tile is money already recorded against flagged events,
+             not a number this screen invents. -->
+        <section class="tiles" aria-label="Summary">
+          <article class="tile tile--info">
+            <p class="tile__label">
+              <span class="tile__icon" aria-hidden="true"></span>
+              Proofs on file
+            </p>
+            <p class="tile__value" data-kpi="total">—</p>
+            <p class="tile__foot" data-kpi="total-foot"></p>
+          </article>
+          <article class="tile tile--warn">
+            <p class="tile__label">
+              <span class="tile__icon" aria-hidden="true"></span>
+              Flagged
+            </p>
+            <p class="tile__value" data-kpi="flagged">—</p>
+            <p class="tile__foot" data-kpi="flagged-foot">Medium risk and above</p>
+          </article>
+          <article class="tile tile--bad">
+            <p class="tile__label">
+              <span class="tile__icon" aria-hidden="true"></span>
+              Waiting for review
+            </p>
+            <p class="tile__value" data-kpi="pending-review">—</p>
+            <p class="tile__foot" data-kpi="pending-review-foot">Flagged, no verdict yet</p>
+          </article>
+          <article class="tile tile--bad">
+            <p class="tile__label">
+              <span class="tile__icon" aria-hidden="true"></span>
+              Duplicate photos
+            </p>
+            <p class="tile__value" data-kpi="duplicates">—</p>
+            <p class="tile__foot" data-kpi="duplicates-foot"></p>
+          </article>
+          <article class="tile tile--warn">
+            <p class="tile__label">
+              <span class="tile__icon" aria-hidden="true"></span>
+              Recorded value at risk
+            </p>
+            <p class="tile__value" data-kpi="exposure">—</p>
+            <p class="tile__foot">Paid against flagged events</p>
+          </article>
+        </section>
+
+        <!-- Risk chips narrow the queue to a band; the selects and search narrow it further. The
+             default is the working view: flagged and not yet reviewed, newest first. -->
+        <section class="filters" aria-label="Filters">
+          <div class="chips" role="group" aria-label="Risk band" data-chips="risk">
+            <button class="chip is-active" type="button" data-risk="">All flagged</button>
+            <button class="chip chip--bad" type="button" data-risk="critical">Critical</button>
+            <button class="chip chip--bad" type="button" data-risk="high">High</button>
+            <button class="chip chip--warn" type="button" data-risk="medium">Medium</button>
+            <button class="chip" type="button" data-risk="low">Low</button>
+          </div>
+          <select class="input" id="reviewed" aria-label="Review state">
+            <option value="false">Not yet reviewed</option>
+            <option value="">Reviewed and not</option>
+            <option value="true">Reviewed</option>
+          </select>
+          <input
+            class="input filters__search"
+            id="search"
+            type="search"
+            placeholder="Mait, MPP, farmer or straw number"
+            aria-label="Search the queue"
+          />
+          <input class="input" id="from-date" type="date" aria-label="From date" />
+          <input class="input" id="to-date" type="date" aria-label="To date" />
+        </section>
+
+        <section class="panel" aria-labelledby="queue-title">
+          <div class="panel__head">
+            <h2 class="panel__title" id="queue-title">
+              <span class="panel__icon" aria-hidden="true"></span>
+              Review queue
+            </h2>
+            <span class="panel__count" data-count="rows">—</span>
+          </div>
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th scope="col">Risk</th>
+                  <th scope="col">Proof</th>
+                  <th scope="col">When</th>
+                  <th scope="col">Mait</th>
+                  <th scope="col">Collection point</th>
+                  <th scope="col">Farmer</th>
+                  <th scope="col" class="table__num">Dupes</th>
+                  <th scope="col">Why</th>
+                  <th scope="col">Review</th>
+                </tr>
+              </thead>
+              <tbody id="rows">
+                <tr>
+                  <td colspan="9" class="table__empty">Loading…</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="pager" hidden>
+            <button class="btn btn--soft" id="more" type="button">Show more</button>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <!-- The evidence view. A `<dialog>`, like the portal's other modals: Escape closes it and the
+         page behind goes inert. Photos open in the shared lightbox. -->
+    <dialog class="queue" id="detail" aria-labelledby="detail-title" tabindex="-1">
+      <div class="queue__bar">
+        <div>
+          <h2 class="queue__title" id="detail-title">Evidence</h2>
+          <p class="queue__sub" id="detail-sub"></p>
+        </div>
+        <button class="queue__close" id="detail-close" type="button" aria-label="Close">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M6 6l12 12M18 6L6 18" />
+          </svg>
+        </button>
+      </div>
+      <div class="queue__window" id="detail-body"></div>
+    </dialog>
+
+    <script src="assets/vendor/jquery-3.7.1.min.js"></script>
+    <script src="assets/js/api.js"></script>
+    <script src="assets/js/ui.js"></script>
+    <script src="assets/js/controls.js"></script>
+    <script src="assets/js/lightbox.js"></script>
+    <script src="assets/js/shell.js"></script>
+    <script src="assets/js/verification.js"></script>
+  </body>
+</html>

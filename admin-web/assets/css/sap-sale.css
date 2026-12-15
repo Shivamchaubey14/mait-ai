@@ -1,0 +1,242 @@
+/**
+ * SAP Sale Generator. Rides uploads.css (→ portal.css) for the `.drops` card row and tokens;
+ * this file adds the three card colours, the date/options bar, the result tiles and the files
+ * list. Same layout as SAP upload and the SUGAM Compiler: cards across the top, detail below.
+ */
+
+@import url('uploads.css');
+
+/* --- the three cards ------------------------------------------------------------------- */
+.drop--demand {
+  background: var(--color-info-wash);
+  border-color: var(--ink-100);
+}
+
+.drop--member {
+  background: var(--color-primary-wash);
+  border-color: var(--green-200);
+}
+
+.drop--material {
+  background: var(--color-secondary-wash);
+  border-color: var(--yolk-200);
+}
+
+.drop__icon--demand {
+  color: var(--color-info);
+}
+
+.drop__icon--member {
+  color: var(--color-primary-dark);
+}
+
+.drop__icon--material {
+  color: var(--color-secondary-pressed);
+}
+
+.drop__opt {
+  font-weight: 500;
+  color: var(--color-text-muted);
+}
+
+.drop.is-set .drop__meta {
+  color: var(--color-primary-dark);
+  font-weight: 600;
+}
+
+/* --- date + options + button ----------------------------------------------------------- */
+.sap__bar-panel {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+
+.sap__date {
+  margin: 0;
+  min-width: 200px;
+  max-width: 240px;
+}
+
+/* The field-label icon's base size lives in forms.css, which this page doesn't load — without
+   this the calendar SVG renders at its natural size and fills the panel. Match forms.css. */
+.field__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  color: var(--color-primary-dark);
+}
+
+.field__icon svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* A readable, consistent date control (the native box is tiny and unstyled otherwise). */
+.sap__date .field__control {
+  width: 100%;
+}
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-bottom: var(--space-2);
+  cursor: pointer;
+}
+
+.check__box {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--color-primary);
+  cursor: pointer;
+}
+
+.check__label {
+  font-size: var(--text-label);
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.sap__generate {
+  margin-left: auto;
+}
+
+.sap__generate:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.sap__progress {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-bottom: var(--space-2);
+  font-size: var(--text-caption);
+  color: var(--color-text-muted);
+}
+
+.sap__spin {
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--ink-100);
+  border-top-color: var(--color-primary);
+  border-radius: 50%;
+  animation: sap-spin 0.8s linear infinite;
+}
+
+@keyframes sap-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* --- result: empty state --------------------------------------------------------------- */
+.sap__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 300px;
+  padding: var(--space-6) var(--space-5);
+  text-align: center;
+  background: var(--color-surface);
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.sap__emptyIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  margin-bottom: var(--space-3);
+  color: var(--color-text-muted);
+  background: var(--color-background);
+  border-radius: var(--radius-md);
+}
+
+.sap__emptyIcon svg {
+  width: 28px;
+  height: 28px;
+}
+
+.sap__emptyTitle {
+  font-family: var(--font-heading);
+  font-weight: 700;
+  font-size: var(--text-h3);
+  color: var(--color-ink);
+}
+
+.sap__emptyBody {
+  max-width: 460px;
+  margin-top: var(--space-2);
+  font-size: var(--text-caption);
+  color: var(--color-text-muted);
+}
+
+/* --- result: head + tiles -------------------------------------------------------------- */
+.sap__resultHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  margin-bottom: var(--space-3);
+}
+
+.sap__resultTitle {
+  font-family: var(--font-heading);
+  font-weight: 700;
+  font-size: var(--text-h2);
+  color: var(--color-ink);
+}
+
+.sap__tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.tile {
+  padding: var(--space-4);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.tile--good {
+  background: var(--color-primary-wash);
+  border-color: var(--green-300);
+}
+
+.tile--warn {
+  background: var(--color-secondary-wash);
+  border-color: var(--yolk-300);
+}
+
+.tile__value {
+  font-family: var(--font-heading);
+  font-weight: 700;
+  font-size: var(--text-h1);
+  line-height: 1.1;
+  color: var(--color-ink);
+}
+
+.tile--good .tile__value {
+  color: var(--color-primary-dark);
+}
+
+.tile--warn .tile__value {
+  color: var(--yolk-800);
+}
+
+.tile__label {
+  margin-top: var(--space-1);
+  font-size: var(--text-caption);
+  color: var(--color-text-muted);
+}

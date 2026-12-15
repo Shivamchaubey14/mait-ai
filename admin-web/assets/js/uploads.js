@@ -49,7 +49,12 @@
   /* Everything this screen can upload. The procurement report rides the same pipeline, card
      and history as the masters, but it is not a downloadable master (there is no formatted
      copy to hand back), so it is kept out of MASTERS, which drives the download dialog. */
-  const UPLOADABLE = MASTERS.concat([{ endpoint: 'procurement', type: 'procurement' }]);
+  const UPLOADABLE = MASTERS.concat([
+    { endpoint: 'procurement', type: 'procurement' },
+    // The Final Payment (ZRPAYTM) tile posts to its own endpoint so the backend can flag its
+    // rows as settling the cycle, but it is the same procurement data and shares that history.
+    { endpoint: 'procurement-final', type: 'procurement' },
+  ]);
 
   const STORED_TYPE = UPLOADABLE.reduce(function (map, master) {
     map[master.endpoint] = master.type;
@@ -81,9 +86,14 @@
       '<tr' +
       (upload.status === 'failed' ? ' class="is-blocked"' : failed ? ' class="is-waiting"' : '') +
       '>' +
-      '<td><span class="table__name">' +
+      // The file name opens a small dialog offering the original file for download — the exact
+      // workbook that was uploaded for this row. A button, not a link: it opens a modal rather
+      // than navigating, and it carries the row id so the dialog knows which file to fetch.
+      '<td><button type="button" class="filelink" data-file-id="' +
+      upload.id +
+      '">' +
       ui.escapeHtml(upload.file_name) +
-      '</span></td>' +
+      '</button></td>' +
       '<td>' +
       ui.escapeHtml(TYPE_LABEL[upload.upload_type] || upload.upload_type_display) +
       '</td>' +
@@ -715,6 +725,105 @@
       });
   }
 
+  /* --- downloading one history row's original file ---------------------------------------
+   * The file name in the history table opens a small confirming dialog — the file named, then
+   * Download or Cancel — and Download streams back the exact file that was uploaded for that
+   * row (`GET /admin/uploads/{id}/file/`). It reuses the masters dialog's `.picker` chrome and
+   * the same progress bar, so the two downloads look and behave the same. */
+
+  const fileDl = { id: null };
+
+  function resetFileProgress() {
+    $('#file-dl-progress').prop('hidden', true);
+    $('#file-dl-bar').removeClass('is-indeterminate');
+    $('#file-dl-fill').css('width', 0);
+    $('#file-dl-phase').text('');
+    $('#file-dl-percent').text('');
+  }
+
+  function showFileProgress(update) {
+    $('#file-dl-progress').prop('hidden', false);
+    const $bar = $('#file-dl-bar');
+    const $fill = $('#file-dl-fill');
+    if (update.phase === 'done') {
+      $bar.removeClass('is-indeterminate');
+      $fill.css('width', '100%');
+      $('#file-dl-phase').text('Saved to your downloads');
+      $('#file-dl-percent').text('100%');
+      return;
+    }
+    // `fraction === null` is a body with no declared length — the stripe says "working"
+    // honestly rather than a guessed number, the same choice the master download makes.
+    if (update.fraction === null || update.fraction === undefined) {
+      $bar.addClass('is-indeterminate');
+      $('#file-dl-phase').text('Downloading…');
+      $('#file-dl-percent').text('');
+      return;
+    }
+    const percent = Math.round(update.fraction * 100);
+    $bar.removeClass('is-indeterminate');
+    $fill.css('width', percent + '%');
+    $('#file-dl-phase').text('Downloading…');
+    $('#file-dl-percent').text(percent + '%');
+  }
+
+  function openFileDialog(id, name) {
+    fileDl.id = id;
+    $('#file-dl-name').text(name || 'the uploaded file');
+    resetFileProgress();
+    $('#file-dl-download').prop('disabled', false);
+    const dialog = document.getElementById('file-dl');
+    if (!dialog.open) {
+      // `showModal`, not `show`: it is what makes the page behind inert and gives Escape its
+      // meaning — the same reason the masters dialog uses it.
+      dialog.showModal();
+    }
+  }
+
+  function closeFileDialog() {
+    const dialog = document.getElementById('file-dl');
+    if (dialog.open) {
+      dialog.close();
+    }
+  }
+
+  /* A click on a dialog's backdrop is dispatched to the dialog element itself, so the hit is
+     tested against its box — the same handling the masters dialog uses. */
+  function fileBackdropCloses(event) {
+    const box = event.currentTarget.getBoundingClientRect();
+    const outside =
+      event.clientX < box.left ||
+      event.clientX > box.right ||
+      event.clientY < box.top ||
+      event.clientY > box.bottom;
+    if (outside) {
+      closeFileDialog();
+    }
+  }
+
+  function downloadFile() {
+    if (!fileDl.id) {
+      return;
+    }
+    const name = $('#file-dl-name').text();
+    const $button = $('#file-dl-download').prop('disabled', true);
+    resetFileProgress();
+
+    MaitAI.api
+      .download('/admin/uploads/' + encodeURIComponent(fileDl.id) + '/file/', name, showFileProgress)
+      .then(function () {
+        // Left on screen for a beat so the operator sees it finish, then the dialog closes.
+        window.setTimeout(closeFileDialog, 1000);
+      })
+      .catch(function () {
+        resetFileProgress();
+        MaitAI.shell.alert('That file could not be downloaded — it may no longer be stored.');
+      })
+      .finally(function () {
+        $button.prop('disabled', false);
+      });
+  }
+
   $(function () {
     if (!MaitAI.shell.requireSession()) {
       return;
@@ -780,5 +889,13 @@
     $('#masters').on('click', '[data-get]', function () {
       downloadMaster(String($(this).data('get')));
     });
+
+    // The file name in each history row opens the download dialog for that row's original file.
+    $('#rows').on('click', '.filelink', function () {
+      openFileDialog(String($(this).data('file-id')), $(this).text());
+    });
+    $('#file-dl-close, #file-dl-cancel').on('click', closeFileDialog);
+    $('#file-dl').on('click', fileBackdropCloses);
+    $('#file-dl-download').on('click', downloadFile);
   });
 })(window.MaitAI, jQuery);

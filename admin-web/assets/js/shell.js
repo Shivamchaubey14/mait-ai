@@ -24,6 +24,14 @@ window.MaitAI = window.MaitAI || {};
     dashboard: 'M3 3h7v7H3zM14 3h7v4h-7zM14 11h7v10h-7zM3 14h7v7H3z',
     uploads: 'M12 16V4m0 0L7 9m5-5 5 5M4 20h16',
     'ai-events': 'M8 3h8v4H8zM5 7h14v14H5zM9 12h6M9 16h4',
+    /* A photo under a magnifier: the proof-photo evidence being inspected. Not the AI-events
+       form-card above it and not the Audit log's shield — this is the one screen about looking
+       hard at a picture to decide whether to trust it. */
+    verification: 'M4 5h11v9H4zM4 11l3-3 2.5 2.5L13 7M8 8h.01M15.5 15a3 3 0 1 0 .01 0M21 21l-3-3',
+    /* A bell: these are the calls the CRM desk raises for a Mait — a notification waiting to
+       be acted on, not a record of an insemination, so it reads apart from the AI-events book
+       above it. */
+    'ai-service-requests': 'M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.5 21a2 2 0 0 0 3 0',
     maits: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M5 21a7 7 0 0 1 14 0',
     mpps: 'M4 21V9l8-5 8 5v12M9 21v-6h6v6',
     assignments: 'M12 21s7-5.3 7-11a7 7 0 1 0-14 0c0 5.7 7 11 7 11M12 10h.01',
@@ -52,6 +60,10 @@ window.MaitAI = window.MaitAI || {};
     pregnancy: 'M4 5h16v16H4zM4 9h16M8 3v4M16 3v4M9.5 14.5l2 2 3.5-4',
     exceptions: 'M12 3 2 20h20zM12 9v5M12 17.5v.5',
     reports: 'M6 3h9l5 5v13H6zM14 3v6h6M9 14h7M9 18h7',
+    /* A spreadsheet grid. The SUGAM export is a fixed-column workbook the dairy's own system
+       reads back, so its glyph is a table of cells rather than Reports' sheet of paper — the
+       two sit together in the sidebar and must not read as the same thing. */
+    sugam: 'M4 4h16v16H4zM4 10h16M4 16h16M10 4v16M15 4v16',
     /* A banknote with a rupee on it. Reports is a document glyph and this is not another
        document: it is the one screen in the portal where the output is money leaving the
        dairy, and it has to be impossible to confuse with the export beside it. */
@@ -79,6 +91,16 @@ window.MaitAI = window.MaitAI || {};
     backup:
       'M20 7c0 1.4-3.6 2.5-8 2.5S4 8.4 4 7s3.6-2.5 8-2.5S20 5.6 20 7M4 7v5c0 1.3 3.2 2.3 7.3 2.5M20 7v3.5M12 14v7M12 21l-3-3M12 21l3-3',
 
+    /* A balance/scales: the SUGAM Compiler weighs each member's demand against the milk money
+       the dairy can deduct. Distinct from the SUGAM export's grid and Reports' sheet. */
+    'sugam-compile': 'M12 3v18M6 21h12M7 7h10M7 7l-3.5 6a3 3 0 0 0 7 0zM17 7l-3.5 6a3 3 0 0 0 7 0z',
+    /* An invoice/receipt with lines and a torn foot: the SAP Sale Generator turns the demand
+       into the sales-order files SAP reads back. Not Reports' plain sheet, not Indents' doc. */
+    'sap-sale': 'M6 3h12v18l-2.5-1.5L13 21l-2.5-1.5L8 21l-2.5-1.5L6 21zM9 7h6M9 11h6M9 15h4',
+    /* Two columns joined by links: the mapping that ties each demand product to its SAP
+       material code. Distinct from the invoice beside it and the SUGAM grid. */
+    'sap-mappings': 'M4 6h5v4H4zM15 6h5v4h-5zM4 14h5v4H4zM15 14h5v4h-5zM9 8h6M9 16h6M17 10v4',
+
     /* Not sidebar sections: the filter bar's magnifier and the four notice tones. */
     search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14M20 20l-4.3-4.3',
     /* Waiting, as opposed to wrong. The dashboard already draws this one for "Lifetime"; an
@@ -98,7 +120,35 @@ window.MaitAI = window.MaitAI || {};
   const SECTIONS = [
     { key: 'dashboard', label: 'Dashboard', href: 'index.html' },
     { key: 'uploads', label: 'SAP upload', href: 'uploads.html' },
+    // Values a SUGAM demand against the rate master and each member's milk money, flags who is
+    // over budget and recommends what to drop. Rides the SAP-upload grant (same `uploads`
+    // section the compile endpoint gates on) rather than needing a portal section of its own.
+    {
+      key: 'sugam-compile',
+      label: 'SUGAM Compiler',
+      href: 'sugam-compile.html',
+      section: 'uploads',
+    },
+    // Turns the SUGAM demand + member master into the SAP sales-order upload files (Cattle Feed
+    // / Ghee / AI), the way the shwetdhara project does. Rides the SAP-upload grant.
+    { key: 'sap-sale', label: 'SAP Sale Generator', href: 'sap-sale.html', section: 'uploads' },
+    // The product -> SAP material mappings the generator reads. Lives beside it, same grant.
+    { key: 'sap-mappings', label: 'SAP Mappings', href: 'sap-mappings.html', section: 'uploads' },
     { key: 'ai-events', label: 'AI events', href: 'ai-events.html' },
+    // The CRM desk's AI service requests. Read through the AI-events grant rather than a portal
+    // section of its own (the same ride SUGAM takes on Reports), so an admin who can see
+    // inseminations can see the calls that ask for them — no new section to provision.
+    {
+      key: 'ai-service-requests',
+      label: 'AI service requests',
+      href: 'ai-service-requests.html',
+      section: 'ai-events',
+    },
+    // Directly under AI events: the fraud-monitoring desk that reviews the proof photos those
+    // events carry — duplicates, suspicious captures, GPS anomalies — and records a verdict. Its
+    // own `verification` grant, not a ride on the AI-events section: reading inseminations and
+    // judging a Mait's evidence are different jobs, and the verdict can feed a pay decision.
+    { key: 'verification', label: 'AI verification', href: 'verification.html' },
     { key: 'maits', label: 'Maits', href: 'maits.html' },
     { key: 'mpps', label: 'MPPs', href: 'mpps.html' },
     { key: 'assignments', label: 'Assignment', href: 'assignments.html' },
@@ -121,6 +171,11 @@ window.MaitAI = window.MaitAI || {};
     { key: 'pregnancy', label: 'Pregnancy', href: 'pregnancy.html' },
     { key: 'exceptions', label: 'Exceptions', href: 'exceptions.html', badge: true },
     { key: 'reports', label: 'Reports', href: 'reports.html' },
+    // Directly under Reports, and gated by the same section: it is another `/reports/` export,
+    // the dairy's SUGAM demand workbook, so an account that may pull the AI-event report may
+    // pull this one. `section` points the sidebar's permission check at Reports rather than at a
+    // `sugam` grant that does not exist — the page is new, the right to reach it is not.
+    { key: 'sugam', label: 'Download SUGAM Format', href: 'sugam.html', section: 'reports' },
     // Directly under Reports, because it is one: the month's payout, previewed and taken
     // away as the workbook the office already reads. Its own section rather than a corner
     // of that one, because the file leaves the building with bank account numbers on it
@@ -193,8 +248,9 @@ window.MaitAI = window.MaitAI || {};
         return isSuperAdmin();
       }
       // `null` means the profile has not loaded yet: draw the whole menu and correct it when it
-      // arrives, the same bet renderSidebar documents.
-      return !keys || keys.indexOf(section.key) >= 0;
+      // arrives, the same bet renderSidebar documents. A `section` override lets a page ride an
+      // existing grant (SUGAM under Reports) rather than need a portal section of its own.
+      return !keys || keys.indexOf(section.section || section.key) >= 0;
     });
   }
 
@@ -208,7 +264,10 @@ window.MaitAI = window.MaitAI || {};
       return isSuperAdmin();
     }
     const keys = assigned();
-    return !keys || !key || keys.indexOf(key) >= 0;
+    // Honour a `section` override (SUGAM is reached through the Reports grant), falling back to
+    // the page's own key for every ordinary section.
+    const grant = (section && section.section) || key;
+    return !keys || !key || keys.indexOf(grant) >= 0;
   }
 
   /**

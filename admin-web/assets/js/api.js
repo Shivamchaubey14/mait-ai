@@ -296,11 +296,49 @@ window.MaitAI = window.MaitAI || {};
     return pump();
   }
 
+  /* --- breed names, cached -------------------------------------------------------------
+   * Straws, indents, AI events and the oversight table all store a breed by its CODE. The
+   * code is an identity key, not a label: for a sexed breed it can read "GAUSORT SEMEN
+   * SAHIWAL" where the breed's name is "SAHIWAL SEX SORTED SEMEN", so a screen that prints
+   * the code shows a Mait the wrong thing. Every screen that shows a breed resolves the code
+   * to its name through here, falling back to the code — which is never wrong, only ugly.
+   *
+   * Fetched once and cached for the life of the page: the list is small and never changes
+   * under a screen. A page warms the cache with `loadBreedNames()` before its first render
+   * and then reads names synchronously with `breedName(code)`.
+   */
+  let breedNamePromise = null;
+  const breedNameByCode = {};
+
+  function loadBreedNames() {
+    if (!breedNamePromise) {
+      breedNamePromise = request({ path: '/admin/breeds/' }).then(function (data) {
+        const list = (data && (data.results || data)) || [];
+        list.forEach(function (breed) {
+          if (breed && breed.code) {
+            breedNameByCode[breed.code] = breed.name || breed.code;
+          }
+        });
+        return breedNameByCode;
+      });
+    }
+    return breedNamePromise;
+  }
+
+  function breedName(code) {
+    if (!code) {
+      return code;
+    }
+    return breedNameByCode[code] || code;
+  }
+
   /* --- public surface ------------------------------------------------------------------
    * Mirrors docs/API_CONTRACT.md. Keep it in step — the contract is frozen, and a client
    * that drifts from it fails in production rather than in review.
    */
   MaitAI.api = {
+    loadBreedNames: loadBreedNames,
+    breedName: breedName,
     tokens: tokens,
     profile: profile,
     problemToLines: problemToLines,
@@ -368,6 +406,122 @@ window.MaitAI = window.MaitAI || {};
             onProgress({ phase: 'done', fraction: 1 });
           }
         });
+    },
+
+    /**
+     * POST a multipart form and get back both a file (blob) AND a JSON summary the server put in
+     * a response header. One call gives a page the figures to render and the file to offer for
+     * download, with no second upload. `fetch`, not the shared `request`, because jQuery AJAX
+     * cannot read a custom response header off a blob.
+     *
+     * Access tokens last ~15 minutes and an operator can sit on an upload page far longer than
+     * that, so a 401 is refreshed and the upload retried once — exactly as `request` does — rather
+     * than surfaced as "authentication required". Shared by the SUGAM Compiler and the SAP Sale
+     * Generator. Resolves to `{ summary, blob, filename }`; rejects with a `{ detail }` problem.
+     */
+    uploadForFile: function (path, formData, summaryHeader, fallbackName) {
+      function send(retried) {
+        return fetch(BASE_URL + path, {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer ' + (tokens.get().access || ''),
+            'ngrok-skip-browser-warning': 'true',
+          },
+          body: formData,
+        }).then(function (response) {
+          if (response.status === 401 && !retried) {
+            return Promise.resolve(refreshAccessToken()).then(
+              function () {
+                return send(true);
+              },
+              function () {
+                tokens.clear();
+                window.location.href = 'login.html';
+                throw { detail: 'Your session has expired. Please sign in again.' };
+              }
+            );
+          }
+          if (!response.ok) {
+            return response.json().then(
+              function (problem) {
+                throw problem && problem.detail ? problem : { detail: 'That did not work.' };
+              },
+              function () {
+                throw { detail: 'Request failed (' + response.status + ').' };
+              }
+            );
+          }
+          const header = response.headers.get(summaryHeader);
+          let summary = null;
+          if (header) {
+            try {
+              summary = JSON.parse(decodeURIComponent(header));
+            } catch (e) {
+              summary = null;
+            }
+          }
+          const disposition = response.headers.get('Content-Disposition') || '';
+          const match = /filename="?([^"]+)"?/.exec(disposition);
+          const filename = match ? match[1] : fallbackName;
+          return response.blob().then(function (blob) {
+            return { summary: summary, blob: blob, filename: filename };
+          });
+        });
+      }
+      return send(false);
+    },
+
+    /** Compile a SUGAM demand against the rate master and each member's milk money. */
+    compileSugam: function (formData) {
+      return this.uploadForFile(
+        '/admin/sugam/compile/',
+        formData,
+        'X-Sugam-Summary',
+        'SUGAM_Compiled.xlsx'
+      );
+    },
+
+    /** Generate the SAP sales-order files (Cattle Feed / Ghee / AI) from a SUGAM demand. */
+    generateSapOrder: function (formData) {
+      return this.uploadForFile(
+        '/admin/sap-order/generate/',
+        formData,
+        'X-Sap-Summary',
+        'SAP_Orders.zip'
+      );
+    },
+
+    /** The member master the generator reuses when none is uploaded (latest from SAP upload). */
+    sapMemberMaster: function () {
+      return request({ path: '/admin/sap-order/member-master/' });
+    },
+
+    // --- SAP Sale Generator config: the product -> material mappings and the category files ---
+    sapMappings: function () {
+      return request({ path: '/admin/sap-order/mappings/' });
+    },
+    createSapMapping: function (body) {
+      return request({ path: '/admin/sap-order/mappings/', method: 'POST', body: body });
+    },
+    updateSapMapping: function (id, body) {
+      return request({
+        path: '/admin/sap-order/mappings/' + id + '/',
+        method: 'PATCH',
+        body: body,
+      });
+    },
+    deleteSapMapping: function (id) {
+      return request({ path: '/admin/sap-order/mappings/' + id + '/', method: 'DELETE' });
+    },
+    sapCategories: function () {
+      return request({ path: '/admin/sap-order/categories/' });
+    },
+    updateSapCategory: function (id, body) {
+      return request({
+        path: '/admin/sap-order/categories/' + id + '/',
+        method: 'PATCH',
+        body: body,
+      });
     },
 
     /**
@@ -493,8 +647,20 @@ window.MaitAI = window.MaitAI || {};
       return request({ path: '/dashboard/summary/' });
     },
 
+    // The unsettled-AI panel, loaded on its own so the summary tiles render without waiting on
+    // its seconds-long computation. Cached server-side, so it is quick after the first read.
+    dashboardCarryForward: function () {
+      return request({ path: '/dashboard/carry-forward/' });
+    },
+
     dashboardTrends: function (query) {
       return request({ path: '/dashboard/trends/', query: query });
+    },
+
+    // GPS of each completed insemination, for the Uttar Pradesh map below the trend chart. The
+    // browser shades the districts from these points and overlays them as the "belt" layer.
+    aiGeo: function (query) {
+      return request({ path: '/dashboard/ai-geo/', query: query });
     },
 
     maitPerformance: function (query) {
@@ -511,6 +677,19 @@ window.MaitAI = window.MaitAI || {};
 
     aiEvents: function (query) {
       return request({ path: '/ai-events/', query: query });
+    },
+
+    /**
+     * The AI service requests the CRM desk has raised (SRS §6.3). A back-office account sees
+     * every one; the server filters by `status`, `mpp_code`, `mait`, `member_code` when asked.
+     * Read-only here — the desk raises them, the Maits act on them in the field app.
+     */
+    serviceRequests: function (query) {
+      return request({ path: '/service-requests/', query: query });
+    },
+
+    serviceRequest: function (id) {
+      return request({ path: '/service-requests/' + id + '/' });
     },
 
     aiEvent: function (id) {
@@ -899,6 +1078,17 @@ window.MaitAI = window.MaitAI || {};
     /** Every member code she has had (joined on the SAP vendor), and the AI under each. */
     memberHistory: function (memberCode) {
       return request({ path: '/members/' + encodeURIComponent(memberCode) + '/history/' });
+    },
+
+    /**
+     * Her milk procurement as clean decadal cycles (1st–10th, 11th–20th, 21st–end), newest first.
+     *
+     * The raw rows are SAP's overlapping cumulative snapshots; the server groups and
+     * de-duplicates them into cycles, marks the current open one, and carries the AI drawn
+     * against each cycle's milk. What the milk-history screen reads.
+     */
+    memberProcurement: function (memberCode) {
+      return request({ path: '/members/' + encodeURIComponent(memberCode) + '/procurement/' });
     },
 
     /**

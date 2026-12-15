@@ -163,6 +163,30 @@
               <p class="field__hint">Set once — straws and animals both key on it</p>
             </div>
 
+            <!-- Sex-sorted is a kind of semen, not a breed of its own, so it is a flag any breed
+                 can carry rather than a separate row. Straw-only, like the two fields above. -->
+            <div class="field field--iconed" id="field-sex-sorted" hidden>
+              <span class="field__label">
+                <span class="field__icon field__icon--kind" aria-hidden="true"
+                  ><svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M7 3v8a5 5 0 0 0 10 0V3M5 3h5M14 3h5M9 21h6M12 16v5" /></svg
+                ></span>
+                Semen type
+              </span>
+              <label class="check">
+                <input class="check__box" id="sex-sorted" type="checkbox" />
+                <span class="check__label">Sex-sorted (sexed) semen</span>
+              </label>
+              <p class="field__hint">Tick for sexed straws of this breed; leave off for conventional</p>
+            </div>
+
             <div class="field field--iconed" id="field-category">
               <label class="field__label" for="category">
                 <span class="field__icon field__icon--kind" aria-hidden="true"

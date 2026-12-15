@@ -27,25 +27,6 @@
     return typeof value === 'number' ? value.toLocaleString('en-IN') : '—';
   }
 
-  // ------------------------------------------------------------------------------------
-  // Motion
-  // ------------------------------------------------------------------------------------
-  /**
-   * The sweep across the chart, as a whole.
-   *
-   * A fixed per-column stagger cannot work here: the range control offers seven days and
-   * ninety, and thirty milliseconds apiece would leave the last of ninety columns arriving
-   * nearly three seconds after the first — long enough that somebody starts reading a chart
-   * that is still drawing itself. So the budget is fixed and the columns divide it, with a
-   * ceiling so that a week does not feel languid for having only seven of them.
-   */
-  const SWEEP_MS = 320;
-  const SWEEP_MAX_STEP = 30;
-
-  function sweepStep(columns) {
-    return Math.min(SWEEP_MAX_STEP, SWEEP_MS / Math.max(1, columns - 1));
-  }
-
   /**
    * A figure, moved to its value the way a clock moves to a time.
    *
@@ -139,8 +120,8 @@
     );
   }
 
-  // Breathing room between the top of a day's bars and the readout describing them.
-  const TIP_GAP = 10;
+  // Breathing room between a day's point and the readout describing it.
+  const TIP_GAP = 12;
 
   /**
    * The reading for one day, in the order the legend lists it.
@@ -163,6 +144,19 @@
     );
   }
 
+  /** A day's total AI events — the quantity shown under its label on the axis. */
+  function dayQty(day) {
+    return (day.completed || 0) + (day.pending || 0);
+  }
+
+  /** Whether any day in the range carries a pending/incomplete payment — the yellow line is
+   *  drawn only when it has something to say. */
+  function hasPending(series) {
+    return series.some(function (d) {
+      return (d.pending || 0) > 0;
+    });
+  }
+
   /**
    * Hover readout.
    *
@@ -174,26 +168,99 @@
    * So the whole column is the target, it reads both series at once rather than whichever
    * one the pointer happened to land on, and it answers to keyboard focus as well.
    */
-  function positionTip($chart, $tip, $col) {
-    const chartWidth = $chart.outerWidth();
-    const chartHeight = $chart.outerHeight();
-    const tipWidth = $tip.outerWidth();
-    const centre = $col.position().left + $col.outerWidth() / 2;
+  // ------------------------------------------------------------------------------------
+  // The line chart's geometry
+  // ------------------------------------------------------------------------------------
+  /**
+   * The panel draws two lines — completed and pending — in an SVG whose own coordinate space is
+   * 0..100 on both axes (`viewBox="0 0 100 100"`, `preserveAspectRatio="none"`), so a point is
+   * placed as a percentage and the browser stretches it to the panel. The strokes keep a fixed
+   * width through that stretch (`vector-effect: non-scaling-stroke`, in the CSS), which is the
+   * whole reason this needs no charting library.
+   */
+  const TOP_PAD = 8; // percent of headroom above the tallest point, so the peak is not flush
+  // Headroom *below* the lowest point. Without it, a run of zero days (a quiet start to the
+  // week) lies flat on the axis border where it is invisible, so the line looks like it only
+  // begins once the first busy day lifts it off the floor — and the draw-in looks like nothing
+  // happens until then. With it, zero sits a little above the axis and the flat days read as a
+  // line travelling along the bottom, then rising.
+  const BOTTOM_PAD = 10;
+  const BASE_Y = 100 - BOTTOM_PAD; // where a value of 0 lands, and where the fill closes to
+  const MOVE_MS = 700; // a live change: the points sliding to their new heights
+  // The most day-labels the axis will print. The line always spans every day, but a label per
+  // day over ninety of them is a wall of overlapping text that drags the panel past the edge of
+  // the screen — so beyond this many days the labels thin to an even sample (the first, the
+  // last, and a stride between), while every day keeps its invisible hover column.
+  const MAX_LABELS = 13;
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-    // Clamped to the panel on both axes: the first and last columns sit against the edges,
-    // and the tallest one reaches the ceiling. A readout that hangs off the side of the card
-    // is one nobody can finish reading.
-    const left = Math.max(0, Math.min(chartWidth - tipWidth, centre - tipWidth / 2));
+  /**
+   * The data the chart is *currently showing* — read by the tooltip, the cursor dots and the
+   * live tween. During an update it holds the frame being drawn, not yet the target, so a
+   * readout open over a moving line stays glued to the line rather than to where it is headed.
+   */
+  const view = { series: [], peak: 1 };
 
-    // Sits just above the top of that day's stack, so it points at what it is describing
-    // rather than floating at a fixed height. Measured from the drawn baseline rather than
-    // assumed, because the column also holds the date label underneath.
-    const $bars = $col.find('.chart__bars');
-    const baseline = chartHeight - ($bars.position().top + $bars.outerHeight());
-    const stackTop = baseline + $bars.outerHeight() * ($col.data('stack') || 0);
-    const bottom = Math.max(0, Math.min(stackTop + TIP_GAP, chartHeight - $tip.outerHeight()));
+  /** The frame loop of a live update, held so a rebuild or a newer update can cancel it. */
+  let tween = null;
 
-    $tip.css({ left: left + 'px', bottom: bottom + 'px' });
+  function stopTween() {
+    if (tween) {
+      cancelAnimationFrame(tween);
+      tween = null;
+    }
+  }
+
+  /** The tallest single value in the range — each line is drawn as a fraction of it. Never 0. */
+  function linePeak(series) {
+    return Math.max(
+      1,
+      ...series.map(function (d) {
+        return Math.max(d.completed || 0, d.pending || 0);
+      })
+    );
+  }
+
+  function xPct(index, n) {
+    return n <= 1 ? 50 : (index / (n - 1)) * 100;
+  }
+
+  function yPct(value, peak) {
+    // 0 sits on the baseline (BASE_Y, a little above the axis); the peak sits TOP_PAD below the
+    // ceiling. The band between is what the values are drawn across.
+    return TOP_PAD + (1 - (value || 0) / peak) * (BASE_Y - TOP_PAD);
+  }
+
+  /** Put the readout above the taller of the day's two points, clamped inside the plot. */
+  function positionTip($plot, $tip, index) {
+    const w = $plot.outerWidth();
+    const h = $plot.outerHeight();
+    const n = view.series.length;
+    const day = view.series[index] || {};
+
+    const x = (xPct(index, n) / 100) * w;
+    const topPct = Math.min(yPct(day.completed || 0, view.peak), yPct(day.pending || 0, view.peak));
+    const pointTop = (topPct / 100) * h;
+
+    const tw = $tip.outerWidth();
+    const th = $tip.outerHeight();
+    const left = Math.max(0, Math.min(w - tw, x - tw / 2));
+    // Above the point, or below it when the point is too near the ceiling to fit a readout.
+    let top = pointTop - th - TIP_GAP;
+    if (top < 0) {
+      top = Math.min(h - th, pointTop + TIP_GAP);
+    }
+    $tip.css({ left: left + 'px', top: top + 'px', bottom: 'auto' });
+  }
+
+  /** Move the cursor — a vertical guide and a dot on each line — onto one day. */
+  function placeCursor($plot, index, day) {
+    const $cursor = $plot.find('.linechart__cursor');
+    $cursor.css('left', xPct(index, view.series.length) + '%').addClass('is-visible');
+    $cursor
+      .find('.linechart__dot--completed')
+      .css('top', yPct(day.completed || 0, view.peak) + '%');
+    $cursor.find('.linechart__dot--pending').css('top', yPct(day.pending || 0, view.peak) + '%');
   }
 
   function showTip($chart, $tip, $col, day) {
@@ -211,41 +278,241 @@
         .appendTo($tip);
     });
 
-    $chart.find('.chart__col--active').removeClass('chart__col--active');
+    const $plot = $col.closest('.linechart__plot');
+    $plot.find('.chart__col--active').removeClass('chart__col--active');
     $col.addClass('chart__col--active');
+    placeCursor($plot, $col.index(), day);
 
     // Shown before measuring: a hidden element has no width to centre on.
     $tip.addClass('is-visible');
-    positionTip($chart, $tip, $col);
+    positionTip($plot, $tip, $col.index());
   }
 
   function hideTip($chart, $tip) {
     $tip.removeClass('is-visible');
-    $chart.find('.chart__col--active').removeClass('chart__col--active');
+    const $plot = $chart.find('.linechart__plot');
+    $plot.find('.chart__col--active').removeClass('chart__col--active');
+    $plot.find('.linechart__cursor').removeClass('is-visible');
   }
 
-  /** The two series a column stacks, in legend order. One list, so the two paths agree. */
-  function bars(day) {
-    return [
-      { value: day.completed || 0, className: 'chart__bar--completed' },
-      { value: day.pending || 0, className: 'chart__bar--pending' },
-    ];
+  /** One series as an array of plotted points, in the SVG's 0..100 space. */
+  function pointArr(series, field, peak) {
+    const n = series.length;
+    return series.map(function (d, i) {
+      return { x: xPct(i, n), y: yPct(d[field] || 0, peak) };
+    });
   }
 
   /**
-   * The tallest day in the range, which every bar is drawn as a fraction of.
+   * The cubic segments threading smoothly through a set of points — the curve the Figma shows,
+   * not the straight dog-legs between days. A *monotone* cubic (Fritsch–Carlson tangents)
+   * rendered as Bézier curves: it keeps the Figma's soft shape but never overshoots the data.
    *
-   * A percentage of the peak rather than an absolute scale, so a quiet week still reads as a
-   * shape instead of a flat line along the bottom of the panel. Never zero: a range with
-   * nothing in it would otherwise divide by it.
+   * That last part is the point. A plain Catmull-Rom spline swings its control points off the
+   * neighbours, so a quiet run of zero days followed by a steep climb pulls the curve *below*
+   * the zeros (a sag toward the axis) and a sharp peak arches *above* the busiest day. Monotone
+   * tangents forbid both: a flat run stays flat, a climb only climbs, a peak is a rounded top at
+   * the real value. Returns the `C …` commands that follow an opening `M` at `pts[0]`.
    */
-  function peakOf(series) {
-    return Math.max(
-      1,
-      ...series.map(function (d) {
-        return (d.completed || 0) + (d.pending || 0);
-      })
-    );
+  function curveThrough(pts) {
+    const n = pts.length;
+    if (n < 2) {
+      return '';
+    }
+
+    const dx = [];
+    const delta = [];
+    for (let i = 0; i < n - 1; i++) {
+      dx[i] = pts[i + 1].x - pts[i].x;
+      delta[i] = dx[i] === 0 ? 0 : (pts[i + 1].y - pts[i].y) / dx[i];
+    }
+
+    // Tangent at each point: the average of the two secants around it, flattened to 0 wherever
+    // the slope changes sign (a peak or a trough) so the curve turns over at the point itself.
+    const m = [];
+    m[0] = delta[0];
+    m[n - 1] = delta[n - 2];
+    for (let i = 1; i < n - 1; i++) {
+      m[i] = delta[i - 1] * delta[i] <= 0 ? 0 : (delta[i - 1] + delta[i]) / 2;
+    }
+
+    // The monotonicity guard: clamp each tangent into the circle of radius 3 against its secant,
+    // and zero both ends of a flat segment, so no segment can bulge past its endpoints.
+    for (let i = 0; i < n - 1; i++) {
+      if (delta[i] === 0) {
+        m[i] = 0;
+        m[i + 1] = 0;
+        continue;
+      }
+      const a = m[i] / delta[i];
+      const b = m[i + 1] / delta[i];
+      const s = a * a + b * b;
+      if (s > 9) {
+        const tau = 3 / Math.sqrt(s);
+        m[i] = tau * a * delta[i];
+        m[i + 1] = tau * b * delta[i];
+      }
+    }
+
+    let d = '';
+    for (let i = 0; i < n - 1; i++) {
+      const c1x = pts[i].x + dx[i] / 3;
+      const c1y = pts[i].y + (m[i] * dx[i]) / 3;
+      const c2x = pts[i + 1].x - dx[i] / 3;
+      const c2y = pts[i + 1].y - (m[i + 1] * dx[i]) / 3;
+      d +=
+        ' C ' +
+        c1x.toFixed(2) + ' ' + c1y.toFixed(2) + ', ' +
+        c2x.toFixed(2) + ' ' + c2y.toFixed(2) + ', ' +
+        pts[i + 1].x.toFixed(2) + ' ' + pts[i + 1].y.toFixed(2);
+    }
+    return d;
+  }
+
+  /** The smooth line through a set of points. */
+  function lineD(pts) {
+    if (!pts.length) {
+      return '';
+    }
+    const start = 'M ' + pts[0].x.toFixed(2) + ' ' + pts[0].y.toFixed(2);
+    return pts.length < 2 ? start : start + curveThrough(pts);
+  }
+
+  /** The same curve, closed down to the baseline, for the soft fill under the line. */
+  function areaD(pts) {
+    if (!pts.length) {
+      return '';
+    }
+    const x0 = pts[0].x.toFixed(2);
+    const base = BASE_Y.toFixed(2);
+    let d = 'M ' + x0 + ' ' + base + ' L ' + x0 + ' ' + pts[0].y.toFixed(2);
+    if (pts.length >= 2) {
+      d += curveThrough(pts);
+    }
+    d += ' L ' + pts[pts.length - 1].x.toFixed(2) + ' ' + base + ' Z';
+    return d;
+  }
+
+  /**
+   * The glowing light at the head of the completed line — the Figma's moving point. It rides
+   * the last (most recent) day, so a day's events landing lifts the line and the glow rises
+   * with it: the AI growing, shown. Placed as an HTML element (percentage left/top on the
+   * plot) rather than an SVG circle, so the `preserveAspectRatio="none"` stretch cannot flatten
+   * it into an ellipse — the dots and cursor are positioned the same way, for the same reason.
+   */
+  function placePulse($chart, pt) {
+    if (!pt) {
+      return;
+    }
+    $chart.find('.linechart__pulse').css({ left: pt.x + '%', top: pt.y + '%' });
+  }
+
+  /** Write both lines and both fills onto the SVG already in the panel, and move the glow. */
+  function setPaths($chart, compPts, pendPts) {
+    const svg = $chart.find('.linechart')[0];
+    if (!svg) {
+      return;
+    }
+    svg.querySelector('.linechart__area--completed').setAttribute('d', areaD(compPts));
+    svg.querySelector('.linechart__area--pending').setAttribute('d', areaD(pendPts));
+    svg.querySelector('.linechart__line--completed').setAttribute('d', lineD(compPts));
+    svg.querySelector('.linechart__line--pending').setAttribute('d', lineD(pendPts));
+    placePulse($chart, compPts[compPts.length - 1]);
+  }
+
+  /** Drop any dash left on the blue line by an interrupted draw, so it reads whole again. */
+  function clearDraw($chart) {
+    const line = $chart.find('.linechart__line--completed')[0];
+    if (line) {
+      line.style.strokeDasharray = '';
+      line.style.strokeDashoffset = '';
+    }
+  }
+
+  const ECG_MS = 1100; // the reveal — long enough to read as a trace being drawn, not a flash
+
+  /**
+   * The ECG entrance: the blue line draws itself in from the left while the glowing light rides
+   * the leading edge, then settles onto the final point where the CSS ring takes the pulse over.
+   *
+   * It is driven here rather than in CSS because the light has to sit exactly where the stroke
+   * has reached — `getPointAtLength` reports that point on the live path, which no CSS transition
+   * can. The dash runs in the path's normalised space (`pathLength="1"`): one dash of 1, hidden
+   * by an offset of 1, is the whole stroke withheld; the offset easing to 0 draws it on.
+   */
+  function drawEcg($chart, endPt) {
+    const line = $chart.find('.linechart__line--completed')[0];
+    const $pulse = $chart.find('.linechart__pulse');
+    if (!line || typeof line.getTotalLength !== 'function') {
+      return;
+    }
+    const len = line.getTotalLength();
+    if (!len || !isFinite(len)) {
+      return;
+    }
+
+    line.style.strokeDasharray = '1';
+    line.style.strokeDashoffset = '1';
+    $pulse.css('opacity', 0);
+
+    stopTween();
+    const start = performance.now();
+
+    function frame(now) {
+      const t = Math.min(1, (now - start) / ECG_MS);
+      const e = easeInOut(t);
+      line.style.strokeDashoffset = String(1 - e);
+
+      // getPointAtLength works in the SVG's own 0..100 space — exactly the percentage the HTML
+      // glow is positioned in — so the light lands on the stroke's head whatever the stretch.
+      const pt = line.getPointAtLength(len * e);
+      $pulse.css({ left: pt.x + '%', top: pt.y + '%', opacity: Math.min(1, t * 5) });
+
+      if (t < 1) {
+        tween = requestAnimationFrame(frame);
+      } else {
+        tween = null;
+        line.style.strokeDasharray = '';
+        line.style.strokeDashoffset = '';
+        placePulse($chart, endPt);
+        $pulse.css('opacity', '');
+      }
+    }
+
+    tween = requestAnimationFrame(frame);
+  }
+
+  function lerp(a, b, t) {
+    return a + (b - a) * t;
+  }
+
+  // Ease in and out, so a live change leaves and arrives gently rather than at a constant clip.
+  function easeInOut(t) {
+    return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+  }
+
+  // An attribute-safe escape for the accessible names written straight into the markup.
+  function esc(value) {
+    return MaitAI.shell.escapeHtml(value).replace(/"/g, '&quot;');
+  }
+
+  /**
+   * Which days get a printed label. Every day keeps a slot (so the slots stay aligned 1:1 with
+   * the plot's columns), but over `MAX_LABELS` days only an even sample carries text: index 0,
+   * then every `stride`, and always the last day — with a stepped label dropped when it would
+   * crowd that forced final one. Returns a predicate over the day index.
+   */
+  function labelSampler(n) {
+    const stride = Math.max(1, Math.ceil(n / MAX_LABELS));
+    return function (i) {
+      if (i === n - 1) {
+        return true;
+      }
+      if (i % stride !== 0) {
+        return false;
+      }
+      return n - 1 - i >= stride; // leave room for the forced last label
+    };
   }
 
   /**
@@ -266,16 +533,19 @@
   }
 
   /**
-   * Grouped bars, drawn in CSS.
+   * The trend, as two lines.
    *
    * Two paths, and which one runs is the whole of what makes this screen live. The same days
-   * coming back with new numbers are *moved*; a different set of days is drawn from scratch.
+   * coming back with new numbers have their lines *moved* — the points slide to their new
+   * heights — while a different set of days is drawn from scratch, left to right.
    */
   function renderChart(series) {
     const $chart = $('#chart');
 
     if (!series.length) {
       drawnDays = '';
+      view.series = [];
+      view.peak = 1;
       $chart
         .empty()
         .append($('<p class="empty-state"></p>').text('No AI events recorded in this period yet.'));
@@ -283,7 +553,7 @@
     }
 
     const key = seriesKey(series);
-    if (key === drawnDays && $chart.children('.chart__col').length === series.length) {
+    if (key === drawnDays && $chart.find('.chart__col').length === series.length) {
       updateChart($chart, series);
       return;
     }
@@ -292,65 +562,131 @@
     buildChart($chart, series);
   }
 
+  /** Draw the chart from scratch and play the entrance — the lines drawing in from the left. */
   function buildChart($chart, series) {
-    $chart.empty();
-
-    const peak = peakOf(series);
-    const $tip = $('<div class="chart__tip" role="status" aria-live="polite"></div>');
-
-    // The sweep left to right, divided over however many days the range holds — see
-    // `sweepStep`. Worked out once rather than per column.
-    const step = sweepStep(series.length);
-
-    series.forEach(function (day, index) {
-      const $bars = $('<div class="chart__bars"></div>');
-
-      // A zero draws no bar at all — `chart__bar--drawn` is what holds the 2px baseline
-      // open, and it is withheld here. `min-height` on every bar gave each empty day a
-      // sliver of both colours, which reads as "one or two" from across a desk: the one
-      // number a dashboard must never round up.
-      //
-      // The height is still set, as `0%` rather than left unstated, because this bar may
-      // have to grow out of it on a later refresh — and a transition from an unset height
-      // has no start to travel from.
-      bars(day).forEach(function (bar) {
-        const $bar = $('<div class="chart__bar"></div>')
-          .addClass(bar.className)
-          .css('height', (bar.value / peak) * 100 + '%')
-          // The delay this bar waits before growing, in milliseconds, read by the rule in
-          // dashboard.css. A unitless number because `calc()` cannot multiply a bare
-          // custom property by a duration without one.
-          .css('--i', Math.round(index * step));
-        if (bar.value > 0) {
-          // `--sweep` is the entrance and `--drawn` is the state. They are separate classes
-          // so that a bar appearing during a live refresh does not replay the entrance of a
-          // chart that arrived a quarter of an hour ago: it grows from the height it had,
-          // which is the change being shown, rather than from nothing.
-          $bar.addClass('chart__bar--drawn chart__bar--sweep');
-        }
-        $bars.append($bar);
-      });
-
-      $('<div class="chart__col"></div>')
-        // Focusable and named, so the reading is available without a pointer at all. The
-        // group is the unit that means something; the two bars inside it are decoration.
-        .attr({ tabindex: '0', role: 'img', 'aria-label': daySummary(day) })
-        .data('day', day)
-        .data('stack', ((day.completed || 0) + (day.pending || 0)) / peak)
-        .append($bars)
-        .append($('<span class="chart__label"></span>').text(day.short_label || day.label))
-        .appendTo($chart);
+    // A rebuild (a range change, mostly) replaces the SVG a running tween is still writing to.
+    stopTween();
+    view.series = series.map(function (d) {
+      return {
+        completed: d.completed || 0,
+        pending: d.pending || 0,
+        label: d.label,
+        short_label: d.short_label,
+      };
     });
+    view.peak = linePeak(series);
 
-    $chart.append($tip);
+    const compPts = pointArr(series, 'completed', view.peak);
+    const pendPts = pointArr(series, 'pending', view.peak);
+
+    const cols = series
+      .map(function (day) {
+        // Focusable and named, so the reading is available without a pointer at all: the
+        // column is the unit that means something, the line beneath it is the reading.
+        return (
+          '<div class="chart__col" tabindex="0" role="img" aria-label="' +
+          esc(daySummary(day)) +
+          '"></div>'
+        );
+      })
+      .join('');
+
+    // Each sampled axis slot carries the date, the weekday above it, and the quantity under it —
+    // the day's total AI events. The weekday alone ("Sun Mon Tue…") could not say *which* Sunday,
+    // so a run of quiet leading days read as an undated row of zeros; the date ("12 Nov") is what
+    // lets the eye place the window and see it running up to today. The count is the number the
+    // line is a picture of, so it sits on the same column. Unsampled slots are empty: they hold
+    // their share of the width so the labels that do print stay under their points.
+    const labelled = labelSampler(series.length);
+    const labels = series
+      .map(function (day, i) {
+        if (!labelled(i)) {
+          return '<span class="chart__label chart__label--empty"></span>';
+        }
+        return (
+          '<span class="chart__label">' +
+          '<span class="chart__label-dow">' +
+          MaitAI.shell.escapeHtml(day.short_label || '') +
+          '</span>' +
+          '<span class="chart__label-day">' +
+          MaitAI.shell.escapeHtml(day.label || day.short_label) +
+          '</span>' +
+          '<span class="chart__label-qty">' +
+          count(dayQty(day)) +
+          '</span>' +
+          '</span>'
+        );
+      })
+      .join('');
+
+    // Pending is drawn first so completed sits over it where they cross — the legend's order.
+    $chart.html(
+      '<div class="linechart__plot">' +
+        '<svg class="linechart" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">' +
+        // The vertical wash under the blue line — full near the stroke, fading to nothing at the
+        // baseline. objectBoundingBox units, so it fades top-to-bottom whatever the stretch.
+        '<defs><linearGradient id="linechart-fill" x1="0" y1="0" x2="0" y2="1">' +
+        '<stop class="linechart__stop linechart__stop--top" offset="0" />' +
+        '<stop class="linechart__stop linechart__stop--bottom" offset="1" />' +
+        '</linearGradient></defs>' +
+        '<path class="linechart__area linechart__area--pending" d="' +
+        areaD(pendPts) +
+        '" />' +
+        '<path class="linechart__area linechart__area--completed" d="' +
+        areaD(compPts) +
+        '" />' +
+        '<path class="linechart__line linechart__line--pending" pathLength="1" d="' +
+        lineD(pendPts) +
+        '" />' +
+        '<path class="linechart__line linechart__line--completed" pathLength="1" d="' +
+        lineD(compPts) +
+        '" />' +
+        '</svg>' +
+        '<div class="linechart__cols">' +
+        cols +
+        '</div>' +
+        '<div class="linechart__cursor" aria-hidden="true">' +
+        '<span class="linechart__guide"></span>' +
+        '<span class="linechart__dot linechart__dot--pending"></span>' +
+        '<span class="linechart__dot linechart__dot--completed"></span>' +
+        '</div>' +
+        '<span class="linechart__pulse" aria-hidden="true"></span>' +
+        '<div class="chart__tip" role="status" aria-live="polite"></div>' +
+        '</div>' +
+        '<div class="linechart__axis">' +
+        labels +
+        '</div>'
+    );
+
+    // The yellow pending line only exists on the chart when a day actually has pending payment.
+    const $plot = $chart.find('.linechart__plot');
+    $plot.toggleClass('has-pending', hasPending(series));
+    placePulse($chart, compPts[compPts.length - 1]);
+
+    // The entrance. Reduced motion gets the finished chart at once. Otherwise the blue line is
+    // drawn in like an ECG trace — the stroke revealing left to right while the glowing light
+    // rides its leading edge — and the fill and the faint pending line come up with it.
+    if (reduceMotion) {
+      $plot.addClass('is-drawn');
+    } else {
+      // The fill and pending line animate off `is-drawn` (CSS); the blue line and its travelling
+      // glow are driven here so the light stays pinned to the exact point the stroke has reached.
+      requestAnimationFrame(function () {
+        requestAnimationFrame(function () {
+          $plot.addClass('is-drawn');
+        });
+      });
+      drawEcg($chart, compPts[compPts.length - 1]);
+    }
 
     // Namespaced and unbound first. The panel is re-rendered whenever the range changes, and
-    // `empty()` clears the columns but not the handlers delegated from the container they
-    // hung off — without this, a morning of changing the range stacks up a set per render.
+    // `html()` replaces the columns but not handlers delegated from the container they hung
+    // off — without this, a morning of changing the range stacks up a set per render.
+    const $tip = $chart.find('.chart__tip');
     $chart
       .off('.charttip')
       .on('mouseenter.charttip focusin.charttip', '.chart__col', function () {
-        showTip($chart, $tip, $(this), $(this).data('day'));
+        showTip($chart, $tip, $(this), view.series[$(this).index()]);
       })
       .on('mouseleave.charttip focusout.charttip', '.chart__col', function () {
         hideTip($chart, $tip);
@@ -358,49 +694,102 @@
   }
 
   /**
-   * The same days, with new numbers.
+   * The same days, with new numbers — slide the lines to their new shape.
    *
-   * This is why the chart is not simply re-rendered on every beat. Rebuilding would throw the
-   * columns away and put identical ones back, and three things go with them: the entrance
-   * sweep replays across a chart somebody is already reading, keyboard focus resting on a
-   * column is dropped on the floor, and an open readout vanishes from under the pointer.
-   *
-   * Moving the heights instead lets the transition in dashboard.css carry each bar from where
-   * it was to where it now is — which is the update being *shown* rather than merely applied.
-   * A day that gained four events is a bar that visibly rises by them.
+   * Rebuilding would throw the paths away and replay the entrance across a chart somebody is
+   * reading, drop any keyboard focus, and blink out an open readout. Instead the points are
+   * tweened from where they are to where they now are, frame by frame, which is the update
+   * being *shown*: a day that gained four events is a line that visibly lifts by them. The peak
+   * is tweened too, so one busy day lifting the ceiling lets every other point settle to meet
+   * it rather than the whole chart silently rescaling.
    */
   function updateChart($chart, series) {
-    const peak = peakOf(series);
-    const $cols = $chart.children('.chart__col');
-    const $active = $chart.children('.chart__col--active');
+    const from = {
+      series: view.series.map(function (d) {
+        return { completed: d.completed || 0, pending: d.pending || 0 };
+      }),
+      peak: view.peak,
+    };
+    const toPeak = linePeak(series);
+    const n = series.length;
 
-    series.forEach(function (day, index) {
-      const $col = $cols.eq(index);
-      const $bars = $col.find('.chart__bar');
+    // A live tick can land mid-entrance; clear any dash the interrupted draw left on the blue
+    // line so the update tweens a whole line, not a half-drawn one.
+    clearDraw($chart);
+    $chart.find('.linechart__pulse').css('opacity', '');
 
-      bars(day).forEach(function (bar, position) {
-        $bars
-          .eq(position)
-          // Dropped as it empties, so a day that has gone back to nothing stops holding its
-          // baseline sliver open and reads as the zero it now is.
-          .toggleClass('chart__bar--drawn', bar.value > 0)
-          .css('height', (bar.value / peak) * 100 + '%');
-      });
+    // The yellow line appears or retires with the data: a day's payment clearing can empty the
+    // pending series, and a fresh pending event can bring it back.
+    $chart.find('.linechart__plot').toggleClass('has-pending', hasPending(series));
 
-      // The reading the column answers with, kept in step with the bars above it — the
-      // tooltip, the accessible name and the tip's position all come from here.
-      $col
-        .attr('aria-label', daySummary(day))
-        .data('day', day)
-        .data('stack', ((day.completed || 0) + (day.pending || 0)) / peak);
+    // The columns' meaning is updated at once — the accessible name a screen reader would
+    // announce is the new truth immediately, even as the line is still travelling to it. The
+    // quantity under a day label updates with it, for the same reason — but only the sampled
+    // slots carry one, so each count is written into its own slot rather than by a running index.
+    const $cols = $chart.find('.chart__col');
+    const $labels = $chart.find('.chart__label');
+    series.forEach(function (day, i) {
+      $cols.eq(i).attr('aria-label', daySummary(day));
+      const $q = $labels.eq(i).find('.chart__label-qty');
+      if ($q.length) {
+        $q.text(count(dayQty(day)));
+      }
     });
 
-    // A readout that was open is describing a day whose numbers have just moved, above a
-    // stack that is now a different height. Re-shown rather than left alone: a tooltip still
-    // saying 41 over a column that reads 44 is worse than having no tooltip at all.
-    if ($active.length) {
-      showTip($chart, $chart.children('.chart__tip'), $active, $active.data('day'));
+    // The labels carry into `view` now so an open tooltip reads the fresh day; the values are
+    // what the frames below tween.
+    view.series = series.map(function (d) {
+      return {
+        completed: d.completed || 0,
+        pending: d.pending || 0,
+        label: d.label,
+        short_label: d.short_label,
+      };
+    });
+
+    stopTween();
+
+    const start = performance.now();
+
+    function frame(now) {
+      const t = reduceMotion ? 1 : Math.min(1, (now - start) / MOVE_MS);
+      const e = easeInOut(t);
+      const peak = lerp(from.peak, toPeak, e);
+
+      const compPts = series.map(function (d, i) {
+        return {
+          x: xPct(i, n),
+          y: yPct(lerp(from.series[i].completed, d.completed || 0, e), peak),
+        };
+      });
+      const pendPts = series.map(function (d, i) {
+        return {
+          x: xPct(i, n),
+          y: yPct(lerp(from.series[i].pending, d.pending || 0, e), peak),
+        };
+      });
+
+      setPaths($chart, compPts, pendPts);
+      view.peak = peak;
+
+      // Keep an open readout and its dots glued to the line as it moves under them.
+      const $active = $chart.find('.chart__col--active');
+      if ($active.length) {
+        const i = $active.index();
+        const $plot = $chart.find('.linechart__plot');
+        placeCursor($plot, i, view.series[i]);
+        positionTip($plot, $chart.find('.chart__tip'), i);
+      }
+
+      if (t < 1) {
+        tween = requestAnimationFrame(frame);
+      } else {
+        tween = null;
+        view.peak = toPeak;
+      }
     }
+
+    tween = requestAnimationFrame(frame);
   }
 
   /* What each card is currently showing, so a beat that changed nothing leaves it alone. */
@@ -611,6 +1000,59 @@
     'declined-checks': 'declined_checks',
   };
 
+  /**
+   * Unsettled AI — members carrying a carry-forward balance.
+   *
+   * The same card shape as an exception queue (count, three sampled lines, an Open that raises
+   * the shared dialog), but rendered on its own rather than through `renderException` for two
+   * reasons: it is deliberately *not* summed into the red "Needs attention" badge — a
+   * carry-forward is normal operation, not a fault — and its empty state is "everything is
+   * settled", not "nothing needs attention". The total owed rides the legend line, like the
+   * zone panel's total, and the member count rolls like every figure on this screen.
+   */
+  function renderCarryForward(payload) {
+    MaitAI.ui.roll($('[data-count="carry-forward"]'), count(payload.count));
+    // Toggles the Open button and the card's linked styling with the count.
+    MaitAI.ui.queueLink('carry-forward', payload.count);
+
+    const owed =
+      payload.total != null
+        ? '₹' + Number(payload.total).toLocaleString('en-IN', { maximumFractionDigits: 0 })
+        : '₹0';
+    const n = payload.count || 0;
+    $('#carry-total').text(
+      n
+        ? count(n) + (n === 1 ? ' member · ' : ' members · ') + owed + ' outstanding'
+        : 'Nothing outstanding'
+    );
+
+    // Rebuilt only when the rows actually differ, like the exception cards — a half-minute beat
+    // must not replay the row cascade over a card nobody has touched.
+    const signature = JSON.stringify(payload.rows || []);
+    if (shownRows['carry-forward'] === signature) {
+      return;
+    }
+    shownRows['carry-forward'] = signature;
+
+    const $rows = $('[data-rows="carry-forward"]').empty();
+    if (!payload.rows || !payload.rows.length) {
+      $rows.append(
+        $('<p class="exception__meta"></p>').text(
+          'No member is carrying an AI balance — everything is settled.'
+        )
+      );
+      return;
+    }
+
+    payload.rows.forEach(function (row, index) {
+      $('<div class="exception__row"></div>')
+        .css('--i', index * 30)
+        .append($('<p class="exception__label"></p>').text(row.label))
+        .append($('<p class="exception__meta"></p>').text(row.meta))
+        .appendTo($rows);
+    });
+  }
+
   function renderExceptions(data) {
     let total = 0;
 
@@ -642,13 +1084,27 @@
         renderSummary(data);
         renderExceptions(data.exceptions || {});
       }),
+      // The unsettled-AI panel is its own read, because it is the one that costs seconds on the
+      // server: in the same response as the tiles it held the headline numbers back until it was
+      // computed. On its own beat the tiles land at once and this panel fills in when it is ready.
+      api.dashboardCarryForward().done(function (data) {
+        renderCarryForward(data.carry_forward || {});
+      }),
       api.dashboardTrends({ granularity: 'daily', days: days }).done(function (data) {
         renderChart(data.results || []);
       }),
       // Same beat as the rest, so the zone rows and the chart above them are always
       // describing the same window — two reads on different clocks would let a range change
       // land on one and not the other.
-      api.zonePerformance({ days: days }).done(renderZones)
+      api.zonePerformance({ days: days }).done(renderZones),
+      // The UP map reads the same window: the districts shade and the dots fall over whatever
+      // range the operator picked above. Its own read, like the panels, so a slow geo fetch
+      // never holds the tiles back.
+      api.aiGeo({ days: days }).done(function (data) {
+        if (MaitAI.dashboardMap) {
+          MaitAI.dashboardMap.update(data || {});
+        }
+      })
     );
   }
 
@@ -840,6 +1296,77 @@
       // The reports screen builds the query and streams the file with the bearer token
       // attached; a bare link here would arrive unauthenticated.
       window.location.href = 'reports.html';
+    });
+
+    // The Unsettled AI panel's download — the whole carry-forward list as a workbook. Streamed
+    // through `api.download` (not a bare link) so the bearer token and the tunnel header ride
+    // with it, exactly as the AI-events export does; a plain href would arrive unauthenticated.
+    //
+    // The wait is shown the way the Backup screen shows it (backup.js): a bar that is an
+    // indeterminate stripe while the server assembles the workbook, then a real fraction once
+    // bytes arrive against a known length, then green when the file is saved or red if it failed.
+    function carrySetFraction(fraction) {
+      var $bar = $('#carry-bar');
+      if (fraction === null || fraction === undefined) {
+        $bar.addClass('is-indeterminate');
+        $('#carry-fill').css('width', '30%');
+        return;
+      }
+      $bar.removeClass('is-indeterminate');
+      $('#carry-fill').css('width', Math.round(fraction * 100) + '%');
+    }
+
+    $('#carry-export').on('click', function () {
+      var $btn = $('#carry-export');
+      var $label = $('#carry-export-label');
+      var $status = $('#carry-status');
+
+      if ($btn.prop('disabled')) {
+        return;
+      }
+      MaitAI.shell.clearAlert();
+      $btn.prop('disabled', true).attr('aria-busy', 'true');
+      $label.text('Preparing…');
+      $('#carry-bar').addClass('is-indeterminate').removeClass('is-done is-error');
+      $('#carry-fill').css('width', '0%');
+      $status.text('Building the workbook on the server…');
+      $('#carry-progress').prop('hidden', false);
+
+      api
+        .download('/reports/unsettled/', 'unsettled-ai.xlsx', function (progress) {
+          if (progress.phase === 'preparing') {
+            $('#carry-bar').addClass('is-indeterminate');
+            $status.text('Building the workbook on the server…');
+            $label.text('Preparing…');
+          } else if (progress.phase === 'receiving') {
+            carrySetFraction(progress.fraction);
+            if (progress.fraction === null || progress.fraction === undefined) {
+              $status.text('Downloading…');
+              $label.text('Downloading…');
+            } else {
+              var pct = Math.round(progress.fraction * 100);
+              $status.text('Downloading… ' + pct + '%');
+              $label.text(pct + '%');
+            }
+          } else if (progress.phase === 'done') {
+            carrySetFraction(1);
+          }
+        })
+        .then(function () {
+          $('#carry-bar').removeClass('is-indeterminate').addClass('is-done');
+          $('#carry-fill').css('width', '100%');
+          $status.text('Saved — check your browser’s downloads folder.');
+          $btn.prop('disabled', false).removeAttr('aria-busy');
+          $label.text('Export Excel');
+        })
+        .catch(function () {
+          $('#carry-bar').removeClass('is-indeterminate').addClass('is-error');
+          $('#carry-fill').css('width', '100%');
+          $status.text('The export could not be produced. Nothing was downloaded.');
+          MaitAI.shell.alert('The unsettled AI export could not be produced.');
+          $btn.prop('disabled', false).removeAttr('aria-busy');
+          $label.text('Export Excel');
+        });
     });
   });
 })(jQuery, window.MaitAI);

@@ -241,6 +241,61 @@
                 </table>
               </div>
             </section>
+
+            <!-- What she poured, cycle by cycle — the current (open) cycle and the one before it,
+                 the running credit and the last settled month. A cycle is one of the dairy's three
+                 ten-day payment windows; the full run, searchable and date-filtered, is one click
+                 away. A settled cycle shows what she was paid and what was recovered; an open one
+                 shows the milk left to recover an AI charge from. -->
+            <section class="panel panel--flush" aria-labelledby="procurement-title">
+              <div class="panel__head panel__head--flush">
+                <h2 class="panel__title" id="procurement-title">
+                  <span class="panel__icon" aria-hidden="true">
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.7"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <path d="M12 3s6 6.6 6 11a6 6 0 0 1-12 0c0-4.4 6-11 6-11z" />
+                    </svg>
+                  </span>
+                  Milk procurement
+                </h2>
+                <span style="display: flex; align-items: center; gap: var(--space-3)">
+                  <span class="panel__count" id="procurement-count"></span>
+                  <a class="btn btn--dark" id="procurement-full" href="member-procurement.html">
+                    Full history →
+                  </a>
+                </span>
+              </div>
+              <div class="table-wrap">
+                <table class="table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Cycle</th>
+                      <th class="table__num" scope="col">Qty (L)</th>
+                      <th class="table__num" scope="col">Poured (₹)</th>
+                      <th class="table__num" scope="col">AI recovered</th>
+                      <th class="table__num" scope="col">Available / Net paid</th>
+                      <th scope="col">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody id="procurement-rows" aria-busy="true">
+                    <tr class="skeleton-row" aria-hidden="true">
+                      <td></td>
+                      <td class="table__num"></td>
+                      <td class="table__num"></td>
+                      <td class="table__num"></td>
+                      <td class="table__num"></td>
+                      <td></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
           </div>
 
           <!-- Who she is, as a column of facts rather than a paragraph: this is what an operator

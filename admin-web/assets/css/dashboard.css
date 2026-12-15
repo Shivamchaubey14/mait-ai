@@ -32,40 +32,237 @@
 }
 
 .legend .is-completed::before {
-  background: var(--color-success);
+  background: var(--color-info);
 }
 
 .legend .is-pending::before {
   background: var(--color-warning);
 }
 
+
 /* --- bar chart ------------------------------------------------------------------------
    Plain CSS rather than a charting library. Two grouped series over a fortnight does not
    justify 200KB of vendor script on a page that renders member PII — Chart.js earns its
    place when the trend and coverage views arrive, not here. */
 .chart {
-  position: relative; /* the hover readout is placed against this box */
-  display: flex;
-  align-items: flex-end;
-  gap: var(--space-3);
+  position: relative;
+  display: grid;
+  grid-template-rows: 1fr auto;
+  gap: var(--space-2);
   height: 190px;
   padding-top: var(--space-3);
 }
 
-.chart__col {
+/* The Uttar Pradesh map — the shaded districts and the belt of points. A fixed, generous height
+   so the state reads whole; a low stacking context so Leaflet's own panes never ride over the
+   sticky topbar or a queue dialog. */
+.ai-map {
+  height: 440px;
+  margin-top: var(--space-3);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  /* A soft neutral — no raster basemap, so this is the "outside UP" backdrop the faint
+     district outlines sit on. */
+  background: #eef1f4;
+  isolation: isolate;
+}
+
+.ai-map .leaflet-container {
+  font: inherit;
+  /* A hair darker than the district land-fill, so the outline of UP reads against it. */
+  background: #e4eaef;
+}
+
+/* Legend styles — kept for any future keyed overlay; the points-only map uses no legend. */
+.map-legend {
+  background: var(--color-surface, #fff);
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+  font-size: var(--text-caption);
+  color: var(--color-text-muted);
+  line-height: 1.3;
+}
+
+.map-legend__title {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 4px;
+  color: var(--color-text);
+}
+
+.map-legend__scale {
   display: flex;
-  flex: 1;
+  gap: 8px;
+  align-items: flex-end;
+}
+
+.map-legend__step {
+  display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--space-2);
+  gap: 2px;
+}
+
+.map-legend__step i {
+  width: 16px;
+  height: 10px;
+  border-radius: 2px;
+  display: block;
+}
+
+/* --- Unsettled AI export progress ------------------------------------------------------
+ * The same track-and-fill construction the Backup screen uses (backup.css), scoped to the carry
+ * panel: indeterminate stripe while the server builds the workbook, a filling bar once bytes
+ * arrive, green when saved, red if it failed. */
+.carry__progress {
+  margin-top: var(--space-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.carry__bar {
+  height: 8px;
+  overflow: hidden;
+  background: var(--color-background);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+}
+
+.carry__fill {
+  width: 0;
+  height: 100%;
+  background: var(--color-primary);
+  border-radius: var(--radius-pill);
+  transition: width 400ms ease;
+}
+
+/* No fraction yet (the server is still assembling the file): a travelling stripe says "working,
+   length unknown" rather than guessing a total and jumping backwards when the real one lands. */
+.carry__bar.is-indeterminate .carry__fill {
+  width: 30%;
+  transition: none;
+  animation: carry-slide 1.1s ease-in-out infinite;
+}
+
+.carry__bar.is-done .carry__fill {
+  width: 100%;
+  background: var(--color-primary-dark);
+}
+
+.carry__bar.is-error .carry__fill {
+  width: 100%;
+  background: var(--color-error);
+  animation: none;
+}
+
+.carry__status {
+  margin: 0;
+  font-size: var(--text-caption);
+  color: var(--color-text-muted);
+}
+
+@keyframes carry-slide {
+  from {
+    transform: translateX(-110%);
+  }
+
+  to {
+    transform: translateX(370%);
+  }
+}
+
+/* The plotting area. The lines, the hover columns, the cursor and the readout are all placed
+   against this box, which is why they measure their percentages off it. */
+.linechart__plot {
+  position: relative;
+  min-height: 0; /* a grid track will not shrink below its content without this */
+  border-bottom: 1px solid var(--color-border);
+}
+
+/* viewBox 0..100 on both axes, stretched to the panel. The stroke is kept a fixed width
+   through that stretch by `non-scaling-stroke` below, so the lines do not fatten on a wide
+   screen — the one thing that would give the plain-SVG approach away. */
+.linechart {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.linechart__line {
+  fill: none;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+/* The hero line: a clean blue curve, a touch heavier than the guide below it. No glow is put
+   on the stroke itself — a CSS filter here would render in the SVG's 0..100 user space, which
+   is stretched unevenly to the panel, and smear the blur sideways. The glow lives on the
+   endpoint light instead (`.linechart__pulse`), an HTML element the stretch never touches. */
+.linechart__line--completed {
+  stroke: var(--color-info);
+  stroke-width: 2.75;
+}
+
+/* The pending line is yellow — the pending-payment / incomplete reading — kept a touch lighter
+   than the blue hero so the two read as foreground and support. It is only on the chart at all
+   when a day actually has pending work (`.has-pending`, set by dashboard.js); drawn otherwise it
+   would be a flat line along the floor saying nothing. */
+.linechart__line--pending,
+.linechart__area--pending {
+  display: none;
+}
+
+.linechart__plot.has-pending .linechart__line--pending {
+  display: inline;
+  stroke: var(--color-warning);
+  stroke-width: 2;
+}
+
+/* The wash under the hero line — the blue gradient fading to nothing at the baseline
+   (stops in `--linechart__stop--*`). Only the completed line carries one; pending is a bare
+   guide. */
+.linechart__area {
+  stroke: none;
+}
+
+.linechart__area--completed {
+  fill: url(#linechart-fill);
+  opacity: 1;
+}
+
+.linechart__stop--top {
+  stop-color: var(--color-info);
+  stop-opacity: 0.3;
+}
+
+.linechart__stop--bottom {
+  stop-color: var(--color-info);
+  stop-opacity: 0;
+}
+
+/* The hover/focus targets: one invisible full-height column per day, laid over the lines, so a
+   quiet day is as easy to ask about as the busiest one. The whole column is the target; the
+   line underneath is the reading. */
+.linechart__cols {
+  position: absolute;
+  inset: 0;
+  display: flex;
+}
+
+.chart__col {
+  flex: 1;
   height: 100%;
   border-radius: var(--radius-sm);
   cursor: default;
 }
 
-/* The whole column is the hover target, so a day with one insemination is as easy to ask
-   about as the busiest one. The wash says which day is being read; it is behind the bars,
-   not on them, so the colours keep meaning what the legend says they mean. */
+/* The day being read, marked by a faint vertical band behind the lines. */
 .chart__col--active,
 .chart__col:focus-visible {
   background: var(--ink-50);
@@ -77,41 +274,138 @@
 
 .chart__col:focus-visible {
   outline: 2px solid var(--color-ink);
-  outline-offset: 2px;
+  outline-offset: -2px; /* inside the plot, so the band is not clipped at the edges */
 }
 
-.chart__bars {
-  display: flex;
-  align-items: flex-end;
-  gap: 3px;
-  width: 100%;
-  height: 100%;
-  border-bottom: 1px solid var(--color-border);
+/* The cursor: a vertical guide and a dot sitting on each line, moved onto the active day. Its
+   `left` is set to the day's x as a percentage, so the dots — placed with a percentage `top` —
+   land exactly on the points with no pixel measuring. */
+.linechart__cursor {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-fast) var(--ease-out);
 }
 
-/* No `min-height`: a day with nothing on it draws nothing, rather than a sliver of both
-   colours that reads as "one or two" from across a desk. The baseline above is what says the
-   day is empty rather than missing. */
-.chart__bar {
-  flex: 1;
-  border-radius: 3px 3px 0 0;
+.linechart__cursor.is-visible {
+  opacity: 1;
 }
 
-.chart__bar--drawn {
-  min-height: 2px;
+.linechart__guide {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 1px;
+  background: var(--color-border);
 }
 
-.chart__bar--completed {
-  background: var(--color-success);
+.linechart__dot {
+  position: absolute;
+  left: 0;
+  width: 9px;
+  height: 9px;
+  margin: -5px 0 0 -5px; /* centre the 9px dot and its 2px ring on the point */
+  border: 2px solid var(--color-surface);
+  border-radius: 50%;
+  box-shadow: var(--shadow-raised);
 }
 
-.chart__bar--pending {
+.linechart__dot--completed {
+  background: var(--color-info);
+}
+
+.linechart__dot--pending {
   background: var(--color-warning);
 }
 
+/* No pending line on the chart means no pending dot to drop onto it when a day is read. */
+.linechart__plot:not(.has-pending) .linechart__dot--pending {
+  display: none;
+}
+
+/* The glowing light at the head of the line — the Figma's moving point. `dashboard.js` sets
+   its left/top to the last (most recent) day, and `translate(-50%, -50%)` centres it on the
+   point; it moves as the line does, which is the AI growing. A solid blue core with two
+   pulsing haloes layered in `box-shadow`. Never a hover target. */
+.linechart__pulse {
+  position: absolute;
+  left: 100%;
+  top: 50%;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--color-info);
+  box-shadow:
+    0 0 0 2px var(--color-surface),
+    0 0 10px 2px color-mix(in srgb, var(--color-info) 70%, transparent);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+/* The expanding ring that radiates out and fades — the "growing light". A pseudo-element so
+   the core dot stays put while the ring breathes. */
+.linechart__pulse::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--color-info) 55%, transparent);
+}
+
+/* The axis row under the plot — one slot per day, equal width, each aligned under its point.
+   No gap between slots: the slots line up 1:1 with the plot's columns (which have none either),
+   and, just as important, a gap repeated across ninety days would add up to more than the panel
+   is wide and push the whole screen past the viewport. A sampled label that is wider than its
+   thin slot simply spills, centred, over its empty neighbours — there is room, because only an
+   even sample of days prints text at all. */
+.linechart__axis {
+  display: flex;
+  min-width: 0;
+}
+
 .chart__label {
+  display: flex;
+  flex: 1;
+  min-width: 0; /* a long label overflows its slot rather than widening the row */
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
   font-size: var(--text-caption);
   color: var(--color-text-muted);
+  text-align: center;
+}
+
+/* The weekday, a faint line above the date — orientation without competing with it. Lighter and
+   a touch smaller than the date, so "Tue" reads as a caption on "12 Nov" rather than as its own
+   label. `nowrap`, like the date, so it spills over the blank slots rather than wrapping. */
+.chart__label-dow {
+  white-space: nowrap;
+  font-size: 0.85em;
+  color: var(--color-text-disabled);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+/* The printed date. Allowed to overflow its (often very thin) slot so a sampled date reads in
+   full; `nowrap` keeps it on one line, centred over its point, spilling into the blank slots
+   on either side. */
+.chart__label-day {
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+/* The quantity — the day's total AI events — in the ink the figures use, a shade heavier than
+   the day above it, so the number is what the eye catches on the axis. */
+.chart__label-qty {
+  font-weight: 700;
+  color: var(--color-ink);
+  font-variant-numeric: tabular-nums;
 }
 
 /* --- hover readout ---------------------------------------------------------------------
@@ -162,7 +456,7 @@
 }
 
 .chart__tip-row.is-completed::before {
-  background: var(--color-success);
+  background: var(--color-info);
 }
 
 .chart__tip-row.is-pending::before {
@@ -666,20 +960,6 @@ button.panel__link {
   }
 }
 
-/* Out of the baseline, not into place. `scaleY` rather than `height` for two reasons: it is
-   composited rather than laid out, and — the one that actually matters — the column keeps its
-   final geometry from the first frame, so the hover readout that measures the stack can be
-   opened halfway through the animation and still point at the right place. */
-@keyframes grow-up {
-  from {
-    transform: scaleY(0);
-  }
-
-  to {
-    transform: scaleY(1);
-  }
-}
-
 /* Scoped to the dashboard, and this is not tidiness. `exceptions.html` loads this same
    stylesheet for the same card grid, but its cards sit at the top of the page with no tiles
    above them — the cross-group delays below would leave that screen waiting a quarter of a
@@ -751,61 +1031,73 @@ button.panel__link {
     animation-delay: calc(var(--motion-stagger) * 11);
   }
 
-  /* `--i` is set per column in `dashboard.js`, which is also where the per-column delay is
-     worked out: the sweep has to cover a fixed budget whether the range is seven days or
-     ninety, and a fixed stagger would leave the last of ninety columns arriving four seconds
-     after the first.
-
-     `--sweep`, not `--drawn`. The two used to be one class, and separating them is what lets
-     the chart update itself in place: `--drawn` is the state of having a value and is added
-     and removed as days fill and empty, while `--sweep` is the entrance and is only ever put
-     on a bar built from scratch. Sharing one class meant a single event arriving at 11:04 —
-     one day going from nothing to one — replayed the whole chart's entrance animation on a
-     panel somebody was reading. */
-  .chart__bar--sweep {
-    transform-origin: bottom;
-    animation: grow-up var(--motion-slow) var(--ease-out) backwards;
-    animation-delay: calc(var(--i, 0) * 1ms);
+  /* The entrance. The blue line and its travelling glow are drawn by `dashboard.js` (`drawEcg`,
+     the ECG trace) — kept out of CSS here because a per-frame inline `stroke-dashoffset` would
+     fight a transition on the same property. What stays in CSS is the pending line drawing
+     itself in the same way: `pathLength="1"` normalises the path to a length of 1, so one dash
+     of 1 withheld by an offset of 1 is the whole stroke hidden, and the offset easing to 0
+     reveals it. `dashboard.js` adds `.is-drawn` a frame after building, which starts it. Only
+     ever on a fresh build — a live change moves the points instead (below). */
+  .linechart__line--pending {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
   }
+
+  .linechart__plot.is-drawn .linechart__line--pending {
+    stroke-dashoffset: 0;
+    transition: stroke-dashoffset 650ms var(--ease-out);
+  }
+
+  .linechart__area {
+    opacity: 0;
+    transition: opacity 650ms var(--ease-out);
+  }
+
+  .linechart__plot.is-drawn .linechart__area {
+    opacity: 1;
+  }
+
+  /* The glow starts hidden; `drawEcg` fades it up as it sets off along the trace and leaves it
+     resting on the final point. This is the resting opacity the JS hands back to once the draw
+     is done (it clears its inline value), so the light stays lit. */
+  .linechart__pulse {
+    opacity: 0;
+  }
+
+  .linechart__plot.is-drawn .linechart__pulse {
+    opacity: 1;
+  }
+
+  /* The ring breathing outward — the growing light. Only here, behind `no-preference`, so a
+     reader who asked for stillness gets a steady dot and no repeating motion. */
+  .linechart__pulse::after {
+    animation: linechart-pulse 1800ms var(--ease-out) infinite;
+  }
+
+  @keyframes linechart-pulse {
+    0% {
+      transform: scale(1);
+      opacity: 0.55;
+    }
+    70%,
+    100% {
+      transform: scale(3.4);
+      opacity: 0;
+    }
+  }
+
 }
 
-/* The hovered day's bars, a shade brighter. The wash behind the column already says which day
-   is being read; this is what stops the bars themselves looking inert while their own numbers
-   are being shown above them. A filter rather than a second set of colours, so the legend
-   keeps meaning exactly what it says. */
+/* The day being read gets its faint vertical band from `.chart__col--active`; the band eases
+   in rather than snapping, so moving the pointer along the chart reads as one movement. */
 .chart__col {
   transition: background var(--motion-fast) var(--ease-out);
 }
 
-.chart__bar {
-  transition: filter var(--motion-fast) var(--ease-out);
-}
-
-/* The live update, and the reason the chart is patched rather than re-rendered: a day that
-   gains four events is a bar that visibly rises by them. Growing to the new height is the
-   only part of this screen where the *movement itself* carries the information — a bar that
-   simply appears at its new height has already finished saying what it came to say.
-
-   The whole chart moves at once here, not in sequence. The entrance sweep is an order to read
-   the days in; an update is one fact — this is what changed while you were looking — and
-   staggering it would imply ninety separate events.
-
-   Heights are set on both bars whether or not they have a value, including as `0%`, so this
-   always has a start to travel from (see `buildChart`). A rescale counts too: one busy day
-   lifts the peak and every other bar settles down to meet it, which is the chart telling the
-   truth about its own scale rather than quietly redrawing it. */
-@media (prefers-reduced-motion: no-preference) {
-  .chart__bar {
-    transition:
-      filter var(--motion-fast) var(--ease-out),
-      height var(--motion-slow) var(--ease-out);
-  }
-}
-
-.chart__col--active .chart__bar,
-.chart__col:focus-visible .chart__bar {
-  filter: brightness(1.07);
-}
+/* The live update is not a CSS transition: `dashboard.js` tweens the points frame by frame
+   (see `updateChart`), because a path's `d` is not something every browser can transition and
+   because the movement itself is the information — a day that gained four events is a line
+   that visibly lifts by them, the peak rising with it so the rest settle to meet it. */
 
 /* The readout arrives from just under where it lands, rather than fading in on the spot. Four
    pixels: enough to read as arriving, not enough to be a movement anybody notices. */

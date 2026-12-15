@@ -380,10 +380,10 @@
     );
   }
 
-  /** "Cow · GIR" — the animal's species and breed, read off the event. */
+  /** "Cow · Gir" — the animal's species and breed by name, read off the event. */
   function animalCell(event) {
     const type = event.animal_type === 'BUFF' ? 'Buffalo' : 'Cow';
-    return type + ' · ' + (event.breed || '—');
+    return type + ' · ' + (MaitAI.api.breedName(event.breed) || '—');
   }
 
   /**
@@ -469,7 +469,9 @@
    */
   function renderUsed(event) {
     const doses = event.doses || 1;
-    const breed = event.semen_breed || event.breed || 'Semen';
+    // The semen by its name, not the code stored on the event — a sexed breed's code reads
+    // "GAUSORT SEMEN SAHIWAL" where its name is "SAHIWAL SEX SORTED SEMEN".
+    const breed = MaitAI.api.breedName(event.semen_breed || event.breed) || 'Semen';
 
     const rows = [
       {
@@ -567,7 +569,7 @@
     const type = animal.animal_type_display || (event.animal_type === 'BUFF' ? 'Buffalo' : 'Cow');
     const facts = [type];
     if (animal.breed || event.breed) {
-      facts.push(animal.breed || event.breed);
+      facts.push(MaitAI.api.breedName(animal.breed || event.breed));
     }
     if (animal.ear_tag_no) {
       facts.push('tag ' + animal.ear_tag_no);
@@ -761,6 +763,10 @@
       runForce(id);
     });
 
-    load(id);
+    // Warm the breed-name cache first so the semen and the animal's breed render by name, not
+    // by code; `always`, so the event still loads if the breed list cannot be fetched.
+    MaitAI.api.loadBreedNames().always(function () {
+      load(id);
+    });
   });
 })(window.MaitAI, jQuery);

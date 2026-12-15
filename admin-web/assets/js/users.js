@@ -229,7 +229,33 @@
    * the account somebody needs to act on; "0 of 17" in a column of numbers reads as a figure
    * that has not loaded.
    */
+  /**
+   * The mobile-app sections switch, for a field account (a Mait, or a zonal manager). Shown
+   * under the Pages count; "App: 3 of 5" opens the on/off panel.
+   */
+  function appCell(user) {
+    const options = user.app_section_options || [];
+    if (!options.length || user.id === meId()) {
+      return '';
+    }
+    const on = (user.app_sections || []).length;
+    return (
+      '<button class="pages-link app-link" type="button" data-app="' +
+      user.id +
+      '" title="Switch their mobile app sections on or off">' +
+      '<span class="table__code">App: ' +
+      (on >= options.length ? 'All ' + options.length : on + ' of ' + options.length) +
+      '</span>' +
+      glyph(PAGES) +
+      '</button>'
+    );
+  }
+
   function pagesCell(user) {
+    return pagesCellInner(user) + appCell(user);
+  }
+
+  function pagesCellInner(user) {
     if (!SECTION_SCOPED[user.role] && user.role !== 'super_admin') {
       return '<span class="table__sub">No portal</span>';
     }
@@ -459,6 +485,88 @@
 
       '</section>',
     ].join('');
+  }
+
+  /* --- the mobile app sections editor ----------------------------------------------------
+   * The app's own tabs and screens for a field account, on or off — the same idea as portal
+   * pages, for the handset. Every section is on until somebody switches one off.
+   */
+  function appEditorMarkup() {
+    return [
+      '<section class="panel editor access-editor" id="app-panel" hidden ',
+      'aria-label="Mobile app sections">',
+      '<div class="editor__head">',
+      '<div class="editor__who">',
+      '<h2 class="editor__name" id="apx-name">—</h2>',
+      '<p class="editor__code">Mobile app sections — switch on or off</p>',
+      '</div>',
+      '</div>',
+      '<div class="field field--wide">',
+      '<div class="access" id="apx-grid" role="group" aria-label="App sections"></div>',
+      '<p class="field__hint">Home, Profile (and recording an AI, for a Mait) are always on.</p>',
+      '</div>',
+      '<div class="form-actions">',
+      '<button class="btn btn--primary" type="button" id="apx-save">',
+      glyph('M5 12.5l4.5 4.5L19 7.5'),
+      'Save app sections</button>',
+      '<button class="btn" type="button" id="apx-cancel">',
+      glyph('M6 6l12 12M18 6L6 18'),
+      'Cancel</button>',
+      '<p class="field__hint" id="apx-status">—</p>',
+      '</div>',
+      '</section>',
+    ].join('');
+  }
+
+  function openAppEditor(user) {
+    state.appEditing = user;
+    const held = user.app_sections || [];
+    $('#apx-name').text(user.full_name || user.username);
+    $('#apx-grid').html(
+      (user.app_section_options || [])
+        .map(function (option) {
+          return accessItem(option, held.indexOf(option.key) >= 0);
+        })
+        .join('')
+    );
+    $('#apx-status').text('—');
+    $('#app-panel').prop('hidden', false);
+    $('#app-panel')[0].scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  function closeAppEditor() {
+    state.appEditing = null;
+    $('#app-panel').prop('hidden', true);
+  }
+
+  function saveAppEditor() {
+    if (!state.appEditing) {
+      return;
+    }
+    const chosen = $('#apx-grid .access__check:checked')
+      .map(function () {
+        return this.value;
+      })
+      .get();
+    $('#apx-save').prop('disabled', true);
+    $('#apx-status').text('Saving…');
+    MaitAI.api
+      .updateUser(state.appEditing.id, { app_sections: chosen })
+      .done(function (user) {
+        closeAppEditor();
+        if (user && user.id) {
+          replaceRow(user);
+        } else {
+          load();
+        }
+      })
+      .fail(function (problem) {
+        $('#apx-status').text('');
+        MaitAI.shell.alert(MaitAI.api.problemToLines(problem).join(' · '));
+      })
+      .always(function () {
+        $('#apx-save').prop('disabled', false);
+      });
   }
 
   /** Redraw the count and what the change costs, without redrawing the grid under a click. */
@@ -1447,7 +1555,11 @@
     loadCatalogue();
     loadZones();
     $('#access-editor').html(
-      editorMarkup() + zoneEditorMarkup() + detailEditorMarkup() + credentialsEditorMarkup()
+      editorMarkup() +
+        appEditorMarkup() +
+        zoneEditorMarkup() +
+        detailEditorMarkup() +
+        credentialsEditorMarkup()
     );
     $('#new-access').html(accessGrid(allKeys()));
     $('#new-access-count').text(countLabel(allKeys()));
@@ -1484,6 +1596,8 @@
       if ($grid.attr('id') === 'ax-grid') {
         state.chosen = ticked($grid);
         renderDiff();
+      } else if ($grid.attr('id') === 'apx-grid') {
+        // The app sections panel counts nothing; the tick state above is all it needs.
       } else {
         $('#new-access-count').text(countLabel(ticked($grid)));
       }
@@ -1509,6 +1623,19 @@
     $('#new-role').on('change', function () {
       $('#new-access-field').prop('hidden', $(this).val() === 'super_admin');
     });
+
+    /* --- the row's mobile app sections ---------------------------------------------------- */
+    $('#rows').on('click', '[data-app]', function () {
+      const id = String($(this).data('app'));
+      const user = state.page.filter(function (candidate) {
+        return String(candidate.id) === id;
+      })[0];
+      if (user) {
+        openAppEditor(user);
+      }
+    });
+    $('#access-editor').on('click', '#apx-cancel', closeAppEditor);
+    $('#access-editor').on('click', '#apx-save', saveAppEditor);
 
     /* --- the row's access editor ---------------------------------------------------------- */
     $('#rows').on('click', '[data-access]', function () {

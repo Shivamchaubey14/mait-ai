@@ -57,7 +57,15 @@
         // right-aligned column is what makes a table look broken.
         state.breeds
           .map(function (breed) {
-            return '<th class="table__num" scope="col">' + ui.escapeHtml(breed) + '</th>';
+            // Headed by the breed's name, not its code; the code stays in `title` so an admin
+            // can still read the identity on hover.
+            return (
+              '<th class="table__num" scope="col" title="' +
+              ui.escapeHtml(breed) +
+              '">' +
+              ui.escapeHtml(MaitAI.api.breedName(breed)) +
+              '</th>'
+            );
           })
           .join('') +
         '<th class="table__num" scope="col">Total</th>' +
@@ -243,7 +251,9 @@
             'semen',
             'Semen straws',
             breeds.map(function (breed) {
-              return { name: breed, qty: data.by_breed[breed] };
+              // By the breed's name, not its code — a sexed breed's code reads
+              // "GAUSORT SEMEN SAHIWAL" where its name is "SAHIWAL SEX SORTED SEMEN".
+              return { name: MaitAI.api.breedName(breed), qty: data.by_breed[breed] };
             }),
             function () {
               return '';
@@ -419,9 +429,34 @@
    * triggered so that drawn menu repaints to the value set here.
    */
   function fillAddItems(keep) {
-    const items = addItemsOf(state.add.kind);
+    const all = addItemsOf(state.add.kind);
+    // The search box above the list: every word typed must appear somewhere in the item's
+    // name, code, animal or unit, so "hf sex" finds "H.F. Sex-sorted" at once.
+    const term = ($('#add-item-search').val() || '').trim().toLowerCase();
+    const words = term ? term.split(/\s+/) : [];
+    const items = words.length
+      ? all.filter(function (entry) {
+          const hay = [entry.name, entry.code, entry.group, entry.unit]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase();
+          return words.every(function (word) {
+            return hay.indexOf(word) >= 0;
+          });
+        })
+      : all;
     const $item = $('#add-item').empty();
-    $item.append($('<option></option>').val('').text('Pick the item'));
+    $item.append(
+      $('<option></option>')
+        .val('')
+        .text(
+          !words.length
+            ? 'Pick the item'
+            : items.length
+              ? 'Pick the item — ' + items.length + ' of ' + all.length + ' match'
+              : 'No item matches “' + term + '”'
+        )
+    );
     items.forEach(function (entry) {
       $item.append(
         $('<option></option>')
@@ -436,11 +471,14 @@
     const known = items.some(function (entry) {
       return entry.key === keep;
     });
-    $item.val(keep && known ? keep : '').trigger('change');
+    // One match is the answer — pick it, so the search alone gets the Mait's item.
+    const only = words.length && items.length === 1 ? items[0].key : '';
+    $item.val(keep && known ? keep : only).trigger('change');
   }
 
   function setAddKind(kind) {
     state.add.kind = kind;
+    $('#add-item-search').val('');
     renderAddKinds();
     fillAddItems('');
     renderAddPreview();
@@ -547,7 +585,8 @@
 
   function resetAddForm() {
     $('#add-qty, #add-note').val('');
-    $('#add-item').val('').trigger('change');
+    $('#add-item-search').val('');
+    fillAddItems('');
     $('#add-status').text('');
     renderAddPreview();
   }
@@ -577,6 +616,7 @@
     state.add.kind = 'straw';
     renderAddDir();
     renderAddKinds();
+    $('#add-item-search').val('');
     fillAddItems('');
     $('#add-qty, #add-note').val('');
     $('#add-status').text('');
@@ -678,6 +718,7 @@
     }
     renderAddDir();
     renderAddKinds();
+    $('#add-item-search').val('');
     fillAddItems('');
     $('#add-qty').val('');
     $('#add-status').text('');
@@ -923,7 +964,11 @@
       return;
     }
     MaitAI.shell.mount();
-    load();
+    // Warm the breed-name cache before the first render so the per-breed columns are headed
+    // by the breed's name, not its code — a sexed breed's code reads "GAUSORT SEMEN SAHIWAL"
+    // where its name is "SAHIWAL SEX SORTED SEMEN". `always`, so a failed breed fetch still
+    // loads the table (the header falls back to the code).
+    MaitAI.api.loadBreedNames().always(load);
     loadZones();
 
     $('#filter-zone').on('change', function () {
@@ -950,6 +995,13 @@
     });
     // On a new item, Remove shows that item's current quantity to edit down; Add leaves the box
     // as an amount to type. Either way the preview then redraws.
+    // Instant: the list narrows on every keystroke, keeping the item already chosen if it still
+    // matches.
+    $('#add-item-search').on('input', function () {
+      fillAddItems($('#add-item').val());
+      renderAddPreview();
+    });
+
     $('#add-item').on('change', function () {
       prefillRemoveQty();
       renderAddPreview();

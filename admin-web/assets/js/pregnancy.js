@@ -436,14 +436,14 @@
   }
 
   /**
-   * "Buffalo · MURRAH". The species is spelled out the way `ai-events.js` and `products.js`
+   * "Buffalo · Murrah". The species is spelled out the way `ai-events.js` and `products.js`
    * already spell it — `BUFF` is a database code and no admin should have to learn it — and
-   * the breed is left exactly as the semen batch carries it, because that is the string
-   * printed on the straw.
+   * the breed is shown by its name rather than the code the semen batch carries, so a sexed
+   * breed reads "SAHIWAL SEX SORTED SEMEN" and not its code "GAUSORT SEMEN SAHIWAL".
    */
   function animal(check) {
     const species = check.animal_type ? (check.animal_type === 'BUFF' ? 'Buffalo' : 'Cow') : '—';
-    return species + (check.breed ? ' · ' + check.breed : '');
+    return species + (check.breed ? ' · ' + MaitAI.api.breedName(check.breed) : '');
   }
 
   /**
@@ -695,7 +695,8 @@
       return;
     }
     MaitAI.shell.mount();
-    load();
+    // Warm the breed-name cache before the first render so each row's breed reads as a name.
+    MaitAI.api.loadBreedNames().always(load);
 
     // Delegated: the table is rebuilt whenever the search or the sort changes.
     $('#rows').on('click', '[data-open]', function () {
