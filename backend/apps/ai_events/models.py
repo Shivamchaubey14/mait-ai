@@ -317,6 +317,222 @@ class AIEventConsumable(models.Model):
         return f"{self.ai_event_id}: {self.consumable_id} × {self.qty}"
 
 
+class EvidenceFingerprint(models.Model):
+    """
+    The fingerprints of one event's proof photo, kept for cross-event duplicate detection.
+
+    Separate from ``AIEvent`` so the hash columns can be indexed and scanned without touching the
+    hot event table, and so an event uploaded before this existed simply has no row rather than a
+    column full of blanks. ``sha256`` is the same value as ``AIEvent.ai_photo_checksum`` — copied
+    here so the one place that answers "has this picture been sent before?" holds every fingerprint
+    together. The perceptual hashes are 64-bit, stored as 16 hex chars; blank where the image could
+    not be decoded (the capture is still safe — fingerprints are evidence, never a gate).
+    """
+
+    event = models.OneToOneField(
+        AIEvent, on_delete=models.CASCADE, related_name="fingerprint"
+    )
+    sha256 = models.CharField(
+        max_length=64,
+        blank=True,
+        db_index=True,
+        help_text="SHA-256 of the photo bytes — catches an exact re-submission of the same file.",
+    )
+    ahash = models.CharField(
+        max_length=16, blank=True, help_text="Average perceptual hash (64-bit, hex)."
+    )
+    dhash = models.CharField(
+        max_length=16,
+        blank=True,
+        db_index=True,
+        help_text="Difference perceptual hash (64-bit, hex) — survives re-compression and resize.",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "ai_evidence_fingerprint"
+
+    def __str__(self) -> str:
+        return f"fp#{self.event_id} {self.dhash or '(no dhash)'}"
+
+
+class VerificationResult(TimeStampedModel):
+    """
+    The outcome of verifying one event's proof photo: a risk band, a score, the per-check detail
+    and the plain-language reasons behind it.
+
+    One row per event. Written by the background verification task after the capture is committed,
+    and rewritten in full on every re-run, so it always reflects the latest evaluation. The
+    per-check breakdown lives in ``checks`` (a dict) rather than a child table: the checks are read
+    together, as one picture of an event, far more often than they are queried one kind at a time,
+    and a JSON column keeps a new check from needing a migration. ``risk_level`` is its own indexed
+    column because the dashboard filters and counts by band constantly.
+
+    Nothing here changes the event, the payment or the Mait's pay. It is evidence for a reviewer.
+    """
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        PROCESSED = "processed", "Processed"
+        ERROR = "error", "Error"
+
+    class Risk(models.TextChoices):
+        LOW = "low", "Low"
+        MEDIUM = "medium", "Medium"
+        HIGH = "high", "High"
+        CRITICAL = "critical", "Critical"
+
+    class Decision(models.TextChoices):
+        """A reviewer's verdict on the evidence. Blank until someone has looked."""
+
+        APPROVED = "approved", "Approved"
+        REJECTED = "rejected", "Rejected"
+        RECAPTURE = "recapture", "Recapture requested"
+        ESCALATED = "escalated", "Escalated"
+        INCONCLUSIVE = "inconclusive", "Inconclusive"
+
+    event = models.OneToOneField(
+        AIEvent, on_delete=models.CASCADE, related_name="verification"
+    )
+    status = models.CharField(
+        max_length=12, choices=Status.choices, default=Status.PENDING, db_index=True
+    )
+    risk_level = models.CharField(
+        max_length=10, choices=Risk.choices, default=Risk.LOW, db_index=True
+    )
+    risk_score = models.PositiveSmallIntegerField(
+        default=0, help_text="0–100; the band is derived from it, with hard overrides."
+    )
+    checks = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Per-check detail, including checks recorded as not_run in this build.",
+    )
+    reasons = models.JSONField(
+        default=list, blank=True, help_text="Human-readable reasons behind the band."
+    )
+    # Lighting + object-detection output, computed once when the photo lands and preserved across
+    # the cheap re-scores the near-duplicate sweep triggers (which never re-run inference). Kept out
+    # of `checks` for exactly that reason: `checks` is rewritten every score, this is not.
+    detection = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Lighting measure and person/animal detection; empty until the photo is read.",
+    )
+    computed_at = models.DateTimeField(null=True, blank=True)
+
+    # The latest human verdict, denormalised onto the result so the monitoring list can filter and
+    # show "reviewed / not yet" without a join. The full history of verdicts lives in
+    # :class:`VerificationReview`; this is only ever the most recent one. Blank means no one has
+    # looked yet — which, combined with a raised band, is exactly the queue a reviewer works.
+    review_decision = models.CharField(
+        max_length=12, choices=Decision.choices, blank=True, db_index=True
+    )
+    reviewed_by = models.ForeignKey(
+        "accounts.User",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    review_note = models.TextField(blank=True)
+
+    class Meta:
+        db_table = "ai_verification_result"
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["risk_level", "-created_at"], name="verif_risk_time_idx"),
+            models.Index(fields=["status", "-created_at"], name="verif_status_time_idx"),
+            models.Index(fields=["review_decision", "-created_at"], name="verif_decision_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"verify#{self.event_id} {self.risk_level} ({self.risk_score})"
+
+
+class DuplicateMatch(models.Model):
+    """
+    One collision between this event's proof photo and another event's.
+
+    ``event`` is the one being verified; ``matched_event`` is the other photo it collided with.
+    ``kind`` is exact (identical bytes) or near (within the perceptual threshold), and ``distance``
+    is the Hamming distance (0 for exact). These rows drive the dashboard's side-by-side comparison
+    and let a reviewer see exactly which other captures a suspect photo lines up with. Rebuilt on
+    every verification re-run; the unique constraint keeps a retry from doubling a row.
+    """
+
+    class Kind(models.TextChoices):
+        EXACT = "exact", "Exact"
+        NEAR = "near", "Near"
+
+    event = models.ForeignKey(
+        AIEvent, on_delete=models.CASCADE, related_name="duplicate_matches"
+    )
+    matched_event = models.ForeignKey(
+        AIEvent, on_delete=models.CASCADE, related_name="duplicate_of"
+    )
+    kind = models.CharField(max_length=5, choices=Kind.choices)
+    distance = models.PositiveSmallIntegerField(
+        default=0, help_text="Hamming distance between the perceptual hashes; 0 for an exact match."
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "ai_duplicate_match"
+        ordering = ["distance", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["event", "matched_event", "kind"], name="ai_duplicate_match_once"
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["matched_event"], name="dupmatch_matched_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.event_id}~{self.matched_event_id} {self.kind}({self.distance})"
+
+
+class VerificationReview(models.Model):
+    """
+    One reviewer's verdict on an event's evidence — append-only, so the trail of who decided what,
+    when and why survives a later change of mind.
+
+    "Every decision must have a reason and an audit record": a review is refused without a note, and
+    nothing here is ever edited or deleted. The latest row's verdict is mirrored onto
+    :class:`VerificationResult` for the list to read, but this table is the history the detail view
+    shows. A verdict is evidence for a person's action — a withheld payment, a recapture — never an
+    action itself; nothing here moves money or reopens the event.
+    """
+
+    event = models.ForeignKey(
+        AIEvent, on_delete=models.CASCADE, related_name="verification_reviews"
+    )
+    decision = models.CharField(max_length=12, choices=VerificationResult.Decision.choices)
+    note = models.TextField(
+        help_text="Why — required. The reason the reviewer reached this verdict."
+    )
+    actor = models.ForeignKey(
+        "accounts.User",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="verification_reviews",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        db_table = "ai_verification_review"
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["event", "-created_at"], name="verif_review_event_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"review#{self.event_id} {self.decision}"
+
+
 class AIEventTimeline(models.Model):
     """
     Step-by-step audit trail for one event, served by

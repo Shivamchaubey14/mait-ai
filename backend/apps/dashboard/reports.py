@@ -22,8 +22,9 @@ on a single record, where the access is logged (SRS §16).
 from __future__ import annotations
 
 from datetime import datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
+from django.conf import settings
 from django.db.models import Q
 from django.http import HttpResponse
 from django.utils import timezone
@@ -37,12 +38,25 @@ from rest_framework.decorators import api_view, permission_classes
 from apps.accounts.models import PortalSection
 from apps.ai_events.models import AIEvent
 from apps.ai_events.views import search_events
+from apps.animals.models import BreedConfig
 from apps.core.fields import mask
 from apps.core.models import AuditLog
 from apps.core.permissions import IsAdmin, in_section
 from apps.core.scoping import apply_scope
 from apps.core.services import record_audit
 from apps.core.timeframe import end_of_day, event_day_expr, local_day, start_of_day
+from apps.masterdata.models import Member, MemberProcurement
+from apps.masterdata.procurement import _cycle_bounds as cycle_bounds
+from apps.masterdata.procurement import (
+    ai_balances,
+    ai_deducted_by_member,
+    carried_into,
+    decide_from_periods,
+    gate_active,
+    outstanding_balance,
+    standard_ai_rate,
+)
+from apps.payments.models import Payment
 from apps.pregnancy.models import PregnancyCheck
 
 MAX_ROWS = 100_000
@@ -321,6 +335,145 @@ def export_csv(request):
 
 
 # --------------------------------------------------------------------------------------
+# Unsettled AI — the carry-forward panel, as a workbook
+# --------------------------------------------------------------------------------------
+#
+# The download behind the dashboard's "Unsettled AI" panel: every member whose milk has not yet
+# covered her AI charge, so the office can work the whole list rather than the three sample lines
+# the card shows. It reads the one ledger `exception_details.unsettled_ai_ledgers` defines — the
+# same source as the panel count and the SUGAM "CARRY FORWARDED" rows — so the file, the card and
+# the demand can never disagree about who still owes.
+
+UNSETTLED_COLUMNS = [
+    ("Member code", 19, TEXT),
+    ("Member name", 24, PLAIN),
+    # Hers for life where the member code is not — the column that reconciles against SAP and the
+    # milk payment, exactly as on the AI-event export.
+    ("SAP vendor", 13, TEXT),
+    ("MPP code", 11, TEXT),
+    ("MPP name", 22, PLAIN),
+    ("District", 10, TEXT),
+    # How long it has been carrying: one cycle is ordinary and clears itself; two or more is a
+    # member whose pours keep falling short — the one worth a second look.
+    ("Cycles carrying", 10, NUMBER),
+    ("Oldest unsettled cycle", 14, DAY),
+    # Who did the insemination and when. The carry-forward ledger is aggregated by cycle and holds
+    # no event, so these are read from the AI events themselves: the latest milk-deducted AI is the
+    # one that kept the balance unsettled, and it is what the office needs to work the row — whom to
+    # ask about it and when it happened.
+    ("Last AI date", 13, DAY),
+    ("AI done by (Mait)", 22, PLAIN),
+    # The AI booked across the still-unsettled run, and the balance still owed after this cycle's
+    # milk (and the share EMI) were applied — the figure the next SUGAM demand raises.
+    ("AI charged (unsettled)", 12, NUMBER),
+    ("Outstanding balance", 12, NUMBER),
+]
+
+
+def _latest_ai_by_member(member_ids):
+    """The most recent milk-deducted AI per member: its local day and the Mait who did it.
+
+    One query over the set, keeping only the newest event per member. The date is the day the AI
+    was performed (``performed_at``, falling back to completion), bucketed to the India wall-clock
+    day the rest of the export uses, so it reads as the calendar date on the slip rather than a UTC
+    instant. Returns ``{member_id: (date, mait_name)}``; a member with no datable event is absent.
+    """
+    latest: dict[int, tuple] = {}
+    for mid, performed, completed, mait_name in (
+        AIEvent.objects.filter(
+            owner_type=AIEvent.OwnerType.MEMBER,
+            member_id__in=list(member_ids),
+            status=AIEvent.Status.COMPLETED,
+            payment__mode=Payment.Mode.DEDUCTION,
+        )
+        .select_related("mait")
+        .values_list("member_id", "performed_at", "completed_at", "mait__name")
+    ):
+        moment = performed or completed
+        if moment is None:
+            continue
+        current = latest.get(mid)
+        if current is None or moment > current[0]:
+            latest[mid] = (moment, mait_name or "")
+    return {mid: (local_day(moment), name) for mid, (moment, name) in latest.items()}
+
+
+def _unsettled_rows(ledgers, members, ai_facts):
+    """One row per member carrying a balance, heaviest first — see the section note."""
+    ordered = sorted(
+        ledgers.items(), key=lambda item: outstanding_balance(item[1]), reverse=True
+    )
+    for member_id, ledger in ordered:
+        member = members.get(member_id)
+        if member is None:
+            continue
+        carrying = [entry for entry in ledger if entry["balance"] > 0]
+        charged = sum((entry["ai_charged"] for entry in carrying), Decimal("0"))
+        oldest = carrying[0]["from_date"] if carrying else None
+        last_date, last_mait = ai_facts.get(member_id, (None, ""))
+        yield [
+            member.member_code,
+            member.member_name,
+            member.sap_vendor_code,
+            member.mpp.mpp_code,
+            member.mpp.mpp_name,
+            member.mpp.district_code,
+            len(carrying),
+            oldest,
+            last_date,
+            last_mait,
+            charged,
+            outstanding_balance(ledger),
+        ]
+
+
+@extend_schema(
+    tags=["reports"],
+    summary="Export unsettled AI (carry-forward) balances as an Excel workbook",
+    description=(
+        "Every member whose milk has not yet covered her AI charge, with the run of cycles "
+        "still carrying it and the balance owed — the download behind the dashboard's Unsettled "
+        "AI panel.\n\n"
+        "Global, like the panel itself: a carry-forward balance is somebody's to settle whoever "
+        "is looking, so the figure matches the panel's count rather than a zone's slice. No "
+        "personal data beyond the member's name and the codes a balance is reconciled against. "
+        "Audit-logged against the admin who ran it."
+    ),
+    responses={200: bytes},
+)
+@api_view(["GET"])
+@permission_classes([IsAdmin, in_section(PortalSection.REPORTS, PortalSection.EXCEPTIONS)])
+def unsettled_export(request):
+    from .exception_details import unsettled_ai_ledgers
+
+    ledgers = unsettled_ai_ledgers()
+    members = {
+        m.id: m
+        for m in Member.objects.filter(id__in=list(ledgers)).select_related("mpp")
+    }
+    ai_facts = _latest_ai_by_member(list(ledgers))
+
+    record_audit(
+        action=AuditLog.Action.PII_ACCESS,
+        entity_type="report",
+        entity_id="unsettled_ai_export",
+        request=request,
+        meta={
+            "members": len(ledgers),
+            "columns": [title for title, _w, _k in UNSETTLED_COLUMNS],
+        },
+    )
+
+    return workbook_response(
+        sheet_title="Unsettled AI",
+        columns=UNSETTLED_COLUMNS,
+        # Materialised so the workbook's auto-filter covers exactly the rows, not the 100k ceiling.
+        rows=list(_unsettled_rows(ledgers, members, ai_facts)),
+        filename=f"unsettled-ai-{timezone.localdate().isoformat()}.xlsx",
+    )
+
+
+# --------------------------------------------------------------------------------------
 # Pregnancy diagnosis
 # --------------------------------------------------------------------------------------
 #
@@ -530,4 +683,400 @@ def export_pregnancy_csv(request):
         columns=PREGNANCY_COLUMNS,
         rows=_pregnancy_rows(queryset, today),
         filename=f"pregnancy-checks-{today.isoformat()}.xlsx",
+    )
+
+
+# --------------------------------------------------------------------------------------
+# SUGAM demand format
+# --------------------------------------------------------------------------------------
+#
+# The demand the dairy's own SUGAM software reads back: one row per finalised AI event in the
+# window, laid out in SUGAM's fixed column order. Two rules make it its own export rather than a
+# mode of the AI-event one, and both come straight from how a demand is raised:
+#
+#   * **The demand date is a single day, not each event's own.** A demand is *raised on* a date —
+#     the last day of the window — and SUGAM books the whole file under it. So every row carries
+#     ``date_to`` (today when the window has no explicit end), not the day its own event happened.
+#   * **Eligible first.** The dairy settles an eligible member's charge against the milk payment
+#     it already owes her (``masterdata.procurement``); everyone else — a member below the milk
+#     bar, or a non-member — is cash the Mait took in the yard. The office works the milk-settled
+#     rows first, so they sort to the top and the rest fall beneath them.
+
+SUGAM_PRODUCT_NAME = "AI"
+#: SUGAM's own product code for an insemination. A fixed code, not a per-event value — the file
+#: is a demand for one service, the same line on every row.
+SUGAM_PRODUCT_CODE = "0662"
+
+SUGAM_COLUMNS = [
+    ("Demand Date", 13, DAY),
+    ("BMC Code", 10, TEXT),
+    ("BMC Name", 24, PLAIN),
+    ("MPP Code", 12, TEXT),
+    ("MPP Name", 24, PLAIN),
+    ("Member Code", 20, TEXT),
+    ("Member Name", 24, PLAIN),
+    ("Product Name", 13, PLAIN),
+    ("Product Code", 13, TEXT),
+    ("Qty", 7, NUMBER),
+    ("Rate", 9, NUMBER),
+    ("Amount", 11, NUMBER),
+    ("Demand By", 26, PLAIN),
+    ("Demand On", 18, WHEN),
+    ("Status", 11, PLAIN),
+    ("Action By", 26, PLAIN),
+    ("Action On", 18, WHEN),
+    ("Reason Of Rejection", 28, PLAIN),
+    # Last columns, so SUGAM's own fixed order is untouched and these read as added notes at the
+    # end. "Eligibility" says in words what the eligible-first sort only implies: whether this row's
+    # charge is one the dairy settles against the member's milk (an eligible AI) or not.
+    ("Eligibility", 16, PLAIN),
+    # "Balance (₹)" is the AI the member still owes — a charge an earlier cycle's milk could not
+    # cover (after her share EMI) and that has carried forward to this demand. Zero when nothing is
+    # outstanding. The office reads it to see how much each member is carrying.
+    ("Balance (₹)", 12, NUMBER),
+]
+
+#: The Eligibility column's three plain-English values. A member who clears the milk bar is an
+#: eligible demand — her AI charge is recovered from the milk the dairy already owes her; a member
+#: below the bar is not; a non-member pays the Mait in cash in the yard, so the milk gate does not
+#: apply to her at all and the column says so rather than leaving it blank.
+ELIGIBILITY_ELIGIBLE = "Eligible"
+ELIGIBILITY_NOT_ELIGIBLE = "Not eligible"
+ELIGIBILITY_NON_MEMBER = "Non-member (cash)"
+
+#: A finalised event's SUGAM status: a completed capture is an approved demand, a cancelled one a
+#: rejected demand (its reason filled in). Nothing unfinished reaches the file.
+SUGAM_STATUS = {
+    AIEvent.Status.COMPLETED: "Approved",
+    AIEvent.Status.CANCELLED: "Rejected",
+}
+
+#: The status an added carry-forward row carries — a prior cycle's unrecovered AI, rolled into this
+#: demand rather than a demand raised this window. It is not an event status; the row stands for a
+#: balance, not a capture.
+SUGAM_CARRY_FORWARD = "CARRY FORWARDED"
+
+
+def _mait_label(mait) -> str:
+    """``[FT0042] UMESH TIWARI`` — the vendor code in brackets, then the name, as SUGAM prints
+    the person who raised and actioned a demand."""
+    code = (mait.sahayak_vendor_code or "").strip()
+    name = (mait.name or "").strip()
+    bracket = f"[{code}] " if code else ""
+    return f"{bracket}{name}".strip()
+
+
+def _eligible_member_ids(member_ids) -> set[int]:
+    """The subset of those members the milk gate counts as eligible, decided in one pass.
+
+    Reads each member's procurement periods once and applies the same rule the app's picker and
+    the office's panel do (``masterdata.procurement``). With the gate off — no procurement
+    uploaded yet — every member is eligible, the rule failing open rather than emptying the
+    top of the file.
+    """
+    ids = {mid for mid in member_ids if mid}
+    if not ids:
+        return set()
+    if not gate_active():
+        return set(ids)
+
+    threshold = standard_ai_rate()
+    periods_by_member: dict[int, list] = {}
+    for row in MemberProcurement.objects.filter(member_id__in=ids).order_by(
+        "member_id", "-to_date", "-from_date"
+    ):
+        periods_by_member.setdefault(row.member_id, []).append(row)
+
+    # The AI each member has already drawn against this cycle's milk, so eligibility is read on the
+    # credit left — the same net figure the app and the office panel show — batched in a handful
+    # of queries whatever the file's size.
+    deducted = ai_deducted_by_member(periods_by_member)
+
+    eligible = set()
+    for mid in ids:
+        if decide_from_periods(
+            periods=periods_by_member.get(mid, []),
+            threshold=threshold,
+            gated=True,
+            ai_deducted=deducted.get(mid, Decimal("0")),
+        ).eligible:
+            eligible.add(mid)
+    return eligible
+
+
+def _sexed_breed_codes() -> set[str]:
+    """Breed codes flagged sex-sorted — the same flag pricing and payout read."""
+    return {
+        (code or "").strip().upper()
+        for code in BreedConfig.objects.filter(is_sex_sorted=True).values_list("code", flat=True)
+    }
+
+
+def _is_sexed_event(event, sexed_codes) -> bool:
+    batch = getattr(event, "semen_batch", None)
+    return bool(batch) and (batch.breed or "").strip().upper() in sexed_codes
+
+
+def _sugam_unit_rate() -> Decimal:
+    try:
+        unit = Decimal(str(settings.SUGAM_UNIT_RATE))
+    except (InvalidOperation, TypeError, ValueError):
+        return Decimal("100")
+    return unit if unit > 0 else Decimal("100")
+
+
+def _sugam_line(amount, doses, sexed):
+    """``(product name, product code, qty, rate)`` for one event's demand line.
+
+    SUGAM has one product code for an insemination, at a fixed unit rate (₹100). A charge is
+    therefore written as a whole number of units: ₹100 → Qty 1, a ₹500 sex-sorted AI → Qty 5.
+    Once SUGAM has its own material for sexed semen (``SUGAM_SEX_SORTED_PRODUCT_CODE``), a sexed
+    row goes on that code at its full rate per dose instead. An amount that is not a whole
+    number of units (a non-member's cash rate, say) keeps the old dose × per-dose-rate form so
+    no rupee is lost to rounding.
+    """
+    dedicated = (settings.SUGAM_SEX_SORTED_PRODUCT_CODE or "").strip()
+    if sexed and dedicated:
+        rate = (amount / doses) if (amount is not None and doses) else None
+        return (settings.SUGAM_SEX_SORTED_PRODUCT_NAME, dedicated, doses, rate)
+
+    if amount is not None and amount > 0:
+        unit = _sugam_unit_rate()
+        units = amount / unit
+        if units == units.to_integral_value():
+            return (SUGAM_PRODUCT_NAME, SUGAM_PRODUCT_CODE, int(units), unit)
+    rate = (amount / doses) if (amount is not None and doses) else None
+    return (SUGAM_PRODUCT_NAME, SUGAM_PRODUCT_CODE, doses, rate)
+
+
+def _sugam_rows(events, demand_date, eligible_ids, balance_by_member):
+    """Build the SUGAM rows and order them: eligible members first, then everyone else, each
+    group by BMC, MPP and member — the order the office reads the demand down.
+
+    ``balance_by_member`` fills the Balance column — the AI each member still owes as of this
+    demand (``0`` for a non-member or anyone carrying nothing)."""
+    sexed_codes = _sexed_breed_codes()
+    built = []
+    for event in events:
+        member = event.member
+        payment = getattr(event, "payment", None)
+        amount = payment.amount if payment and payment.amount is not None else None
+        product_name, product_code, qty, rate = _sugam_line(
+            amount, event.doses or 0, _is_sexed_event(event, sexed_codes)
+        )
+        who = _mait_label(event.mait)
+        completed = event.status == AIEvent.Status.COMPLETED
+        if member is None:
+            eligibility = ELIGIBILITY_NON_MEMBER
+        elif event.member_id in eligible_ids:
+            eligibility = ELIGIBILITY_ELIGIBLE
+        else:
+            eligibility = ELIGIBILITY_NOT_ELIGIBLE
+        balance = balance_by_member.get(event.member_id, Decimal("0")) if member else Decimal("0")
+
+        built.append(
+            (
+                (
+                    0 if (member and event.member_id in eligible_ids) else 1,
+                    event.mpp.plant_code or "",
+                    event.mpp.mpp_code or "",
+                    member.member_code if member else "",
+                    event.id,
+                ),
+                [
+                    demand_date,
+                    event.mpp.plant_code,
+                    event.mpp.plant_name,
+                    event.mpp.mpp_code,
+                    event.mpp.mpp_name,
+                    member.member_code if member else "",
+                    member.member_name if member else getattr(event.non_member, "name", ""),
+                    product_name,
+                    product_code,
+                    qty,
+                    rate if rate is not None else "",
+                    amount if amount is not None else "",
+                    who,
+                    _local(event.created_at),
+                    SUGAM_STATUS.get(event.status, event.get_status_display()),
+                    who,
+                    _local(event.completed_at if completed else event.updated_at),
+                    event.cancelled_reason or "",
+                    eligibility,
+                    balance if balance else "",
+                ],
+            )
+        )
+
+    built.sort(key=lambda pair: pair[0])
+    return [row for _key, row in built]
+
+
+def _carry_forward_rows(members, demand_date, carry_by_member):
+    """One 'CARRY FORWARDED' row per member who brought an unrecovered AI balance into this demand.
+
+    These are not captures made this window — they are a prior cycle's AI that the milk could not
+    cover (after the share EMI) and that rolls into this demand to be recovered again. Qty, rate,
+    the raised/actioned amount and the people columns are left blank; the figure is the Balance.
+    Sorted to the very top (sort key ``-1``) so the office sees the carried debts before the fresh
+    demand, each then by BMC/MPP/member like the rest.
+    """
+    rows = []
+    for member in members:
+        balance = carry_by_member.get(member.id, Decimal("0"))
+        if balance <= 0:
+            continue
+        mpp = member.mpp
+        rows.append(
+            (
+                (-1, mpp.plant_code or "", mpp.mpp_code or "", member.member_code or "", 0),
+                [
+                    demand_date,
+                    mpp.plant_code,
+                    mpp.plant_name,
+                    mpp.mpp_code,
+                    mpp.mpp_name,
+                    member.member_code,
+                    member.member_name,
+                    SUGAM_PRODUCT_NAME,
+                    SUGAM_PRODUCT_CODE,
+                    "",  # Qty — no fresh dose
+                    "",  # Rate
+                    "",  # Amount raised this window
+                    "",  # Demand By
+                    "",  # Demand On
+                    SUGAM_CARRY_FORWARD,
+                    "",  # Action By
+                    "",  # Action On
+                    "",  # Reason Of Rejection
+                    ELIGIBILITY_NOT_ELIGIBLE,
+                    balance,
+                ],
+            )
+        )
+    rows.sort(key=lambda pair: pair[0])
+    return [row for _key, row in rows]
+
+
+@extend_schema(
+    tags=["reports"],
+    summary="Export the SUGAM demand format as an Excel workbook",
+    description=(
+        "One row per finalised AI event in the window, in SUGAM's fixed column order.\n\n"
+        "**Demand date.** Every row carries the window's last day (`date_to`, or today when it "
+        "is omitted) — a demand is raised on a date, not spread across the days its events "
+        "happened.\n\n"
+        "**Eligible first.** Members the milk gate counts as eligible sort to the top (their "
+        "charge is settled against milk the dairy already owes them); members below the bar and "
+        "non-members follow. Within each group the rows read by BMC, MPP and member.\n\n"
+        "**Eligibility column.** The last column says it in words: **Eligible** where the milk "
+        "gate clears the member, **Not eligible** where she is below the bar, and **Non-member "
+        "(cash)** where the gate does not apply. So eligible and non-eligible AI can be filtered "
+        "apart, not just read from the order.\n\n"
+        "**Carry-forward & Balance.** A member's AI is recovered from her milk, but only after her "
+        "share EMI (≈₹1.60/L). When a cycle's milk cannot cover both, the unrecovered AI rolls "
+        "into the next cycle's demand: such members appear at the very top as **CARRY FORWARDED** "
+        "rows. The final **Balance (₹)** column carries the AI each member still owes as of this "
+        "demand.\n\n"
+        "A completed event is **Approved**; a cancelled one is **Rejected**, with its reason in "
+        "the last column. Codes are text cells, so a member code keeps its leading zero. Every "
+        "export is audit-logged against the admin who ran it."
+    ),
+    parameters=[
+        OpenApiParameter("date_from", description="Event day on or after, YYYY-MM-DD", type=str),
+        OpenApiParameter(
+            "date_to",
+            description="Event day on or before, YYYY-MM-DD; also the demand date on every row",
+            required=False,
+            type=str,
+        ),
+    ],
+    responses={200: bytes},
+)
+@api_view(["GET"])
+@permission_classes([IsAdmin, in_section(PortalSection.REPORTS, PortalSection.AI_EVENTS)])
+def sugam_export(request):
+    # Scoped at the source, like every export: the rows leave the building as a file, so the
+    # network they cover is narrowed here and not trusted to a query parameter.
+    queryset = apply_scope(
+        AIEvent.objects.select_related(
+            "mpp", "mait", "member", "non_member", "payment", "semen_batch"
+        ).order_by(
+            "id"
+        ),
+        request,
+    )
+
+    params = request.query_params
+    date_from = _parse_date(params.get("date_from"))
+    date_to = _parse_date(params.get("date_to"))
+    # The demand date is the window's last day; with no explicit end it is today, the day the
+    # file is being raised.
+    demand_date = date_to or timezone.localdate()
+
+    # Only finalised demands belong in a SUGAM file — Approved or Rejected. The unfinished
+    # statuses are captures still in flight, which the demand has no line for yet.
+    queryset = queryset.filter(
+        status__in=[AIEvent.Status.COMPLETED, AIEvent.Status.CANCELLED]
+    )
+
+    # Dated on the event *day* (completion for a finished capture, else when it was started), the
+    # same window the AI-event export and the dashboard use, with instants to clear the MySQL
+    # timezone-table trap `export_csv` documents.
+    if date_from or date_to:
+        queryset = queryset.annotate(event_day=event_day_expr())
+    if date_from:
+        queryset = queryset.filter(event_day__gte=start_of_day(date_from))
+    if date_to:
+        queryset = queryset.filter(event_day__lt=end_of_day(date_to))
+
+    # Materialised rather than streamed: the file is ordered by eligibility, which is decided in
+    # Python, so the rows are gathered, sorted, then written. The ceiling keeps that bounded.
+    events = list(queryset[:MAX_ROWS])
+    eligible_ids = _eligible_member_ids(event.member_id for event in events)
+
+    # Carry-forward: the members who hold an unrecovered AI balance as of this demand are not only
+    # those with an event this window — a balance can sit from an earlier cycle with no fresh AI.
+    # Gather every scoped member who has had a milk-deducted AI up to the demand day, plus this
+    # window's members, and read each one's running balance as it stood on the demand day.
+    demand_cycle = cycle_bounds(demand_date)
+    settled_scope = apply_scope(
+        AIEvent.objects.filter(
+            owner_type=AIEvent.OwnerType.MEMBER,
+            status=AIEvent.Status.COMPLETED,
+            payment__mode=Payment.Mode.DEDUCTION,
+        ).annotate(event_day=event_day_expr()),
+        request,
+    ).filter(event_day__lt=end_of_day(demand_date))
+    balance_member_ids = set(settled_scope.values_list("member_id", flat=True))
+    balance_member_ids.update(e.member_id for e in events if e.member_id)
+    ledgers = ai_balances(balance_member_ids, as_of=demand_date)
+    balance_by_member = {mid: outstanding_balance(led) for mid, led in ledgers.items()}
+    carry_by_member = {mid: carried_into(led, demand_cycle) for mid, led in ledgers.items()}
+
+    carry_members = (
+        Member.objects.filter(
+            id__in=[mid for mid, bal in carry_by_member.items() if bal > 0]
+        ).select_related("mpp")
+    )
+    rows = _carry_forward_rows(carry_members, demand_date, carry_by_member) + _sugam_rows(
+        events, demand_date, eligible_ids, balance_by_member
+    )
+
+    record_audit(
+        action=AuditLog.Action.PII_ACCESS,
+        entity_type="report",
+        entity_id="sugam_export",
+        request=request,
+        meta={
+            "filters": dict(params.items()),
+            "columns": [title for title, _w, _k in SUGAM_COLUMNS],
+        },
+    )
+
+    return workbook_response(
+        sheet_title="SUGAM",
+        columns=SUGAM_COLUMNS,
+        rows=rows,
+        filename=f"sugam-{demand_date.isoformat()}.xlsx",
     )

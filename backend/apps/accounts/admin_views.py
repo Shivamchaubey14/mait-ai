@@ -127,6 +127,12 @@ class AdminUserViewSet(
         # which screens somebody opens; zones decide how much of the network they see through
         # them — so an account that could edit its own would simply untick every zone and read
         # the lot. Handing out reach is a thing done *to* an account by somebody else.
+        if "app_sections" in request.data and user.id == request.user.id:
+            return Response(
+                {"app_sections": ["You cannot change your own app sections."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         if "zones" in request.data and user.id == request.user.id:
             return Response(
                 {"zones": ["You cannot change your own zones. Ask another administrator."]},

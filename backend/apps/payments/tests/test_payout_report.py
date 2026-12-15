@@ -25,7 +25,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from apps.accounts.models import PortalSection, Role, User
 from apps.ai_events.models import AIEvent
-from apps.animals.models import Animal
+from apps.animals.models import Animal, AnimalType, BreedConfig
 from apps.inventory.models import (
     Consumable,
     MaitInventory,
@@ -37,6 +37,7 @@ from apps.masterdata.models import MPP
 from apps.payments.models import MaitPayoutScheme, Payment
 from apps.payments.payout import build_payout, material_rates
 from apps.payments.payout_export import build_payout_workbook
+from apps.payments.pricing import sex_sorted_member_rate
 
 pytestmark = pytest.mark.django_db
 
@@ -81,7 +82,7 @@ def an_animal(mpp):
     return existing or AnimalFactory(member=MemberFactory(mpp=mpp))
 
 
-def complete_events(mait, mpp, count, *, mode=Payment.Mode.DEDUCTION, when=None):
+def complete_events(mait, mpp, count, *, mode=Payment.Mode.DEDUCTION, when=None, breed="MURRAH"):
     """`count` completed inseminations by this Mait, each with a verified payment."""
     moment = when or in_month()
     animal = an_animal(mpp)
@@ -90,7 +91,7 @@ def complete_events(mait, mpp, count, *, mode=Payment.Mode.DEDUCTION, when=None)
         # does not, because an insemination with nothing deducted is the leakage this
         # platform exists to stop.
         straw = SemenBatch.objects.create(
-            unique_straw_no=uuid.uuid4().hex[:20], breed="MURRAH", is_consumed=True
+            unique_straw_no=uuid.uuid4().hex[:20], breed=breed, is_consumed=True
         )
         event = AIEvent.objects.create(
             client_uuid=uuid.uuid4(),
@@ -117,8 +118,13 @@ def complete_events(mait, mpp, count, *, mode=Payment.Mode.DEDUCTION, when=None)
         )
 
 
-def issue(mait, *, straws=0, ln2=0, sheath=0, gloves=0, when=None):
-    """Put material on a Mait's ledger, the way an indent issue does."""
+def issue(mait, *, straws=0, sexed_straws=0, ln2=0, sheath=0, gloves=0, when=None,
+          sexed_breed="HFXS"):
+    """Put material on a Mait's ledger, the way an indent issue does.
+
+    ``sexed_straws`` issues straws whose breed is sex-sorted (needs a matching sex-sorted
+    ``BreedConfig``, which the sexed tests create); the rest are ordinary straws.
+    """
     moment = when or in_month()
 
     def movement(product_type, ref_id, qty):
@@ -144,12 +150,16 @@ def issue(mait, *, straws=0, ln2=0, sheath=0, gloves=0, when=None):
     for _ in range(straws):
         straw = SemenBatch.objects.create(unique_straw_no=uuid.uuid4().hex[:20], breed="MURRAH")
         movement(ProductType.STRAW, straw.id, 1)
+    for _ in range(sexed_straws):
+        straw = SemenBatch.objects.create(unique_straw_no=uuid.uuid4().hex[:20], breed=sexed_breed)
+        movement(ProductType.STRAW, straw.id, 1)
     for code, qty in [("LN2", ln2), ("SHEATH", sheath), ("GLOVES", gloves)]:
         if qty:
             movement(ProductType.CONSUMABLE, Consumable.objects.get(code=code).id, qty)
 
 
-def admin_add(mait, *, straws=0, ln2=0, sheath=0, gloves=0, when=None):
+def admin_add(mait, *, straws=0, sexed_straws=0, ln2=0, sheath=0, gloves=0, when=None,
+              sexed_breed="HFXS"):
     """Credit material to a Mait by hand — a manual office adjustment, not an indent."""
     moment = when or in_month()
 
@@ -173,6 +183,9 @@ def admin_add(mait, *, straws=0, ln2=0, sheath=0, gloves=0, when=None):
 
     for _ in range(straws):
         straw = SemenBatch.objects.create(unique_straw_no=uuid.uuid4().hex[:20], breed="MURRAH")
+        movement(ProductType.STRAW, straw.id, 1)
+    for _ in range(sexed_straws):
+        straw = SemenBatch.objects.create(unique_straw_no=uuid.uuid4().hex[:20], breed=sexed_breed)
         movement(ProductType.STRAW, straw.id, 1)
     for code, qty in [("LN2", ln2), ("SHEATH", sheath), ("GLOVES", gloves)]:
         if qty:
@@ -237,6 +250,7 @@ def test_reproduces_the_office_sheet(sheet, expected):
     assert row.ai_performed == ai
     assert row.quantities == {
         "semen": straws,
+        "sexed_semen": 0,
         "ln2": ln2,
         "sheath": sheath,
         "gloves": gloves,
@@ -259,29 +273,60 @@ def test_totals_are_the_sum_of_the_rows(sheet):
 # --------------------------------------------------------------------------------------
 # Stock added by the office, not by an indent
 # --------------------------------------------------------------------------------------
-def test_admin_added_stock_is_shown_apart_and_never_deducted(scheme, mait_factory):
+def test_admin_added_stock_is_shown_apart_but_still_recovered(scheme, mait_factory):
     """
-    What the office credits by hand is reported in its own columns and does not reduce the pay.
+    Hand-credited stock keeps its own columns, and is recovered in the deduction like issued stock.
 
-    The dairy recovers the cost of what it *issued against an indent*; an opening balance or a
-    hand correction is not that, so it appears labelled "added by admin" and the deduction is
-    built from the issued columns alone.
+    A Mait is charged for stock they hold however it reached them — against an indent or credited
+    by hand — so the "(ADMIN)" materials (straws and consumables alike) join the deduction. They
+    stay in their own columns so the office can still see what was hand-added, but they are no
+    longer free.
     """
     mait, mpp = mait_factory("MIXED SOURCE")
     complete_events(mait, mpp, 30)
     issue(mait, straws=20, gloves=50)  # the indent path — recovered
-    admin_add(mait, straws=8, ln2=4)  # the office path — shown, not recovered
+    admin_add(mait, straws=8, ln2=4)  # the office path — now recovered too
 
     row = row_for(build_payout(YEAR, MONTH), "MIXED SOURCE")
 
     # Issued materials are unchanged — admin-added stock is not mixed into them.
-    assert row.quantities == {"semen": 20, "ln2": 0, "sheath": 0, "gloves": 50, "tagging": 0}
+    assert row.quantities == {
+        "semen": 20,
+        "sexed_semen": 0,
+        "ln2": 0,
+        "sheath": 0,
+        "gloves": 50,
+        "tagging": 0,
+    }
     # And the hand-credited stock has its own figures.
-    assert row.admin_quantities == {"semen": 8, "ln2": 4, "sheath": 0, "gloves": 0, "tagging": 0}
+    assert row.admin_quantities == {
+        "semen": 8,
+        "sexed_semen": 0,
+        "ln2": 4,
+        "sheath": 0,
+        "gloves": 0,
+        "tagging": 0,
+    }
 
-    # The deduction recovers only the 20 straws and 50 gloves, nothing for the admin stock.
-    expected = Decimal("35") * 20 + Decimal("3") * 50
-    assert row.deduction == expected
+    # The deduction recovers the issued stock (20 straws + 50 gloves) AND the hand-added stock
+    # (8 straws + 4 LN2) — consumables included, as the office asked.
+    issued = Decimal("35") * 20 + Decimal("3") * 50
+    admin = Decimal("35") * 8 + Decimal("20") * 4
+    assert row.deduction == issued + admin
+    assert row.admin_recovery == admin
+
+
+def test_admin_added_sexed_straws_are_recovered_at_the_premium(scheme, mait_factory):
+    a_sexed_breed()
+    mait, _mpp = mait_factory("ADMIN SEXED")
+    admin_add(mait, straws=0)  # none issued; only hand-added below
+    issue(mait, sexed_straws=0)
+    # Two hand-added sexed straws, added through the same manual path.
+    admin_add(mait, sexed_straws=2)
+
+    row = row_for(build_payout(YEAR, MONTH), "ADMIN SEXED")
+    assert row.admin_quantities["sexed_semen"] == 2
+    assert row.deduction == Decimal("500") * 2
 
 
 def test_admin_added_totals_sum_the_rows(scheme, mait_factory):
@@ -305,10 +350,11 @@ def test_admin_added_columns_carry_the_quantities_in_the_workbook(scheme, mait_f
         for row in payment.iter_rows(min_row=2, values_only=False)
         if row[2].value == "SHEET ADMIN"
     )
-    # Issued straws in column 8, admin-added straws in column 12, admin-added gloves in 15.
+    # Issued straws in column 8; the admin block now starts at column 13 (SEXED added two columns
+    # before it): SEMEN (ADMIN) at 13, GLOVES (ADMIN) at 17.
     assert data[7].value == 10  # SEMEN (issued)
-    assert data[11].value == 3  # SEMEN (ADMIN)
-    assert data[14].value == 6  # GLOVES (ADMIN)
+    assert data[12].value == 3  # SEMEN (ADMIN)
+    assert data[16].value == 6  # GLOVES (ADMIN)
 
 
 # --------------------------------------------------------------------------------------
@@ -401,6 +447,65 @@ def test_returned_stock_is_not_charged_for(scheme, mait_factory):
     assert row_for(build_payout(YEAR, MONTH), "RETURNER").quantities["semen"] == 9
 
 
+# --------------------------------------------------------------------------------------
+# Sex-sorted straws recover at the premium, not the flat rate
+# --------------------------------------------------------------------------------------
+def a_sexed_breed(code="HFXS"):
+    """A sex-sorted breed config, so straws of this breed are recovered at the premium."""
+    return BreedConfig.objects.create(
+        animal_type=AnimalType.COW, code=code, name="HF Sexed", is_sex_sorted=True, is_active=True
+    )
+
+
+def test_sexed_rate_is_the_member_premium(scheme):
+    """A sexed straw is worth the sexed member charge, not the flat straw rate."""
+    rates = material_rates()
+    assert rates["semen"] == Decimal("35")
+    assert rates["sexed_semen"] == sex_sorted_member_rate()
+    assert rates["sexed_semen"] != rates["semen"]
+
+
+def test_sexed_straws_are_a_separate_column_recovered_at_the_premium(scheme, mait_factory):
+    a_sexed_breed()
+    mait, _mpp = mait_factory("SEXED")
+    issue(mait, straws=3, sexed_straws=2)  # 3 ordinary @35, 2 sexed @500
+
+    row = row_for(build_payout(YEAR, MONTH), "SEXED")
+    assert row.quantities["semen"] == 3
+    assert row.quantities["sexed_semen"] == 2
+    assert row.recoveries["semen"] == Decimal("105")  # 3 × 35
+    assert row.recoveries["sexed_semen"] == Decimal("1000")  # 2 × 500
+
+
+def test_the_sexed_premium_is_in_the_deduction(scheme, mait_factory):
+    """The gap the office reported: the ₹500 must actually come out of the payout."""
+    a_sexed_breed()
+    mait, _mpp = mait_factory("SEXED DEDUCT")
+    issue(mait, sexed_straws=2)
+
+    row = row_for(build_payout(YEAR, MONTH), "SEXED DEDUCT")
+    # Flat-rate recovery would have been 2 × 35 = 70; the premium makes it 2 × 500 = 1000.
+    assert row.deduction == Decimal("1000")
+
+
+def test_without_a_sexed_breed_config_every_straw_is_ordinary(scheme, mait_factory):
+    """No regression for the ordinary case: with no sex-sorted breed on file, nothing is sexed."""
+    mait, _mpp = mait_factory("ALL ORDINARY")
+    issue(mait, straws=4)
+    row = row_for(build_payout(YEAR, MONTH), "ALL ORDINARY")
+    assert row.quantities["semen"] == 4
+    assert row.quantities["sexed_semen"] == 0
+
+
+def test_sexed_column_is_in_the_workbook(scheme, mait_factory):
+    a_sexed_breed()
+    mait, _mpp = mait_factory("SEXED XLSX")
+    issue(mait, sexed_straws=1)
+    workbook, _report = build_payout_workbook(YEAR, MONTH)
+    headers = [cell.value for cell in workbook["MAR-PAYMENT"][1]]
+    assert "SEXED" in headers
+
+
 def test_more_issued_than_earned_is_flagged_not_hidden(scheme, mait_factory):
     """The row somebody has to look at before the file goes to the bank."""
     mait, mpp = mait_factory("OVERDRAWN")
@@ -460,7 +565,7 @@ def test_workbook_has_both_tabs_and_the_rate_legend(sheet, scheme):
 
     # Row 1 is the column names, with nothing above them. A banner there made Excel guess the
     # wrong header row on every sort and filter.
-    headers = [payment.cell(row=1, column=i).value for i in range(1, 24)]
+    headers = [payment.cell(row=1, column=i).value for i in range(1, 26)]
     assert headers[:7] == [
         "S.No.",
         "MCC NAME",
@@ -472,9 +577,14 @@ def test_workbook_has_both_tabs_and_the_rate_legend(sheet, scheme):
     ]
     assert headers[-4:] == ["Account No", "IFSC", "PANCARD", "VENDOR"]
 
-    # The "added by admin" block sits between the issued materials and the deduction.
-    assert headers[11:15] == [
+    # Sexed straws sit beside ordinary ones in the issued block.
+    assert headers[7:12] == ["SEMEN", "SEXED", "LN2", "SHEETH", "GLOVES"]
+
+    # The "added by admin" block sits between the issued materials and the deduction, one column
+    # per issued material (sexed included).
+    assert headers[12:17] == [
         "SEMEN\n(ADMIN)",
+        "SEXED\n(ADMIN)",
         "LN2\n(ADMIN)",
         "SHEETH\n(ADMIN)",
         "GLOVES\n(ADMIN)",
@@ -482,7 +592,7 @@ def test_workbook_has_both_tabs_and_the_rate_legend(sheet, scheme):
 
     # Identifiers are written as text, or Excel eats the leading zeros and rounds the long
     # ones into scientific notation on the way back in.
-    for column in (20, 21, 22, 23):
+    for column in (22, 23, 24, 25):
         assert payment.cell(row=2, column=column).number_format == "@"
 
     # What the banner used to say, where a sort cannot trip over it.
@@ -630,3 +740,28 @@ def test_no_month_means_the_current_one(scheme, mait_factory, payout_client):
 def test_a_finished_month_does_not_claim_to_be_in_progress(sheet, payout_client):
     response = payout_client.get(f"{BASE}/reports/mait-payment/?month={YEAR}-{MONTH:02d}")
     assert response.data["in_progress"] is False
+
+
+# --------------------------------------------------------------------------------------
+# Sex-sorted inseminations are paid at their own commission (₹725)
+# --------------------------------------------------------------------------------------
+def test_a_sexed_insemination_pays_the_sexed_commission_instead(scheme, mait_factory):
+    a_sexed_breed()
+    mait, mpp = mait_factory("SEXED AI")
+    complete_events(mait, mpp, 3)
+    complete_events(mait, mpp, 2, breed="HFXS")
+
+    row = row_for(build_payout(YEAR, MONTH), "SEXED AI")
+    assert row.ai_performed == 5
+    assert row.sexed_ai_performed == 2
+    assert row.commission == Decimal("220") * 3 + Decimal("725") * 2
+
+
+def test_the_sexed_commission_is_editable_in_the_scheme(scheme, mait_factory):
+    a_sexed_breed()
+    scheme.sex_sorted_commission_per_ai = Decimal("800")
+    scheme.save()
+    mait, mpp = mait_factory("SEXED RATE")
+    complete_events(mait, mpp, 1, breed="hfxs")
+
+    assert row_for(build_payout(YEAR, MONTH), "SEXED RATE").commission == Decimal("800")

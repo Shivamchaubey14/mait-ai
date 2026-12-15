@@ -38,6 +38,7 @@ portal uses. A manager asking for another zone's figures gets their own.
 
 from __future__ import annotations
 
+from django.db import transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -45,8 +46,6 @@ from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
-
-from django.db import transaction
 
 from apps.core.models import AuditLog
 from apps.core.permissions import IsZonalManager
@@ -614,3 +613,84 @@ def zonal_assign(request):
             "already_assigned": False,
         }
     )
+
+
+def _stores_in_reach(codes):
+    """The depots a manager may move stock between — the same rule the zone's stock uses."""
+    stores = Store.objects.filter(is_active=True)
+    if codes is not None:
+        stores = stores.filter(
+            Q(plants__plant_code__in=codes) | Q(zone__plants__plant_code__in=codes)
+        ).distinct()
+    return stores
+
+
+@extend_schema(
+    tags=["zonal"],
+    summary="Transfer semen (or a consumable) from one location to another, or to a Mait",
+    description=(
+        "Moves available stock out of a depot in the manager's zone — to another depot in the "
+        "zone (`to_store_id`) or straight to a Mait who works in the zone (`to_mait_id`). Exactly "
+        "one destination. Only what is available can leave: straws packed for a Mait who holds "
+        "a collection code stay where they are.\n\n"
+        "Body: `from_store_id`, `qty`, `breed` (for straws) or `product_type` + "
+        "`product_ref_id` (for a consumable), one of `to_store_id` / `to_mait_id`, optional "
+        "`note`. Both shelves are written as a `transfer`; a Mait is credited on their own "
+        "ledger and the move is audit-logged."
+    ),
+    request=dict,
+    responses={201: dict},
+)
+@api_view(["POST"])
+@permission_classes([IsZonalManager])
+def zonal_transfer(request):
+    from rest_framework import serializers as drf_serializers
+
+    from apps.inventory.models import ProductType
+    from apps.stores.services import transfer_stock
+
+    if "zonalTransfer" not in request.user.allowed_app_sections:
+        return Response(
+            {"detail": "Transferring semen is switched off for this account."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    data = request.data
+    codes = scope_of(request)
+    reach = _stores_in_reach(codes)
+
+    def _id(key):
+        try:
+            value = data.get(key)
+            return int(value) if value not in (None, "") else None
+        except (TypeError, ValueError) as exc:
+            raise drf_serializers.ValidationError({key: ["Expected a number."]}) from exc
+
+    from_store = get_object_or_404(reach, pk=_id("from_store_id"))
+    to_store_id = _id("to_store_id")
+    to_mait_id = _id("to_mait_id")
+    to_store = get_object_or_404(reach, pk=to_store_id) if to_store_id else None
+    to_mait = None
+    if to_mait_id:
+        maits = Mait.objects.filter(is_active=True)
+        if codes is not None:
+            maits = maits.filter(mpps__plant_code__in=codes).distinct()
+        to_mait = get_object_or_404(maits, pk=to_mait_id)
+
+    product_type = data.get("product_type") or ProductType.STRAW
+    if product_type not in ProductType.values:
+        raise drf_serializers.ValidationError({"product_type": ["Unknown product type."]})
+
+    result = transfer_stock(
+        from_store=from_store,
+        to_store=to_store,
+        to_mait=to_mait,
+        qty=_id("qty") or 0,
+        product_type=product_type,
+        breed=data.get("breed") or "",
+        product_ref_id=_id("product_ref_id") or 0,
+        actor=request.user,
+        note=(data.get("note") or "").strip(),
+        request=request,
+    )
+    return Response(result, status=status.HTTP_201_CREATED)

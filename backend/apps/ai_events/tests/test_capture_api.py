@@ -9,7 +9,9 @@ guarantee itself is proved in test_completion.py — this is about the door in f
 from __future__ import annotations
 
 import io
-from datetime import datetime, timedelta
+import uuid
+from datetime import date, datetime, timedelta
+from decimal import Decimal
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -20,7 +22,9 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from apps.accounts.models import Role, User
 from apps.ai_events.models import AIEvent
+from apps.animals.models import AnimalType, BreedConfig
 from apps.inventory.services import available_straw_count
+from apps.masterdata.models import MemberProcurement
 from apps.payments.models import Payment
 
 pytestmark = pytest.mark.django_db
@@ -201,6 +205,47 @@ class TestPhoto:
 
         trail = mait_client.get(f"{BASE}/{event['id']}/timeline/").json()
         assert any("gallery" in step["note"] for step in trail)
+
+    def test_an_over_precise_exif_pin_is_rounded_rather_than_refused(
+        self, mait_client, mpp, member, animal, stocked_mait
+    ):
+        """
+        A gallery photo is pinned from its EXIF, which the app computes by dividing the
+        degrees/minutes/seconds rationals — a full-precision double like ``25.778447222222223``
+        that it sends verbatim. The DecimalField stores seven places and will not round such a
+        value to fit; it refuses it, and the whole capture came back a bare "Validation failed",
+        stranding every gallery-pinned insemination. The coordinate carries no real precision
+        past seven places, so it is rounded into range and accepted.
+        """
+        straw = stocked_mait(1)[0]
+        event = mait_client.post(
+            f"{BASE}/",
+            {
+                "client_uuid": "77777777-7777-4777-8777-777777777777",
+                "mpp_code": mpp.mpp_code,
+                "member_code": member.member_code,
+                "animal_id": animal.id,
+                "straw_unique_no": straw.unique_straw_no,
+            },
+            format="json",
+        ).json()
+
+        response = mait_client.patch(
+            f"{BASE}/{event['id']}/photo/",
+            {
+                "photo": a_photo(),
+                "gps_lat": "25.778447222222223",  # 15 decimal places, as the handset sends it
+                "gps_lng": "82.138916666666670",
+                "photo_source": "gallery",
+                "gps_source": "photo",
+            },
+            format="multipart",
+        )
+
+        assert response.status_code == 200, response.json()
+        body = response.json()
+        assert body["gps_lat"] == "25.7784472"
+        assert body["gps_lng"] == "82.1389167"
 
     def test_a_photo_that_says_nothing_is_read_as_a_live_capture(
         self, mait_client, mpp, member, animal, stocked_mait
@@ -471,3 +516,110 @@ class TestComplete:
         )
 
         assert auth(admin).post(f"{BASE}/{event.id}/complete/").status_code == 403
+
+
+# A fixed cycle so the gate's arithmetic does not drift with the day the suite runs: the
+# procurement window and any AI drawn against it both sit in the 1st–10th October cycle.
+CYCLE_FROM = date(2026, 10, 1)
+CYCLE_TO = date(2026, 10, 5)
+CYCLE_DAY = date(2026, 10, 3)
+
+
+def _priced_breed():
+    """The GIR cow the factories build, priced at ₹100 — the cheapest rate, so the bar is ₹100."""
+    BreedConfig.objects.create(animal_type=AnimalType.COW, code="GIR", name="Gir", rate=100)
+
+
+def _poured(member, amount, qty="1.00"):
+    """Milk on file for the fixed cycle — the figure the bar is read against.
+
+    qty is 1 L so the share EMI (₹1.60/L, taken before the AI) is a clean minor deduction and
+    these stay about the amount-vs-bar gate, not the share arithmetic.
+    """
+    return MemberProcurement.objects.create(
+        member=member, from_date=CYCLE_FROM, to_date=CYCLE_TO, qty=Decimal(qty),
+        amount=Decimal(amount),
+    )
+
+
+def _completed_deduct_ai(mait, mpp, member, animal, straw, amount="100"):
+    """A completed, milk-deducted AI dated inside the fixed cycle — ₹``amount`` already drawn."""
+    when = timezone.make_aware(datetime(CYCLE_DAY.year, CYCLE_DAY.month, CYCLE_DAY.day, 10, 0))
+    event = AIEvent.objects.create(
+        client_uuid=uuid.uuid4(), mait=mait, mpp=mpp, owner_type=AIEvent.OwnerType.MEMBER,
+        member=member, animal=animal, semen_batch=straw, straw_unique_no=straw.unique_straw_no,
+        status=AIEvent.Status.COMPLETED, performed_at=when, completed_at=when,
+    )
+    Payment.objects.create(
+        ai_event=event, amount=Decimal(amount), mode=Payment.Mode.DEDUCTION,
+        status=Payment.Status.VERIFIED,
+    )
+    return event
+
+
+class TestEligibilityGateAtCapture:
+    """A member's AI is refused at the point it is *started* once her milk cannot cover it.
+
+    The eligibility verdict used to only block sending a code; the capture itself went through
+    and simply read "not eligible" on the portal. The dairy recovers an AI charge from a milk
+    payout it already owes, so an insemination it cannot recover against must not be booked —
+    the gate now stops the capture, not just the SMS. The arithmetic behind the verdict is proved
+    in masterdata/tests/test_cycle_ai_netting.py; this is the door in front of it.
+    """
+
+    def _start(self, client, mpp, member, animal, straw):
+        return client.post(
+            f"{BASE}/",
+            {
+                "client_uuid": str(uuid.uuid4()),
+                "mpp_code": mpp.mpp_code,
+                "member_code": member.member_code,
+                "animal_id": animal.id,
+                "straw_unique_no": straw.unique_straw_no,
+            },
+            format="json",
+        )
+
+    def test_a_member_below_the_bar_cannot_start_an_ai(
+        self, mait_client, mpp, member, animal, stocked_mait
+    ):
+        _priced_breed()
+        _poured(member, amount="40.00")  # ₹40 − ₹1.60 share = ₹38.40, under the ₹100 bar
+
+        response = self._start(mait_client, mpp, member, animal, stocked_mait(1)[0])
+
+        assert response.status_code == 409, response.json()
+        assert response.json()["code"] == "not-eligible"
+        # Nothing was booked: an insemination the dairy cannot recover against leaves no record.
+        assert AIEvent.objects.count() == 0
+
+    def test_an_eligible_member_can_start(
+        self, mait_client, mpp, member, animal, stocked_mait
+    ):
+        _priced_breed()
+        _poured(member, amount="250.00")  # well over the ₹100 bar
+
+        response = self._start(mait_client, mpp, member, animal, stocked_mait(1)[0])
+
+        assert response.status_code in (200, 201), response.json()
+        assert AIEvent.objects.filter(member=member).count() == 1
+
+    def test_the_balance_a_prior_ai_spent_blocks_the_next(
+        self, mait_client, mait, mpp, member, animal, stocked_mait
+    ):
+        """The user's case: ₹150 on file, one ₹100 code already drawn, so the next is refused.
+
+        ₹150 − ₹1.60 share = ₹148.40 credit; the ₹100 already drawn this cycle leaves ₹48.40,
+        under the ₹100 bar — there is no money left for another, so no AI can be made.
+        """
+        _priced_breed()
+        _poured(member, amount="150.00")
+        straws = stocked_mait(2)
+        _completed_deduct_ai(mait, mpp, member, animal, straws[0])
+
+        response = self._start(mait_client, mpp, member, animal, straws[1])
+
+        assert response.status_code == 409, response.json()
+        assert response.json()["code"] == "not-eligible"
+        # The prior completed AI stands; no second, unfinished capture was opened.
+        assert AIEvent.objects.filter(member=member).count() == 1

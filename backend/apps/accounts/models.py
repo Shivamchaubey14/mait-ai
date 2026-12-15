@@ -38,6 +38,24 @@ class Role(models.TextChoices):
     STORE = "store", "Store keeper"
 
 
+#: The mobile app's switchable sections, per kind of field account. Home and Profile are always
+#: there (an app with nothing would be no app), and so is recording an AI for a Mait — that is
+#: the job. The keys are the app's own tab/screen names, so the handset reads them as they are.
+MAIT_APP_SECTIONS = [
+    ("stock", "Inventory"),
+    ("requestStock", "Request stock (indent)"),
+    ("history", "AI events"),
+    ("pd", "Pregnancy diagnosis"),
+    ("serviceRequests", "AI service requests"),
+]
+ZONAL_APP_SECTIONS = [
+    ("zonalIndents", "Indents (approvals)"),
+    ("zoneStock", "Zone stock"),
+    ("zonalTransfer", "Transfer semen"),
+    ("zonalHistory", "History"),
+]
+
+
 class PortalSection(models.TextChoices):
     """
     The admin portal's sections — one per link in its sidebar (docs/SCREEN_INVENTORY.md).
@@ -55,6 +73,11 @@ class PortalSection(models.TextChoices):
     DASHBOARD = "dashboard", "Dashboard"
     UPLOADS = "uploads", "SAP upload"
     AI_EVENTS = "ai-events", "AI events"
+    # The fraud-monitoring desk: who reviews flagged proof photos (duplicates, suspicious captures)
+    # and records a verdict. Its own grant rather than a corner of AI events, because deciding that
+    # a Mait's evidence is suspect is a different and more sensitive job than reading inseminations —
+    # and the verdict can feed a decision about that Mait's pay.
+    VERIFICATION = "verification", "AI verification"
     MAITS = "maits", "Maits"
     MPPS = "mpps", "MPPs"
     ASSIGNMENTS = "assignments", "Assignment"
@@ -148,6 +171,15 @@ class User(AbstractBaseUser, PermissionsMixin, TimeStampedModel):
         help_text=(
             "Which admin-portal sections this account may open. Applies to Admins only — a "
             "Super Admin reaches everything and a Mait has no portal."
+        ),
+    )
+    app_sections = models.JSONField(
+        null=True,
+        blank=True,
+        default=None,
+        help_text=(
+            "Which mobile-app sections this field account sees (a Mait's tabs, a zonal "
+            "manager's). Null means every section — the default for every existing account."
         ),
     )
     zones = models.ManyToManyField(
@@ -280,6 +312,24 @@ class User(AbstractBaseUser, PermissionsMixin, TimeStampedModel):
     def zone_names(self) -> list[str]:
         """What the scope is called, for the line on screen that says so."""
         return list(self.zones.filter(is_active=True).values_list("name", flat=True))
+
+    @property
+    def app_section_catalogue(self) -> list[tuple[str, str]]:
+        """The app sections that exist for this kind of account (empty when it has no app)."""
+        if self.role == Role.MAIT:
+            return MAIT_APP_SECTIONS
+        if self.role in (Role.ADMIN, Role.NORMAL_USER) and self.zones.exists():
+            return ZONAL_APP_SECTIONS
+        return []
+
+    @property
+    def allowed_app_sections(self) -> list[str]:
+        """The app sections switched on — every one of them while nothing has been chosen."""
+        keys = [key for key, _label in self.app_section_catalogue]
+        if self.app_sections is None:
+            return keys
+        held = set(self.app_sections)
+        return [key for key in keys if key in held]
 
     def can_view_section(self, *sections: str) -> bool:
         """

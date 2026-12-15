@@ -47,6 +47,7 @@ from apps.animals.serializers import BreedConfigSerializer
 from apps.core.permissions import IsMait
 
 from .models import MPP, Member, NonMember
+from .procurement import ai_deducted_by_member
 from .procurement import serializer_context as procurement_serializer_context
 from .serializers import MemberDetailSerializer, MPPListSerializer, NonMemberDetailSerializer
 
@@ -71,6 +72,7 @@ class OfflineMemberSerializer(MemberDetailSerializer):
             # Carried into the pack so the picker pill, the milk panel and the code-eligibility
             # gate all work with no signal, from the phone's own copy.
             "procurement_eligible",
+            "procurement_eligible_sexed",
             "procurement",
             "animals",
         ]
@@ -212,14 +214,27 @@ class OfflinePackMppView(APIView):
             members = members.filter(changed | Q(procurements__updated_at__gt=since)).distinct()
             non_members = non_members.filter(changed).distinct()
 
-        context = {"request": request, **procurement_serializer_context()}
+        # Materialised once so the AI-already-taken map (netted off each member's cycle credit)
+        # is built from the very rows the serializer renders — a handful of queries for the pack,
+        # not one per member.
+        member_list = list(
+            members.prefetch_related(animals_with_history()).order_by("member_name")
+        )
+        ai_deducted_map = ai_deducted_by_member(
+            {member.id: list(member.procurements.all()) for member in member_list}
+        )
+        context = {
+            "request": request,
+            "ai_deducted_map": ai_deducted_map,
+            **procurement_serializer_context(),
+        }
         return Response(
             {
                 "server_time": now.isoformat(),
                 "mpp_code": mpp.mpp_code,
                 "full": since is None,
                 "members": OfflineMemberSerializer(
-                    members.prefetch_related(animals_with_history()).order_by("member_name"),
+                    member_list,
                     many=True,
                     context=context,
                 ).data,

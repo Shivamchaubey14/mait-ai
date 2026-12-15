@@ -15,7 +15,8 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from django.conf import settings
-from django.db.models import Count, Q, Sum
+from django.core.cache import cache
+from django.db.models import Count, Max, Q, Sum
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework.decorators import api_view, permission_classes
@@ -38,6 +39,7 @@ from .exception_details import (
     overdue_checks,
     pending_payments,
     stale_indents,
+    unsettled_ai_ledgers,
 )
 from .models import AGGREGATE_LOOKBACK_DAYS, DailyAIAggregate, PlatformMilestone
 from .otp_failures import WINDOW_DAYS as OTP_WINDOW_DAYS
@@ -90,7 +92,10 @@ def _completed_between(start, end=None, scope=None):
         "AI events today, this week, this month and lifetime, the all-time highs, and the "
         "exception queues (SRS §6.7.1, §6.7.2, §6.7.6) and conception rate (§9.11).\n\n"
         "The month comparison is against the *same day* last month, not the whole of it — a "
-        "month-to-date total against a completed month always looks like a collapse."
+        "month-to-date total against a completed month always looks like a collapse.\n\n"
+        "The unsettled-AI (carry-forward) panel is NOT here — it is a seconds-long computation "
+        "and lived on its own endpoint (`/dashboard/carry-forward/`) so the headline tiles and "
+        "chart render instantly rather than waiting on it."
     ),
     responses={200: dict},
 )
@@ -161,8 +166,97 @@ def summary(request):
             # holding one row per insemination, and it is the number this platform is
             # ultimately judged on — worth the read (docs/API_CONTRACT.md §9.11).
             "pregnancy": _pregnancy(request),
+            # The unsettled-AI (carry-forward) panel is deliberately NOT here. It rebuilds every
+            # member's balance ledger from ~44k procurement rows — seconds, not milliseconds —
+            # and bundling it made the fast headline tiles wait on it. It has its own endpoint
+            # (`carry_forward` below), which the dashboard loads in parallel, so the numbers land
+            # instantly and the panel fills in a beat later.
         }
     )
+
+
+# The carry-forward panel rebuilds every member's balance ledger from ~44k procurement rows, so
+# it is the one part of the dashboard that costs seconds rather than milliseconds. It used to live
+# in `summary`, which made the fast headline tiles and chart wait on it; it now has its own
+# endpoint the dashboard loads in parallel, so the numbers land instantly. It is also cached: the
+# figure only moves when AI events, procurement or final payments are uploaded, it is global
+# (unscoped) so one Redis entry serves everyone, and a short TTL keeps the panel's own load fast
+# across the dashboard's ~30s beat and every open dashboard.
+_CARRY_FORWARD_CACHE_KEY = "dashboard:carry_forward:v1"
+_CARRY_FORWARD_TTL_SECONDS = 180
+
+
+@extend_schema(
+    tags=["dashboard"],
+    summary="Unsettled-AI (carry-forward) panel",
+    description=(
+        "Members whose milk has not yet covered their AI charge — the count, the total owed and "
+        "the heaviest as sample lines. On its own endpoint rather than in `/dashboard/summary/` "
+        "because it is a seconds-long computation and must not hold up the headline tiles. It is "
+        "informational (a carry-forward is normal operation, not a fault), so it is kept out of "
+        "the red \"needs attention\" exception badge. Global, not scoped."
+    ),
+    responses={200: dict},
+)
+@api_view(["GET"])
+@permission_classes([IsAdmin, in_section(PortalSection.DASHBOARD, PortalSection.EXCEPTIONS)])
+def carry_forward(request):
+    return Response({"carry_forward": _carry_forward()})
+
+
+def _carry_forward() -> dict:
+    """Cached wrapper over ``_carry_forward_compute`` — see the note above."""
+    cached = cache.get(_CARRY_FORWARD_CACHE_KEY)
+    if cached is not None:
+        return cached
+    result = _carry_forward_compute()
+    cache.set(_CARRY_FORWARD_CACHE_KEY, result, _CARRY_FORWARD_TTL_SECONDS)
+    return result
+
+
+def _carry_forward_compute() -> dict:
+    """The unsettled-AI panel: who is carrying an unrecovered AI balance, and how much in all.
+
+    The count, the total owed and the three heaviest as sample lines, read from the one ledger
+    `exception_details.unsettled_ai_ledgers` defines — so this panel, the dialog behind it and
+    the SUGAM carry-forward rows can never disagree about who still owes.
+
+    Not scoped, like the exception queues beside it: a balance is somebody's to settle whoever
+    is looking, and the scope line under the title already says which figures were narrowed.
+    """
+    from apps.masterdata.models import Member
+    from apps.masterdata.procurement import outstanding_balance
+
+    ledgers = unsettled_ai_ledgers()
+    balances = {mid: outstanding_balance(led) for mid, led in ledgers.items()}
+    total = sum(balances.values(), Decimal("0"))
+    top = sorted(balances.items(), key=lambda item: item[1], reverse=True)[:MAX_EXCEPTION_ROWS]
+    members = {
+        m.id: m
+        for m in Member.objects.filter(id__in=[mid for mid, _ in top]).select_related("mpp")
+    }
+
+    rows = []
+    for member_id, balance in top:
+        member = members.get(member_id)
+        if member is None:
+            continue
+        rows.append(
+            {
+                "label": f"{member.member_name} · ₹{balance:,.0f}",
+                "meta": f"{member.member_code} · {member.mpp.mpp_name}",
+                # Not a fault — informational. Anything but "error" renders as plain muted
+                # meta on the card rather than the red the real queues use.
+                "severity": "info",
+            }
+        )
+
+    return {
+        "count": len(ledgers),
+        "total": str(total),
+        "rows": rows,
+        "more": max(0, len(ledgers) - len(rows)),
+    }
 
 
 def _pregnancy(request) -> dict:
@@ -406,9 +500,17 @@ def trends(request):
     # It costs the tail, not the window: settled days stay on the aggregate, which is what it
     # is for, and the tail is bounded by the job's own look-back rather than by this view's.
     # `summary` bounds its own counts the same way against the same §7 target.
-    live_from = max(start, end - timedelta(days=AGGREGATE_LOOKBACK_DAYS))
-
-    settled = DailyAIAggregate.objects.filter(date__gte=start, date__lt=live_from)
+    #
+    # ...but only where the aggregate has actually run. The hourly job can fall a long way
+    # behind — on a deployment where it runs by hand it is whatever the last rebuild left — and
+    # then every day between the aggregate's newest row and the two-day tail has no slice at all
+    # and would read as zero: the chart drawn flat across days that were in fact busy (the
+    # reported symptom — Oct's data present, early November a dead flat line to a live spike at
+    # the end). So the live read also reaches back to the day after the newest aggregated row
+    # whenever that is earlier than the standard tail. The aggregate stays authoritative for the
+    # days it has — a settled day survives its events being purged — and the hole a stalled job
+    # leaves is counted live rather than shown as zero.
+    settled = DailyAIAggregate.objects.filter(date__gte=start, date__lte=end)
     if district:
         settled = settled.filter(district_code=district)
     if scope is not None:
@@ -416,6 +518,17 @@ def trends(request):
         # the dashboard that touches every settled day in the window.
         settled = settled.filter(plant_code__in=scope)
 
+    # The newest aggregated day this window can trust. None when the aggregate has nothing for
+    # this scope — then the whole window is read live, which is the right answer for a database
+    # whose aggregate job has never run.
+    agg_max = settled.aggregate(m=Max("date"))["m"]
+    standard_tail = max(start, end - timedelta(days=AGGREGATE_LOOKBACK_DAYS))
+    if agg_max is None:
+        live_from = start
+    else:
+        live_from = max(start, min(standard_tail, agg_max + timedelta(days=1)))
+
+    settled = settled.filter(date__lt=live_from)
     by_day = {
         row["date"]: row["total"] for row in settled.values("date").annotate(total=Sum("ai_count"))
     }
@@ -471,6 +584,81 @@ def trends(request):
             "days": days,
             "district_code": district,
             "results": results,
+            "scope": scope_note(request),
+        }
+    )
+
+
+#: The most GPS points one geo read returns. A map of where the work happened is a shape, not a
+#: register — past a few thousand marks the belt is already drawn and the rest is weight on the
+#: wire and the browser. The newest points are kept, so the map always shows the current picture.
+MAX_GEO_POINTS = 6000
+#: How far back the geo map reaches by default, and the furthest it will. Wider than the trend
+#: chart because a belt is a season's shape, not a fortnight's.
+GEO_DEFAULT_DAYS = 120
+MAX_GEO_DAYS = 365
+
+
+@extend_schema(
+    tags=["dashboard"],
+    summary="Where AI was made — GPS points for the map",
+    description=(
+        "The location of each completed insemination that carries one, for the dashboard's "
+        "Uttar Pradesh map (SRS §6.7). The portal shades each district by how many points fall "
+        "in it and overlays the points themselves, so the belts where the work is happening "
+        "read at a glance.\n\n"
+        "Points only — the district tally is computed in the browser against the bundled UP "
+        "district outlines, from the same points the overlay draws, so the shading and the dots "
+        "can never disagree. The newest `MAX_GEO_POINTS` in the window are returned; a capture "
+        "with no GPS (a photo taken with location off) simply is not on the map."
+    ),
+    parameters=[
+        OpenApiParameter("days", description=f"Window, up to {MAX_GEO_DAYS}. Default {GEO_DEFAULT_DAYS}.", type=int),
+    ],
+    responses={200: dict},
+)
+@api_view(["GET"])
+@permission_classes([IsAdmin, in_section(PortalSection.DASHBOARD)])
+def ai_geo(request):
+    try:
+        days = min(MAX_GEO_DAYS, max(1, int(request.query_params.get("days", GEO_DEFAULT_DAYS))))
+    except (TypeError, ValueError):
+        days = GEO_DEFAULT_DAYS
+
+    end = timezone.localdate()
+    start = end - timedelta(days=days - 1)
+    scope = scope_of(request)
+
+    # Completed events that carry a pin. `gps_lat=0` is the "no fix" sentinel some handsets write
+    # instead of null, so it is excluded alongside the nulls — a cluster of events pinned to the
+    # Atlantic off Africa (0,0) is not a belt. Bounded by instants, never `completed_at__date`,
+    # which is a CONVERT_TZ that returns nothing on a MySQL without timezone tables.
+    qs = (
+        AIEvent.objects.filter(
+            status=AIEvent.Status.COMPLETED,
+            completed_at__gte=start_of_day(start),
+            completed_at__lt=end_of_day(end),
+            gps_lat__isnull=False,
+            gps_lng__isnull=False,
+        )
+        .exclude(gps_lat=0, gps_lng=0)
+    )
+    if scope is not None:
+        qs = qs.filter(mpp__plant_code__in=scope)
+
+    # Newest first, capped: the map is a shape, and the current shape is what the newest points
+    # draw. Rounded to ~11 m — finer than a map of a state can show, and enough to keep two yards
+    # in one village apart — which also collapses repeat visits to one pin on the wire.
+    rows = qs.order_by("-completed_at").values_list("gps_lat", "gps_lng")[:MAX_GEO_POINTS]
+    points = [[round(float(lat), 4), round(float(lng), 4)] for lat, lng in rows]
+
+    return Response(
+        {
+            "days": days,
+            "count": len(points),
+            "capped": len(points) >= MAX_GEO_POINTS,
+            # [lat, lng] pairs, the order Leaflet takes them in.
+            "points": points,
             "scope": scope_note(request),
         }
     )

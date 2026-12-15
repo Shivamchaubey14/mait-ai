@@ -50,6 +50,10 @@ logger = logging.getLogger(__name__)
 #: What one row did, so the run can report inserts and no-ops apart from failures.
 CREATED = "created"
 SKIPPED = "skipped"
+#: A row that matched an existing record but carried a changed value in one of the few fields
+#: a handler reconciles on re-upload (today: an MPP's Active flag). It is a write, so it counts
+#: as a success, not a skip.
+UPDATED = "updated"
 
 CHUNK_SIZE = 1000
 # Rows between progress writes. Smaller than a chunk on purpose: the chunk size is a
@@ -338,7 +342,9 @@ def _commit_batch(batch, handler, errors, context: ImportContext) -> tuple[int, 
 
     A row whose record is already on file is neither a success nor a failure — it is a row the
     upload deliberately did nothing with, and counting it either way would misreport the run.
-    A re-upload of an unchanged master is 105,000 skips, no errors, and nothing written.
+    A re-upload of an unchanged master is 105,000 skips, no errors, and nothing written. A row
+    that reconciled a field on an existing record (an MPP's Active flag) did write, so it counts
+    as a success, not a skip.
     """
     ok = skipped = bad = 0
     for item in batch:
@@ -487,9 +493,11 @@ def _decimal(value) -> Decimal:
 # --------------------------------------------------------------------------------------
 
 
-def _insert_or_skip(model, key_field: str, key: str, context: ImportContext, **fields) -> str:
+def _insert_or_skip(
+    model, key_field: str, key: str, context: ImportContext, *, reconcile=None, **fields
+) -> str:
     """
-    Create the record, or leave the existing one exactly as it is.
+    Create the record, or leave the existing one as it is bar the reconciled fields.
 
     **A master upload inserts. It never overwrites.** SAP is where a record is born, not the
     authority on it forever afterwards: by the time a master is re-uploaded the office has
@@ -499,6 +507,11 @@ def _insert_or_skip(model, key_field: str, key: str, context: ImportContext, **f
     cleanly. Re-uploading a master is now additive, so it is safe to do at any time, including
     in the middle of a working day.
 
+    ``reconcile`` is the one controlled exception: a dict of fields a caller wants brought
+    into line with the file even on an existing record (today, an MPP's ``is_active`` flag —
+    see ``_insert_mpp_and_sahayak``). Only those fields are touched; everything else the office
+    may have fixed on a screen is still left alone. See ``_reconcile_fields``.
+
     The in-memory check answers almost every row. The ``IntegrityError`` behind it is the one
     that cannot race: the key set is a snapshot taken when the run began, and a record created
     by somebody else since — an admin activating a Mait, a second import — is caught by the
@@ -506,15 +519,43 @@ def _insert_or_skip(model, key_field: str, key: str, context: ImportContext, **f
     transaction it ran in and the caller has more rows to commit.
     """
     if key in context.on_record:
-        return SKIPPED
+        return _reconcile_fields(model, key_field, key, reconcile)
     try:
         with transaction.atomic():
             model.objects.create(**{key_field: key}, **fields)
     except IntegrityError:
         context.on_record.add(key)
-        return SKIPPED
+        return _reconcile_fields(model, key_field, key, reconcile)
     context.on_record.add(key)
     return CREATED
+
+
+def _reconcile_fields(model, key_field: str, key: str, reconcile) -> str:
+    """
+    Bring an existing record's named fields into line with the file, and nothing else.
+
+    This is the single, deliberate crack in the insert-only rule (see ``_insert_or_skip``). It
+    exists because the office re-runs the MPP master for exactly one reason — a collection
+    point's Active flag changed in SAP — and skipping the row outright left that change with
+    nowhere to land. The row is locked and re-read before the write so a screen edit made since
+    the run began is not clobbered, and nothing is written unless a value actually differs.
+
+    Only a file that passes a ``reconcile`` set pays for the lock: the MPP master, ~3,110 rows.
+    The 105,000-row Member master passes none, so deciding to skip it still costs no query and
+    takes no lock — the property the insert-only design was built around.
+    """
+    if not reconcile:
+        return SKIPPED
+    obj = model.objects.select_for_update().filter(**{key_field: key}).first()
+    if obj is None:  # deleted between the snapshot and now; nothing to reconcile
+        return SKIPPED
+    changed = [name for name, value in reconcile.items() if getattr(obj, name) != value]
+    if not changed:
+        return SKIPPED
+    for name in changed:
+        setattr(obj, name, reconcile[name])
+    obj.save(update_fields=changed)
+    return UPDATED
 
 
 def _insert_mpp_and_sahayak(row: dict, context: ImportContext) -> str:
@@ -537,11 +578,20 @@ def _insert_mpp_and_sahayak(row: dict, context: ImportContext) -> str:
     if not mpp_code:
         raise ValueError("MPP Code is blank.")
 
+    # The office re-runs this master for one reason: a point's Active flag changed in SAP (an
+    # `X` added or cleared). That column — and only that column — is reconciled onto an MPP
+    # already on file. It is reconciled only when the file actually carries an Active column,
+    # so a sheet that happens to omit it can never read as "all blank" and deactivate the lot.
+    reconcile = None
+    if any(alias in row for alias in cols.MPP["is_active"]):
+        reconcile = {"is_active": _is_active(cols.pick(row, *cols.MPP["is_active"]))}
+
     return _insert_or_skip(
         MPP,
         "mpp_code",
         mpp_code,
         context,
+        reconcile=reconcile,
         **{
             "plant_code": _clean(cols.pick(row, *cols.MPP["plant_code"])),
             "plant_name": _clean(cols.pick(row, *cols.MPP["plant_name"])),
@@ -767,6 +817,26 @@ def _apply_assignment(row: dict, context: ImportContext) -> str:
 PROCUREMENT_BATCH = 1000
 
 
+def _period_from_key(value) -> tuple:
+    """Pull ``(from_date, to_date)`` out of the SAP procurement ``Key``.
+
+    The raw ZRPAYTM export has no date columns of its own — it packs the window and the plant
+    into one key, ``YYYYMMDD`` (from) + ``YYYYMMDD`` (to) + plant code
+    (e.g. ``20261021`` ``20261031`` ``2021``). This reads the two dates off the front of it, and
+    is only consulted when the sheet carries no from/to columns. ``(None, None)`` for a missing
+    or malformed key, so the row is reported rather than dated by guesswork.
+    """
+    key = _clean(value)
+    if len(key) < 16 or not key[:16].isdigit():
+        return None, None
+    try:
+        start = dt.datetime.strptime(key[:8], "%Y%m%d").date()
+        end = dt.datetime.strptime(key[8:16], "%Y%m%d").date()
+    except ValueError:
+        return None, None
+    return start, end
+
+
 def _import_procurement_fast(upload: DataUploadLog, workbook, context: ImportContext) -> dict:
     """
     Import the MemberWiseProcurementReport — a member's milk per window — the fast way.
@@ -803,9 +873,12 @@ def _import_procurement_fast(upload: DataUploadLog, workbook, context: ImportCon
 
     now = timezone.now()
     update_fields = [
-        "mpp_code", "bmc_name", "form_no", "qty", "avg_fat", "avg_snf", "amount",
-        "no_of_pouring_days", "no_of_pouring_shift", "source_upload", "updated_at",
+        "mpp_code", "bmc_name", "form_no", "qty", "avg_fat", "avg_snf", "amount", "net_value",
+        "no_of_pouring_days", "no_of_pouring_shift", "is_final", "source_upload", "updated_at",
     ]
+    # A ZRPAYTM upload settles the cycle: its rows are final and drop out of current eligibility.
+    # Re-sending the daily sheet for a settled window clears the flag back — the last upload wins.
+    is_final = bool(upload.is_final_payment)
 
     # Keyed by (member_id, from, to) so a window repeated in the file keeps the last, and a
     # batch never carries the same unique key twice (which the bulk statement cannot).
@@ -834,6 +907,12 @@ def _import_procurement_fast(upload: DataUploadLog, workbook, context: ImportCon
         code = _clean(cols.pick(row, *cols.PROCUREMENT["member_tr_code"]))
         from_date = _date_or_none(cols.pick(row, *cols.PROCUREMENT["from_date"]))
         to_date = _date_or_none(cols.pick(row, *cols.PROCUREMENT["to_date"]))
+        # The raw SAP sheet has no from/to columns — the window is in its Key. Fall back to it
+        # only for whichever date the sheet did not supply directly.
+        if from_date is None or to_date is None:
+            key_from, key_to = _period_from_key(cols.pick(row, *cols.PROCUREMENT["period_key"]))
+            from_date = from_date or key_from
+            to_date = to_date or key_to
         member_id = context.member_ids.get(code) if code else None
 
         if not code or from_date is None or to_date is None or member_id is None:
@@ -861,8 +940,10 @@ def _import_procurement_fast(upload: DataUploadLog, workbook, context: ImportCon
             avg_fat=_decimal(cols.pick(row, *cols.PROCUREMENT["avg_fat"])),
             avg_snf=_decimal(cols.pick(row, *cols.PROCUREMENT["avg_snf"])),
             amount=_decimal(cols.pick(row, *cols.PROCUREMENT["amount"])),
+            net_value=_decimal(cols.pick(row, *cols.PROCUREMENT["net_value"])),
             no_of_pouring_days=_int_or_none(cols.pick(row, *cols.PROCUREMENT["no_of_pouring_days"])) or 0,
             no_of_pouring_shift=_int_or_none(cols.pick(row, *cols.PROCUREMENT["no_of_pouring_shift"])) or 0,
+            is_final=is_final,
             source_upload_id=context.source_upload_id,
             created_at=now,
             updated_at=now,

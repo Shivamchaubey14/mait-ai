@@ -61,7 +61,7 @@ class TestAdding:
         assert breed.name_hi == "मुर्रा"
         assert breed.rate == Decimal("250.00")
 
-    def test_the_same_breed_can_exist_for_both_animals(self, admin_client):
+    def test_one_code_cannot_be_shared_across_animals(self, admin_client):
         admin_client.post(
             f"{BASE}/", {"code": "GIR", "name": "Gir", "animal_type": "COW"}, format="json"
         )
@@ -70,8 +70,10 @@ class TestAdding:
             f"{BASE}/", {"code": "GIR", "name": "Gir", "animal_type": "BUFF"}, format="json"
         )
 
-        # The key is the pair, not the code — the same word can name a cow and a buffalo.
-        assert response.status_code == 201, response.json()
+        # The code is the identity straws, indents and stock key on, and none of them record
+        # the animal type — so a cow and a buffalo sharing one code pools their stock and makes
+        # every lookup ambiguous (GIR vs MURRAH sexed semen, once). The code must be unique.
+        assert response.status_code == 400, response.json()
 
     def test_a_duplicate_for_one_animal_is_refused(self, admin_client):
         BreedConfig.objects.create(code="GIR", name="Gir", animal_type="COW")
@@ -108,6 +110,28 @@ class TestEditing:
         # Straws, animals and indents all reference the pair. Re-keying would orphan them.
         breed.refresh_from_db()
         assert (breed.code, breed.animal_type) == ("HF", "COW")
+
+    def test_sex_sorted_is_set_on_add_and_reaches_the_app(self, admin_client):
+        response = admin_client.post(
+            f"{BASE}/",
+            {"code": "GIR_SEXED", "name": "Gir sexed", "animal_type": "COW", "is_sex_sorted": True},
+            format="json",
+        )
+
+        assert response.status_code == 201, response.json()
+        assert BreedConfig.objects.get(code="GIR_SEXED").is_sex_sorted is True
+        # The flag a Mait's picker tags the row from comes straight off the breed list.
+        listed = admin_client.get("/api/v1/config/breeds/").json()
+        row = next(item for item in listed if item["code"] == "GIR_SEXED")
+        assert row["is_sex_sorted"] is True
+
+    def test_sex_sorted_can_be_toggled_on_an_existing_breed(self, admin_client):
+        breed = BreedConfig.objects.create(code="HF", name="HF", animal_type="COW")
+
+        admin_client.patch(f"{BASE}/{breed.id}/", {"is_sex_sorted": True}, format="json")
+
+        breed.refresh_from_db()
+        assert breed.is_sex_sorted is True
 
     def test_retiring_takes_it_off_the_app(self, admin_client):
         breed = BreedConfig.objects.create(code="OLD", name="Old breed", animal_type="COW")

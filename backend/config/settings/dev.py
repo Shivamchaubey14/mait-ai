@@ -59,6 +59,7 @@ DEV_FIXED_OTP_CODE = env("DEV_FIXED_OTP_CODE", default="123456")
 REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"] = {
     **REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"],
     "otp_send": env("DEV_OTP_SEND_RATE", default="100/hour"),
+    "mobile_check": env("DEV_MOBILE_CHECK_RATE", default="300/hour"),
     "otp_verify": env("DEV_OTP_VERIFY_RATE", default="200/hour"),
     "super_otp_request": env("DEV_SUPER_OTP_REQUEST_RATE", default="100/hour"),
     "login": env("DEV_LOGIN_RATE", default="500/hour"),

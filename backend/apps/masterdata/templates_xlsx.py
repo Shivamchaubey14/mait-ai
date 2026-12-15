@@ -23,7 +23,12 @@ from .models import MPP
 # "Mait", not "Sahayak". The MPP master has a Sahayak column too, and it means the person who
 # staffs the collection point — a different job from the AI technician who covers it. Naming
 # both the same is what put 3,110 villagers in the Mait roster.
+# Plant first: the chilling centre (BMC/MCC) the MPP pours into, so the sheet reads
+# plant → collection point → who covers it. It is informational on the round trip — the
+# importer matches an MPP by its code and reads the column by name, so an extra leading column
+# is ignored on the way back (see ``columns.ASSIGNMENT``).
 HEADERS = [
+    ("Plant Name", 24),
     ("MPP Code", 14),
     ("MPP Name", 30),
     ("District", 12),
@@ -31,6 +36,11 @@ HEADERS = [
     ("Mait Name", 26),
     ("Mobile No", 14),
 ]
+
+# Columns whose values are codes, not numbers: Excel would drop the leading zero on "001302"
+# and the file would come back naming an MPP that does not exist. 1-based, matching HEADERS:
+# MPP Code (2), Mait Vendor (5), Mobile No (7).
+_TEXT_COLUMNS = (2, 5, 7)
 
 # The portal's ink and green, so the file looks like it came from the same product.
 HEADER_FILL = PatternFill("solid", fgColor="253D4E")
@@ -60,6 +70,7 @@ def build_assignment_workbook() -> Workbook:
     line = 2
     for mpp in [*unassigned, *assigned]:
         values = [
+            mpp.plant_name,
             mpp.mpp_code,
             mpp.mpp_name,
             mpp.district_code,
@@ -69,9 +80,7 @@ def build_assignment_workbook() -> Workbook:
         ]
         for index, value in enumerate(values, start=1):
             cell = sheet.cell(row=line, column=index, value=value)
-            # Codes are text. Left as numbers, Excel drops the leading zero on "001302" and
-            # the file comes back naming an MPP that does not exist.
-            if index in (1, 4, 6):
+            if index in _TEXT_COLUMNS:
                 cell.number_format = "@"
             if mpp.mait_id is None:
                 cell.fill = BLANK_FILL

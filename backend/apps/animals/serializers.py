@@ -32,6 +32,7 @@ class BreedConfigSerializer(serializers.ModelSerializer):
             "rate",
             "non_member_rate",
             "display_order",
+            "is_sex_sorted",
         ]
         read_only_fields = fields
 
@@ -57,17 +58,21 @@ class BreedConfigWriteSerializer(serializers.ModelSerializer):
             "non_member_rate",
             "display_order",
             "is_active",
+            "is_sex_sorted",
         ]
 
     def validate(self, attrs):
         code = (attrs.get("code") or "").strip().upper()
-        animal_type = attrs.get("animal_type")
         if self.instance is None:
             if not code:
                 raise serializers.ValidationError({"code": "A code is required."})
-            if BreedConfig.objects.filter(code=code, animal_type=animal_type).exists():
+            # Globally unique, not per animal type: straws, indents and stock all key on the
+            # bare code and never record the animal type, so a cow breed and a buffalo breed
+            # sharing one code pools their stock and makes every lookup ambiguous. See the
+            # ``uniq_breed_code`` constraint and migration 0009.
+            if BreedConfig.objects.filter(code=code).exists():
                 raise serializers.ValidationError(
-                    {"code": "This breed is already listed for that animal type."}
+                    {"code": "This code is already used by another breed. Codes must be unique."}
                 )
             attrs["code"] = code
         return attrs

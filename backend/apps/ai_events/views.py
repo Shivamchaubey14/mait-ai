@@ -8,6 +8,8 @@ one place to read — and one place to get it wrong.
 
 from __future__ import annotations
 
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+
 import django_filters
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
@@ -22,6 +24,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from apps.accounts.models import PortalSection, Role
+from apps.core.dispatch import run_in_background
 from apps.core.exceptions import DomainError, InvalidStateTransition, PaymentNotVerified
 from apps.core.idempotency import idempotent
 from apps.core.models import AuditLog
@@ -54,12 +57,39 @@ from .services import (
     start_ai_event,
 )
 from .storage import store_photo_with_meta
-
+from .tasks import verify_ai_event_evidence
 
 # The strings a multipart client sends for "no coordinate". A JSON null cannot ride in a
 # multipart field, so the handset's offline queue historically put the literal "null" on the
 # wire; older callers may also send an empty value. All mean "no GPS fix".
 _NULLISH_GPS = {"", "null", "undefined", "nan", "none"}
+
+# The precision the proof photo's coordinate is stored at (``AIEventPhotoSerializer`` — a
+# DecimalField of 10 digits, 7 after the point). Seven places is about a centimetre on the
+# ground; nothing a handset or a camera measures is honest past it.
+_GPS_QUANTUM = Decimal("0.0000001")
+
+
+def _round_gps(value):
+    """
+    Round an over-precise coordinate down to the seven decimal places the field stores.
+
+    A photo chosen from the gallery is pinned from its EXIF, and the app works that pin out by
+    dividing the degrees/minutes/seconds rationals — which yields a full-precision double like
+    ``25.778447222222223`` that the handset sends as-is. The DecimalField does not round such a
+    value to fit; it refuses it outright (``max_digits``/``max_decimal_places``), so the whole
+    capture came back a bare "Validation failed" and every gallery-pinned insemination stranded
+    at ``straw_verified``. A live camera pin is short enough to pass, which is why only the
+    gallery route failed. Seven places is the limit and also all the precision there is, so an
+    over-long value is rounded into range rather than rejected.
+
+    Left untouched when it does not parse as a number: the serializer then raises the real,
+    specific error rather than this helper hiding it.
+    """
+    try:
+        return str(Decimal(str(value)).quantize(_GPS_QUANTUM, rounding=ROUND_HALF_UP))
+    except (InvalidOperation, ValueError, TypeError):
+        return value
 
 
 def _drop_nullish_gps(data):
@@ -89,6 +119,10 @@ def _drop_nullish_gps(data):
         value = cleaned.get(key)
         if value is None or (isinstance(value, str) and value.strip().lower() in _NULLISH_GPS):
             cleaned.pop(key, None)
+        else:
+            # A real coordinate: round an over-precise one (a gallery photo's EXIF pin) to the
+            # places the field keeps, so it is accepted rather than refused for its spare digits.
+            cleaned[key] = _round_gps(value)
     return cleaned
 
 
@@ -107,6 +141,13 @@ def search_events(queryset, term: str):
     so "228" jumps to event 228 rather than only dragging in every straw and phone number that
     happens to contain 228.
 
+    **Each word is matched on its own, and all of them must land (AND across words, OR across
+    fields).** "sadhu saran" finds the member whose name holds both — "SADHU KUMAR SARAN", or a
+    name that stores the words in the other order — not only a name carrying the two as one
+    contiguous run. A single `icontains` on the whole phrase matched exactly the stretch that was
+    typed, so the box stayed empty until the operator pasted a name back verbatim; splitting on
+    whitespace is what makes it find the row the way a person expects of a search.
+
     Shared with the CSV export rather than reimplemented there: a report is defined by the
     filters that produced it, and an export that quietly ignored the search would hand back a
     file disagreeing with the screen it was taken from.
@@ -114,23 +155,26 @@ def search_events(queryset, term: str):
     term = (term or "").strip()
     if not term:
         return queryset
-    conditions = (
-        Q(straw_unique_no__icontains=term)
-        | Q(member__member_name__icontains=term)
-        | Q(member__member_code__icontains=term)
-        # Her SAP vendor code, which outlives the member code: a member who moves to another MPP
-        # is given a new code there and keeps the vendor. Searching it brings back her events
-        # under the old code and the new one together — her whole history in one list.
-        | Q(member__sap_vendor_code__icontains=term)
-        | Q(member__mobile_no__icontains=term)
-        | Q(non_member__name__icontains=term)
-        | Q(non_member__mobile_no__icontains=term)
-        | Q(mpp__mpp_code__icontains=term)
-        | Q(mait__name__icontains=term)
-        # A Mait's own code off the roster, so "show me SAH-0421's events this week" is one box
-        # and a date range — the same name-or-code search the roster screen offers.
-        | Q(mait__sahayak_vendor_code__icontains=term)
-    )
+
+    def match(word):
+        return (
+            Q(straw_unique_no__icontains=word)
+            | Q(member__member_name__icontains=word)
+            | Q(member__member_code__icontains=word)
+            # Her SAP vendor code, which outlives the member code: a member who moves to another
+            # MPP is given a new code there and keeps the vendor. Searching it brings back her
+            # events under the old code and the new one together — her whole history in one list.
+            | Q(member__sap_vendor_code__icontains=word)
+            | Q(member__mobile_no__icontains=word)
+            | Q(non_member__name__icontains=word)
+            | Q(non_member__mobile_no__icontains=word)
+            | Q(mpp__mpp_code__icontains=word)
+            | Q(mait__name__icontains=word)
+            # A Mait's own code off the roster, so "show me SAH-0421's events this week" is one box
+            # and a date range — the same name-or-code search the roster screen offers.
+            | Q(mait__sahayak_vendor_code__icontains=word)
+        )
+
     # Up to the signed 64-bit ceiling a BIGINT primary key can hold; a longer run of digits is a
     # straw or a phone number, never an event id, so it stays a plain contains-search.
     if term.isdigit() and int(term) <= 9223372036854775807:
@@ -140,7 +184,7 @@ def search_events(queryset, term: str):
         # order for the rest.
         event_id = int(term)
         return (
-            queryset.filter(conditions | Q(pk=event_id))
+            queryset.filter(match(term) | Q(pk=event_id))
             .annotate(
                 _event_match=Case(
                     When(pk=event_id, then=Value(0)),
@@ -150,7 +194,14 @@ def search_events(queryset, term: str):
             )
             .order_by("_event_match", "-created_at")
         )
-    return queryset.filter(conditions)
+
+    # Every word narrows the set further. member/non_member/mpp/mait are to-one from an event, so
+    # chaining `.filter()` per word ANDs them against the same joined row (no multi-valued-join
+    # surprises) — the row has to satisfy every word, each in some field.
+    filtered = queryset
+    for word in term.split():
+        filtered = filtered.filter(match(word))
+    return filtered
 
 
 class AIEventFilter(django_filters.FilterSet):
@@ -348,11 +399,22 @@ class AIEventViewSet(
         return context
 
     def get_serializer(self, *args, **kwargs):
-        # A page of events reads every member's other codes in one query, not one per row.
+        # A page of events reads every member's other codes — and the AI each has drawn against
+        # this cycle's milk — in a handful of queries, not one per row.
         if kwargs.get("many") and args and self.action == "list":
+            from apps.masterdata.procurement import ai_deducted_by_member
+
+            events = list(args[0])
+            args = (events, *args[1:])
+            periods_by_member = {
+                event.member_id: list(event.member.procurements.all())
+                for event in events
+                if event.member_id
+            }
             kwargs["context"] = {
                 **self.get_serializer_context(),
-                "other_codes": other_codes_by_vendor(list(args[0])),
+                "other_codes": other_codes_by_vendor(events),
+                "ai_deducted_map": ai_deducted_by_member(periods_by_member),
             }
         return super().get_serializer(*args, **kwargs)
 
@@ -405,6 +467,26 @@ class AIEventViewSet(
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
+
+        # The eligibility gate, enforced at the point an insemination is *started* — not only at
+        # the code-request step. A member is sent a code only once her milk covers the AI charge
+        # the dairy will deduct, and the same rule must stop the capture itself: an ineligible
+        # member's AI must never be recorded, however it was begun (a no-signal capture, a client
+        # that skipped the code step, or a second AI this cycle whose balance the first one spent).
+        # Netted against this cycle's milk after the share EMI and the AI already drawn, so a
+        # member with ₹150 who has already taken one ₹100 code has ₹50 left and is refused the
+        # next (`masterdata.procurement`). Only members are gated; a non-member pays cash on the
+        # spot. A plain 409 so the offline queue treats it as terminal and stops retrying rather
+        # than looping on an insemination that will never be accepted.
+        if data["owner_type"] == AIEvent.OwnerType.MEMBER:
+            from apps.masterdata.procurement import code_block_reason
+
+            blocked = code_block_reason(data["owner"])
+            if blocked:
+                return Response(
+                    {"detail": blocked, "code": "not-eligible"},
+                    status=status.HTTP_409_CONFLICT,
+                )
 
         event = start_ai_event(
             mait=mait,
@@ -490,6 +572,8 @@ class AIEventViewSet(
             photo_url=stored.url,
             thumbnail_url=stored.thumbnail_url,
             checksum=stored.checksum,
+            ahash=stored.ahash,
+            dhash=stored.dhash,
             gps_lat=data.get("gps_lat"),
             gps_lng=data.get("gps_lng"),
             performed_at=data.get("performed_at"),
@@ -497,6 +581,10 @@ class AIEventViewSet(
             gps_source=data["gps_source"],
             actor=request.user,
         )
+        # Verify the evidence off the field user's path. attach_photo has committed by now
+        # (ATOMIC_REQUESTS is off and it runs its own transaction), so the worker reads a row that
+        # is already on disk. Idempotent, so a replayed capture that reaches here does no harm.
+        run_in_background(verify_ai_event_evidence, event.pk)
         return Response(AIEventSerializer(event).data)
 
     @extend_schema(
@@ -636,6 +724,8 @@ class AIEventViewSet(
                 photo_url=stored.url,
                 thumbnail_url=stored.thumbnail_url,
                 checksum=stored.checksum,
+                ahash=stored.ahash,
+                dhash=stored.dhash,
                 gps_lat=data.get("gps_lat"),
                 gps_lng=data.get("gps_lng"),
                 performed_at=data.get("performed_at"),
@@ -643,6 +733,10 @@ class AIEventViewSet(
                 gps_source=data["gps_source"],
                 actor=request.user,
             )
+            # Verify off-path, once the photo is committed. In the one-step finalize the photo and
+            # the completion share the request, so this is enqueued only when a photo was actually
+            # attached here (not on the replay branch, which skips the whole block).
+            run_in_background(verify_ai_event_evidence, event.pk)
 
         event = finalize_member_capture(event, amount=amount, actor=request.user)
 

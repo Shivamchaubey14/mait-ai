@@ -12,7 +12,7 @@ from django.conf import settings
 from django.core.cache import cache
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Count, Max, Q
-from django.http import Http404, HttpResponse
+from django.http import FileResponse, Http404, HttpResponse
 from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
@@ -35,12 +35,16 @@ from apps.payments.models import OTPLog
 from apps.payments.services import issue_otp, verify_otp
 
 from . import columns as cols
+from . import sap_order
+from . import sugam_compile
 from .exports import COLUMNS as export_columns
 from .exports import non_member_workbook_response, with_last_known_position
 from .identity import aadhaar_clash, mobile_clash
 from .member_mobile import MemberMobileChangeSerializer, change_member_mobile
 from .member_mobile import mobile_history as history_of_mobile
 from .models import MPP, DataUploadLog, Member, NonMember
+from .procurement import code_block_reason
+from .procurement import serializer_context as procurement_serializer_context
 from .serializers import (
     AdminNonMemberDetailSerializer,
     AdminNonMemberListSerializer,
@@ -60,8 +64,6 @@ from .serializers import (
 )
 from .snapshots import has_snapshot, latest_upload, snapshot_bytes
 from .storage import store_aadhaar_image
-from .procurement import code_block_reason
-from .procurement import serializer_context as procurement_serializer_context
 from .tasks import process_master_upload
 from .templates_xlsx import assignment_template_response
 from .verification import (
@@ -116,12 +118,15 @@ class MasterUploadViewSet(
         queryset = super().get_queryset()
         return queryset.defer("error_report") if self.action == "list" else queryset
 
-    def _accept(self, request, upload_type: str) -> Response:
+    def _accept(self, request, upload_type: str, *, is_final_payment: bool = False) -> Response:
         """
         Validate, store and queue one workbook.
 
         Returns 202 rather than 201: the row exists, but the work it describes has not
         happened yet. The client polls the detail endpoint for progress.
+
+        ``is_final_payment`` marks a procurement upload as the cycle's settling ZRPAYTM report, so
+        the rows it imports are flagged final and fall out of current eligibility.
         """
         serializer = MasterUploadSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -129,6 +134,7 @@ class MasterUploadViewSet(
 
         upload = DataUploadLog.objects.create(
             upload_type=upload_type,
+            is_final_payment=is_final_payment,
             file_name=uploaded.name,
             file=uploaded,
             uploaded_by=request.user,
@@ -226,6 +232,25 @@ class MasterUploadViewSet(
     @action(detail=False, methods=["post"], url_path="procurement")
     def procurement(self, request):
         return self._accept(request, DataUploadLog.UploadType.PROCUREMENT)
+
+    @extend_schema(
+        summary="Upload the cycle's Final Payment (ZRPAYTM) report",
+        description=(
+            "The same SAP MemberWiseProcurementReport shape, but sent as a cycle's **final "
+            "payment** (the ZRPAYTM export). Importing it settles that cycle: its rows are "
+            "flagged final, so the milk no longer counts toward current AI eligibility — the "
+            "charges were already recovered when the cycle was paid.\n\n"
+            "Eligibility then reads the latest **open** cycle instead: the ongoing daily "
+            "procurement whose final payment has not been uploaded yet."
+        ),
+        request=MasterUploadSerializer,
+        responses={202: DataUploadLogSerializer},
+    )
+    @action(detail=False, methods=["post"], url_path="procurement-final")
+    def procurement_final(self, request):
+        return self._accept(
+            request, DataUploadLog.UploadType.PROCUREMENT, is_final_payment=True
+        )
 
     @extend_schema(
         summary="Download the assignment sheet, already filled in",
@@ -408,6 +433,48 @@ class MasterUploadViewSet(
         # header — without this the browser hides it, `measured()` finds no total, and the
         # percentage silently becomes a stripe. Behind nginx the two share an origin and this
         # header is redundant; it costs nothing and the dev path is where it is noticed.
+        response["Access-Control-Expose-Headers"] = "Content-Length, Content-Disposition"
+        return response
+
+    @extend_schema(
+        summary="Download the original uploaded file",
+        description=(
+            "The exact file an operator uploaded for this import, streamed back unchanged — "
+            "not the rebuilt master (`snapshots/`), but the raw SAP export as it was sent, so "
+            "the office can open what was actually loaded on a given day.\n\n"
+            "The file carries names, numbers and codes, so handing it back is a PII read and is "
+            "audit-logged as one. 404 where the stored file is no longer on disk."
+        ),
+        responses={200: bytes},
+    )
+    @action(detail=True, methods=["get"], url_path="file")
+    def file(self, request, pk=None):
+        # `get_object` runs through `get_queryset`, so an operator can only download a file from
+        # an upload inside their own zones — the download inherits the list's scoping.
+        upload = self.get_object()
+        if not upload.file:
+            raise Http404("The uploaded file is no longer stored.")
+
+        record_audit(
+            action=AuditLog.Action.PII_ACCESS,
+            entity_type="upload_file",
+            entity_id=str(upload.id),
+            request=request,
+            meta={"upload_type": upload.upload_type, "file_name": upload.file_name},
+        )
+
+        # Streamed straight from storage (local disk or S3), as the bytes that were stored — no
+        # rebuild, so the download starts at once and `FileResponse` states the length for the
+        # client's progress bar. The stored name is handed back so the saved file reads as the
+        # one that was uploaded.
+        response = FileResponse(
+            upload.file.open("rb"),
+            as_attachment=True,
+            filename=upload.file_name or f"upload-{upload.id}.xlsx",
+        )
+        # Local dev serves the portal and the API on different ports; without this the browser
+        # hides Content-Length/Content-Disposition cross-origin and the progress bar and filename
+        # are lost. Redundant behind a shared-origin proxy, harmless there.
         response["Access-Control-Expose-Headers"] = "Content-Length, Content-Disposition"
         return response
 
@@ -611,6 +678,21 @@ class MemberViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.G
         context.update(procurement_serializer_context())
         return context
 
+    def get_serializer(self, *args, **kwargs):
+        # The AI each member on the page has drawn against this cycle's milk, in a handful of
+        # queries rather than one per row — so eligibility nets it off without a per-member hit.
+        if kwargs.get("many") and args and self.action == "list":
+            from .procurement import ai_deducted_by_member
+
+            members = list(args[0])
+            args = (members, *args[1:])
+            periods_by_member = {member.id: list(member.procurements.all()) for member in members}
+            kwargs["context"] = {
+                **self.get_serializer_context(),
+                "ai_deducted_map": ai_deducted_by_member(periods_by_member),
+            }
+        return super().get_serializer(*args, **kwargs)
+
     @extend_schema(
         summary="Change a member's mobile number (Admin only)",
         description=(
@@ -783,6 +865,42 @@ class MemberViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.G
                     }
                     for event in events
                 ],
+            }
+        )
+
+    @extend_schema(
+        summary="A member's milk procurement, as clean decadal cycles",
+        description=(
+            "Her stored procurement is SAP's overlapping cumulative snapshots; this returns them "
+            "grouped into the dairy's three decadal payment cycles (1st–10th, 11th–20th, "
+            "21st–end), each de-duplicated so the overlapping windows are not summed. Newest "
+            "first: the first cycle (`is_current`) is the open, running one — `available` is its "
+            "milk net of the AI already drawn from it — and a `settled` cycle carries a final "
+            "ZRPAYTM payment, so it reports `net_value` and the `deduction` recovered. The "
+            "procurement-history screen reads this."
+        ),
+        responses={200: OpenApiTypes.OBJECT},
+    )
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path="procurement",
+        permission_classes=[IsAdmin, in_section(PortalSection.MEMBERS)],
+    )
+    def procurement(self, request, member_code=None):
+        from .procurement import gate_active, procurement_cycles, standard_ai_rate
+
+        member = self.get_object()
+        return Response(
+            {
+                "member_code": member.member_code,
+                "member_name": member.member_name,
+                "sap_vendor_code": member.sap_vendor_code,
+                "mpp_code": member.mpp.mpp_code if member.mpp_id else "",
+                "mpp_name": member.mpp.mpp_name if member.mpp_id else "",
+                "gated": gate_active(),
+                "threshold": str(standard_ai_rate()),
+                "cycles": procurement_cycles(member),
             }
         )
 
@@ -1416,3 +1534,320 @@ class FarmerOTPVerifyView(APIView):
             meta={"farmer_verified": True},
         )
         return Response({"verified": True, "mobile_no": mask_mobile(mobile_no)})
+
+
+class SugamCompileView(APIView):
+    """Compile a SUGAM demand against product rates and each member's milk money.
+
+    Three sheets are uploaded per run — the product rate master, the member money sheet (the SAP
+    MemberWise procurement report) and the SUGAM demand sheet(s). Nothing is persisted. The
+    response is the compiled workbook, with a compact JSON summary (URL-encoded) in the
+    ``X-Sugam-Summary`` header so the portal can render it without reading the file. A
+    ``dry_run`` request returns the summary as JSON only, for an on-page preview before the
+    download. Mirrors the SAP order generator's upload/stream shape.
+    """
+
+    permission_classes = [IsAdmin, in_section(PortalSection.UPLOADS)]
+    parser_classes = [MultiPartParser, FormParser]
+
+    @extend_schema(
+        summary="Compile a SUGAM demand and flag members over their milk money",
+        request={"multipart/form-data": OpenApiTypes.OBJECT},
+        responses={200: OpenApiTypes.BINARY},
+    )
+    def post(self, request):
+        demand_files = request.FILES.getlist("demand_files") or request.FILES.getlist("demand_file")
+        rate_file = request.FILES.get("rate_file")
+        money_file = request.FILES.get("money_file")
+        approved_only = str(request.data.get("approved_only", "1")) not in ("0", "false", "False", "")
+        dry_run = str(request.data.get("dry_run", "0")) not in ("0", "false", "False", "")
+
+        if not demand_files:
+            return Response(
+                {"detail": "Please upload at least one SUGAM demand sheet."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if not rate_file:
+            return Response(
+                {"detail": "Please upload the product rate master."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if not money_file:
+            return Response(
+                {"detail": "Please upload the procurement sheet (from Sarthak)."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # Member code -> SAP Vendor (KUNNR), so the compiled sheet can carry the vendor code the
+        # office matches a SAP order against. Read from the member master already in the DB.
+        vendor_by_code = dict(
+            Member.objects.exclude(sap_vendor_code="").values_list("member_code", "sap_vendor_code")
+        )
+
+        try:
+            xlsx_bytes, summary = sugam_compile.compile_demand(
+                demand_files,
+                rate_file,
+                money_file,
+                approved_only=approved_only,
+                vendor_by_code=vendor_by_code,
+            )
+        except ValueError as exc:
+            # A bad/renamed .xlsx, named for the operator (sugam_compile raises these).
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        record_audit(
+            action=AuditLog.Action.UPLOAD,
+            entity_type="sugam_compile",
+            entity_id=0,
+            request=request,
+            meta={
+                "members": summary.get("members", 0),
+                "over_budget": summary.get("over_budget", 0),
+                "total_deficit": summary.get("total_deficit", 0),
+            },
+        )
+
+        if dry_run:
+            return Response({"summary": summary})
+
+        stamp = timezone.now().strftime("%Y%m%d_%H%M%S")
+        response = HttpResponse(
+            xlsx_bytes,
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        response["Content-Disposition"] = f'attachment; filename="SUGAM_Compiled_{stamp}.xlsx"'
+        response["Content-Length"] = str(len(xlsx_bytes))
+        # The summary rides a header so the page renders it without parsing the workbook; both
+        # custom headers are exposed for the no-Docker dev path where portal and API differ by port.
+        import json as _json
+        from urllib.parse import quote as _urlquote
+
+        response["X-Sugam-Summary"] = _urlquote(_json.dumps(summary))
+        response["Access-Control-Expose-Headers"] = (
+            "Content-Length, Content-Disposition, X-Sugam-Summary"
+        )
+        return response
+
+
+def _sap_summary_for_header(summary):
+    """Compact, header-safe version of the SAP generation summary (long lists truncated)."""
+    unmapped = [
+        {"name": rec["name"], "code": rec["code"], "count": rec["count"]}
+        for rec in list(summary.get("unmapped_products", {}).values())[:50]
+    ]
+    unknown = [
+        {"member_code": mc, "count": c}
+        for mc, c in list(summary.get("unknown_members", {}).items())[:50]
+    ]
+    return {
+        "total_lines": summary.get("total_lines", 0),
+        "written": summary.get("written", 0),
+        "merged_duplicates": summary.get("merged_duplicates", 0),
+        "skipped_status": summary.get("skipped_status", 0),
+        "bad_qty": summary.get("bad_qty", 0),
+        "member_count": summary.get("member_count", 0),
+        "material_master_count": summary.get("material_master_count", 0),
+        "per_category": summary.get("per_category", {}),
+        "files": summary.get("files", []),
+        "unmapped_products": unmapped,
+        "unmapped_total": len(summary.get("unmapped_products", {})),
+        "unknown_members": unknown,
+        "unknown_total": len(summary.get("unknown_members", {})),
+    }
+
+
+def _latest_member_master_log():
+    """The most recent completed Member-master upload that still has its original file."""
+    return (
+        DataUploadLog.objects.filter(
+            upload_type=DataUploadLog.UploadType.MEMBER,
+            status__in=[
+                DataUploadLog.Status.COMPLETED,
+                DataUploadLog.Status.COMPLETED_WITH_ERRORS,
+            ],
+        )
+        .exclude(file="")
+        .order_by("-created_at")
+        .first()
+    )
+
+
+def _latest_member_master_file():
+    """The stored member master as an in-memory, openpyxl-readable file (with a name), or None.
+
+    Read into a BytesIO so the generator can seek it freely and the storage handle is not left
+    open across the request.
+    """
+    import io as _io
+
+    log = _latest_member_master_log()
+    if not log or not log.file:
+        return None
+    try:
+        log.file.open("rb")
+        data = log.file.read()
+    finally:
+        log.file.close()
+    buf = _io.BytesIO(data)
+    buf.name = log.file_name or "member-master.xlsx"
+    return buf
+
+
+class SapMemberMasterView(APIView):
+    """What member master the SAP Sale Generator will reuse if none is uploaded — the latest one
+    imported on the SAP upload page. The page shows this so the office need not re-upload it."""
+
+    permission_classes = [IsAdmin, in_section(PortalSection.UPLOADS)]
+
+    def get(self, request):
+        log = _latest_member_master_log()
+        if not log:
+            return Response({"available": False})
+        return Response(
+            {
+                "available": True,
+                "file_name": log.file_name,
+                "uploaded_at": log.created_at,
+                "rows": getattr(log, "row_count", None),
+            }
+        )
+
+
+class SapOrderGenerateView(APIView):
+    """Build the SAP sales-order files from the SUGAM demand + member master.
+
+    Ported from the shwetDhara project (main_app/sap_order.py): one or more demand sheets plus
+    the member (vendor) master become up to three .xlsx files (Cattle Feed / Ghee / AI) in a ZIP,
+    laid out from the admin-editable SapCategoryConfig / SapMaterialMapping. Nothing is persisted.
+    The ZIP streams back with a compact JSON summary (URL-encoded) in ``X-Sap-Summary``; a
+    ``dry_run`` request returns that summary as JSON only.
+    """
+
+    permission_classes = [IsAdmin, in_section(PortalSection.UPLOADS)]
+    parser_classes = [MultiPartParser, FormParser]
+
+    @extend_schema(
+        summary="Generate the SAP sales-order files from a SUGAM demand",
+        request={"multipart/form-data": OpenApiTypes.OBJECT},
+        responses={200: OpenApiTypes.BINARY},
+    )
+    def post(self, request):
+        demand_files = (
+            request.FILES.getlist("demand_files")
+            or request.FILES.getlist("zone_files")
+            or request.FILES.getlist("demand_file")
+        )
+        member_file = request.FILES.get("member_file")
+        material_file = request.FILES.get("material_file")  # optional
+        order_date = (request.data.get("order_date") or "").strip()
+        approved_only = str(request.data.get("approved_only", "1")) not in ("0", "false", "False", "")
+        dry_run = str(request.data.get("dry_run", "0")) not in ("0", "false", "False", "")
+
+        if not demand_files:
+            return Response(
+                {"detail": "Please upload at least one SUGAM demand sheet."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        # No upload this run? Reuse the member master already uploaded on the SAP upload page —
+        # its original file is kept, so the exact SAP Vendor / BMC-MCC columns are preserved. A
+        # fresh upload (above) always wins over the stored one.
+        if not member_file:
+            member_file = _latest_member_master_file()
+        if not member_file:
+            return Response(
+                {
+                    "detail": "No member master found. Upload one here, or import it on the "
+                    "SAP upload page first."
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if not order_date:
+            return Response(
+                {"detail": "Please choose the SAP order date."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            zip_bytes, summary = sap_order.generate(
+                demand_files, member_file, material_file,
+                approved_only=approved_only, order_date=order_date,
+            )
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        compact = _sap_summary_for_header(summary)
+
+        record_audit(
+            action=AuditLog.Action.UPLOAD,
+            entity_type="sap_order",
+            entity_id=0,
+            request=request,
+            meta={"written": compact["written"], "total_lines": compact["total_lines"]},
+        )
+
+        if summary.get("written", 0) == 0:
+            # Nothing to download — hand back the summary so the operator sees why.
+            return Response(
+                {"detail": "No rows were generated. Check the summary.", "summary": compact},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if dry_run:
+            return Response({"summary": compact})
+
+        import json as _json
+        import re as _re
+        from urllib.parse import quote as _urlquote
+
+        safe_date = _re.sub(r"[^0-9A-Za-z._-]+", "_", order_date)
+        response = HttpResponse(zip_bytes, content_type="application/zip")
+        response["Content-Disposition"] = f'attachment; filename="SAP_Orders_{safe_date}.zip"'
+        response["Content-Length"] = str(len(zip_bytes))
+        response["X-Sap-Summary"] = _urlquote(_json.dumps(compact))
+        response["Access-Control-Expose-Headers"] = (
+            "Content-Length, Content-Disposition, X-Sap-Summary"
+        )
+        return response
+
+
+class SapMappingViewSet(viewsets.ModelViewSet):
+    """CRUD for the demand-product -> SAP-material mappings the SAP Sale Generator reads.
+
+    Admin + SAP-upload section, like the generator itself. Seeded with the dairy's known links
+    (one flagged for the admin to confirm — the Ghee pack); fully editable here.
+    """
+
+    permission_classes = [IsAdmin, in_section(PortalSection.UPLOADS)]
+
+    def get_queryset(self):
+        from .models import SapMaterialMapping
+
+        return SapMaterialMapping.objects.all().order_by("category", "indent_product_name")
+
+    def get_serializer_class(self):
+        from .serializers import SapMappingSerializer
+
+        return SapMappingSerializer
+
+
+class SapCategoryViewSet(
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    mixins.UpdateModelMixin,
+    viewsets.GenericViewSet,
+):
+    """Read + edit the three SAP category files' constants and column layout. No create/delete —
+    the three categories (Cattle Feed / Ghee / AI) are fixed; only their fields are editable."""
+
+    permission_classes = [IsAdmin, in_section(PortalSection.UPLOADS)]
+
+    def get_queryset(self):
+        from .models import SapCategoryConfig
+
+        return SapCategoryConfig.objects.all().order_by("display_order", "category")
+
+    def get_serializer_class(self):
+        from .serializers import SapCategorySerializer
+
+        return SapCategorySerializer

@@ -132,6 +132,29 @@ def test_settled_days_still_come_off_the_aggregate(admin_client, event):
     assert day_in(body, settled)["completed"] == 1
 
 
+def test_a_gap_a_stalled_job_left_is_counted_live_not_drawn_as_zero(admin_client, event):
+    # The reported production symptom. The hourly job stopped days ago (here it aggregated a
+    # day a week back and never ran again), so the aggregate's newest row is old and the busy
+    # days after it have no slice at all. Reading their absence as zero drew the chart flat
+    # across days that were in fact the busiest — they must be counted live instead.
+    today = timezone.localdate()
+    old_settled = today - timedelta(days=7)
+    event(when=noon(old_settled))
+    aggregate_daily_ai_counts(lookback_days=10)  # settles the old day, then the job "stops"
+
+    # A day four back — after the aggregate's newest row, before the two-day tail — with no
+    # slice of its own. Under the old split this was the dead zone that read as zero.
+    gap_day = today - timedelta(days=4)
+    event(when=noon(gap_day))
+    event(when=noon(gap_day))
+
+    body = admin_client.get(URL, {"days": 30}).json()
+
+    assert day_in(body, gap_day)["completed"] == 2
+    # The settled day is still read off the aggregate, not re-counted live.
+    assert day_in(body, old_settled)["completed"] == 1
+
+
 def test_a_day_inside_the_window_is_read_live_not_from_a_stale_slice(admin_client, event):
     # A slice the job wrote an hour ago, then a late arrival landing on the same day. The
     # aggregate still says 1; the day is inside the look-back, so the chart must say 2.

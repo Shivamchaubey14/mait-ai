@@ -319,13 +319,17 @@ class TestFinalizeWithProcurement:
         assert event.status == AIEvent.Status.COMPLETED
         assert available_straw_count(mait) == 0
 
-        # The crash was in *storing* the idempotency record, after the work was done. Its
-        # existence is the proof the response serialised — and the stored period dates are strings.
+        # The crash was in *storing* the idempotency record, after the work was done: the body is
+        # persisted as JSON, so every date in it (completed_at, the pregnancy due date, …) has to
+        # serialise to an ISO string. That the record exists at all is the proof it did.
         record = IdempotencyRecord.objects.get(key=key, endpoint="ai-events.finalize")
         assert record.response_status == 200
-        period = record.response_body["procurement"]["period"]
-        assert period["from_date"] == "2026-11-04"
-        assert isinstance(period["from_date"], str) and isinstance(period["to_date"], str)
+        # A Mait is sent only the eligibility verdict, never the milk figures, so the stored
+        # procurement block carries the verdict and no period (the figures are the office's alone —
+        # see masterdata; `mait-never-sees-milk-figures`).
+        proc = record.response_body["procurement"]
+        assert proc["gated"] is True
+        assert "period" not in proc and "amount" not in proc
 
     def test_a_replay_still_no_ops_for_a_member_with_procurement(
         self, mait_client, straw_verified_member_event, priced_gir, member_with_procurement, mait

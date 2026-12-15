@@ -17,6 +17,7 @@ from .views import (
     AppVersionView,
     CurrentUserView,
     LogoutView,
+    MobileCheckView,
     OTPSendView,
     OTPVerifyView,
     PasswordLoginView,
@@ -31,6 +32,7 @@ app_name = "accounts"
 urlpatterns = [
     path("login/", PasswordLoginView.as_view(), name="login"),
     path("otp/send/", OTPSendView.as_view(), name="otp-send"),
+    path("mobile/check/", MobileCheckView.as_view(), name="mobile-check"),
     path("otp/verify/", OTPVerifyView.as_view(), name="otp-verify"),
     path("otp/super/request/", SuperOTPRequestView.as_view(), name="otp-super-request"),
     path(

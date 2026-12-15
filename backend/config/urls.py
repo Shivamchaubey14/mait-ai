@@ -31,6 +31,9 @@ api_v1 = [
     path("", include("apps.pregnancy.urls")),
     path("", include("apps.dashboard.urls")),
     path("", include("apps.core.urls")),
+    path("service-requests/", include("apps.service_requests.urls")),
+    path("push/", include("apps.service_requests.push_urls")),
+    path("sync/", include("apps.sync_feed.urls")),
 ]
 
 urlpatterns = [

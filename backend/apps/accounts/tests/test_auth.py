@@ -418,3 +418,27 @@ class TestSessionLifecycle:
 
     def test_me_requires_authentication(self, api_client):
         assert api_client.get(f"{BASE}/me/").status_code == 401
+
+
+class TestMobileCheck:
+    """The sign-in screen's instant "number not registered" check."""
+
+    def test_an_activated_mait_is_registered(self, api_client, mait_login):
+        _user, mait = mait_login
+        response = api_client.post(
+            f"{BASE}/mobile/check/", {"mobile_no": mait.mobile_no}, format="json"
+        )
+        assert response.status_code == 200
+        assert response.json() == {"registered": True}
+
+    def test_an_unknown_number_is_not_registered(self, api_client, db):
+        response = api_client.post(
+            f"{BASE}/mobile/check/", {"mobile_no": "9999999998"}, format="json"
+        )
+        assert response.status_code == 200
+        assert response.json() == {"registered": False}
+
+    def test_it_sends_no_sms(self, api_client, mait_login):
+        _user, mait = mait_login
+        api_client.post(f"{BASE}/mobile/check/", {"mobile_no": mait.mobile_no}, format="json")
+        assert not OTPLog.objects.filter(mobile_no=mait.mobile_no).exists()

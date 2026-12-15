@@ -18,6 +18,7 @@ from apps.masterdata.models import MPP, Mait, Member
 from apps.masterdata.tasks import (
     CREATED,
     SKIPPED,
+    UPDATED,
     ImportContext,
     _insert_member,
     _insert_mpp_and_sahayak,
@@ -45,16 +46,23 @@ def vendor_row(code="9900000001", name="MAHENDRA", mobile="9876543210", **extra)
     }
 
 
-def mpp_row(mpp_code="001302", name="BAROLI", sahayak="ROHIT KUMAR"):
-    return {
+#: Sentinel for mpp_row(active=...) meaning "this file has no Active column at all", which is
+#: different from an Active column left blank.
+NO_ACTIVE_COLUMN = object()
+
+
+def mpp_row(mpp_code="001302", name="BAROLI", sahayak="ROHIT KUMAR", active="X"):
+    row = {
         "mpp code": mpp_code,
         "mppname": name,
         "district code": "048",
         "sahayak vendor": "5500000054",
         "sahayak name": sahayak,
         "mobile no__2": "9876543210",
-        "active": "X",
     }
+    if active is not NO_ACTIVE_COLUMN:
+        row["active"] = active
+    return row
 
 
 def member_row(code="MEM0001", mpp_code="001302", name="ANITA DEVI", mobile="9876500001"):
@@ -136,6 +144,67 @@ class TestCollectionPoints:
 
         assert outcome == CREATED
         assert MPP.objects.count() == 2
+
+    def test_a_cleared_active_flag_deactivates_on_re_upload(self, db):
+        """
+        The one field the office re-runs this master to change. It was imported active (`X`);
+        SAP later clears the X, and the re-upload must carry that across.
+        """
+        _insert_mpp_and_sahayak(mpp_row(active="X"), context("mpp"))
+        assert MPP.objects.get(mpp_code="001302").is_active is True
+
+        outcome = _insert_mpp_and_sahayak(mpp_row(active=""), context("mpp"))
+
+        assert outcome == UPDATED
+        assert MPP.objects.get(mpp_code="001302").is_active is False
+
+    def test_a_restored_active_flag_reactivates_on_re_upload(self, db):
+        """And the other direction: a point SAP marks active again comes back on re-upload."""
+        _insert_mpp_and_sahayak(mpp_row(active=""), context("mpp"))
+        assert MPP.objects.get(mpp_code="001302").is_active is False
+
+        outcome = _insert_mpp_and_sahayak(mpp_row(active="X"), context("mpp"))
+
+        assert outcome == UPDATED
+        assert MPP.objects.get(mpp_code="001302").is_active is True
+
+    def test_reconciling_active_leaves_every_other_field_alone(self, db):
+        """Only the Active flag is reconciled — a screen-corrected name still survives."""
+        _insert_mpp_and_sahayak(mpp_row(name="BAROLI", active="X"), context("mpp"))
+        MPP.objects.filter(mpp_code="001302").update(mpp_name="Baroli (corrected)")
+
+        outcome = _insert_mpp_and_sahayak(
+            mpp_row(name="BAROLI EAST", sahayak="SOMEONE ELSE", active=""), context("mpp")
+        )
+
+        mpp = MPP.objects.get(mpp_code="001302")
+        assert outcome == UPDATED
+        assert mpp.is_active is False  # the Active flag was reconciled
+        assert mpp.mpp_name == "Baroli (corrected)"  # the screen correction was not
+        assert mpp.sahayak_name == "ROHIT KUMAR"
+
+    def test_an_unchanged_active_flag_is_still_a_skip(self, db):
+        """A re-upload that changes nothing is a skip, not a spurious write."""
+        _insert_mpp_and_sahayak(mpp_row(active="X"), context("mpp"))
+
+        outcome = _insert_mpp_and_sahayak(mpp_row(active="X"), context("mpp"))
+
+        assert outcome == SKIPPED
+
+    def test_a_file_without_an_active_column_never_deactivates(self, db):
+        """
+        The guard that makes this safe: a sheet that simply omits the Active column must not
+        read as "every point blank" and retire the whole network on re-upload.
+        """
+        _insert_mpp_and_sahayak(mpp_row(active="X"), context("mpp"))
+        assert MPP.objects.get(mpp_code="001302").is_active is True
+
+        outcome = _insert_mpp_and_sahayak(
+            mpp_row(active=NO_ACTIVE_COLUMN), context("mpp")
+        )
+
+        assert outcome == SKIPPED
+        assert MPP.objects.get(mpp_code="001302").is_active is True
 
 
 class TestMembers:

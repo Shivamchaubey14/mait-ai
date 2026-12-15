@@ -207,6 +207,15 @@ class MaitPayoutScheme(TimeStampedModel):
         default=0,
         help_text="Paid to the Mait for one completed insemination, in rupees.",
     )
+    sex_sorted_commission_per_ai = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=725,
+        help_text=(
+            "Paid to the Mait for one completed insemination done with a sex-sorted (sexed) "
+            "straw, in rupees — in place of `commission_per_ai`, not on top of it."
+        ),
+    )
     monthly_fixed_amount = models.DecimalField(
         max_digits=10,
         decimal_places=2,

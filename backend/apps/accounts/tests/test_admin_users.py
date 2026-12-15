@@ -429,3 +429,48 @@ class TestAdminAccessControl:
 
     def test_anonymous_is_rejected(self, api_client):
         assert api_client.get(f"{BASE}/admin/users/").status_code == 401
+
+
+class TestAppSections:
+    """Mobile-app sections switched on or off per field account, like portal sections."""
+
+    def _super(self):
+        from rest_framework.test import APIClient
+        from rest_framework_simplejwt.tokens import RefreshToken
+
+        from apps.accounts.models import Role, User
+
+        boss = User.objects.create_user(
+            username="boss-app", password="a-long-enough-password", role=Role.SUPER_ADMIN
+        )
+        client = APIClient()
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(boss).access_token}")
+        return client
+
+    def _mait_user(self):
+        from apps.accounts.models import Role, User
+
+        return User.objects.create_user(username="mait-app", role=Role.MAIT, mobile_no="9876501234")
+
+    def test_every_section_is_on_until_chosen(self, db):
+        user = self._mait_user()
+        assert user.allowed_app_sections == [
+            "stock", "requestStock", "history", "pd", "serviceRequests"
+        ]
+
+    def test_an_admin_switches_a_mait_section_off(self, db):
+        user = self._mait_user()
+        response = self._super().patch(
+            f"/api/v1/admin/users/{user.id}/", {"app_sections": ["stock", "history"]}, format="json"
+        )
+        assert response.status_code == 200, response.content
+        assert response.json()["app_sections"] == ["stock", "history"]
+        user.refresh_from_db()
+        assert user.allowed_app_sections == ["stock", "history"]
+
+    def test_an_unknown_section_is_refused(self, db):
+        user = self._mait_user()
+        response = self._super().patch(
+            f"/api/v1/admin/users/{user.id}/", {"app_sections": ["zoneStock"]}, format="json"
+        )
+        assert response.status_code == 400

@@ -188,6 +188,8 @@ class TestTheAadhaarColumn:
         anita.mpp.mait = mait
         anita.mpp.save()
         anita.aadhar_no = "123456789012"
+        # The field app lists active members only, so she must be on the rolls to appear in it.
+        anita.activation_status = Member.ACTIVE_STATUS
         anita.save()
 
         rows = auth(mait.user).get("/api/v1/members/").json()["results"]

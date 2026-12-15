@@ -76,6 +76,8 @@ class AdminUserSerializer(serializers.ModelSerializer):
     portal_section_total = serializers.SerializerMethodField()
     zones = serializers.SerializerMethodField()
     zone_names = serializers.SerializerMethodField()
+    app_sections = serializers.SerializerMethodField()
+    app_section_options = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -98,8 +100,17 @@ class AdminUserSerializer(serializers.ModelSerializer):
             "portal_section_total",
             "zones",
             "zone_names",
+            "app_sections",
+            "app_section_options",
         ]
         read_only_fields = fields
+
+    def get_app_sections(self, obj) -> list[str]:
+        return obj.allowed_app_sections
+
+    def get_app_section_options(self, obj) -> list[dict]:
+        """The app sections this kind of account has, for the on/off switches."""
+        return [{"key": key, "label": label} for key, label in obj.app_section_catalogue]
 
     def get_assigned_mpp_count(self, obj) -> int:
         mait = getattr(obj, "mait_profile", None)
@@ -209,9 +220,24 @@ class AdminUserUpdateSerializer(serializers.Serializer):
     role = serializers.ChoiceField(choices=Role.choices, required=False)
     password = serializers.CharField(write_only=True, required=False, min_length=10)
     portal_sections = portal_sections_field(required=False)
+    app_sections = serializers.ListField(
+        child=serializers.CharField(max_length=40), required=False, allow_empty=True
+    )
     zones = serializers.ListField(
         child=serializers.CharField(max_length=20), required=False, allow_empty=True
     )
+
+    def validate_app_sections(self, value):
+        """Only sections this kind of account's app has; stored in the app's own order."""
+        options = self.instance.app_section_catalogue if self.instance else []
+        catalogue = [key for key, _label in options]
+        if not catalogue:
+            raise serializers.ValidationError("This account has no mobile app sections to switch.")
+        unknown = sorted(set(value) - set(catalogue))
+        if unknown:
+            raise serializers.ValidationError("Unknown app section: " + ", ".join(unknown) + ".")
+        held = set(value)
+        return [key for key in catalogue if key in held]
 
     def validate_username(self, value):
         value = (value or "").strip()

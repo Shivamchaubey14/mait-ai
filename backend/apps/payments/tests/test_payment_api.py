@@ -321,15 +321,18 @@ class TestPricingAcrossSpecies:
 
         assert response.json()["amount_due"] == "275.00"
 
-    def test_the_animal_s_own_species_still_wins_where_both_exist(
-        self, mait_client, mpp, member, animal, stocked_mait, priced_breed, db
-    ):
-        BreedConfig.objects.create(
-            animal_type=AnimalType.BUFFALO, code="GIR", name="Gir", rate=999, non_member_rate=999
-        )
-        stocked_mait(1)
-        event_id = open_event(mait_client, mpp, animal, member=member)
+    def test_two_breeds_cannot_share_a_code(self, priced_breed, db):
+        """A code is globally unique now, so "the same code in two species" can no longer happen.
 
-        response = mait_client.get(f"{BASE}/payments/{event_id}/amount/")
+        The rate follows the straw's breed, not the animal it goes into, so a cow GIR and a
+        buffalo GIR sharing the code GIR — which used to pool their stock and fork their pricing —
+        is the exact pair the unique code forbids. The database refuses the second outright, which
+        is why `price_for` never has two configs of one code to choose a species between.
+        """
+        from django.db import IntegrityError, transaction
 
-        assert response.json()["amount_due"] == "300.00"
+        # `priced_breed` is the cow GIR; a buffalo GIR with the same code is refused.
+        with pytest.raises(IntegrityError), transaction.atomic():
+            BreedConfig.objects.create(
+                animal_type=AnimalType.BUFFALO, code="GIR", name="Gir", rate=999, non_member_rate=999
+            )

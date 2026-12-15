@@ -196,8 +196,10 @@ class TestTemplate:
         sheet = workbook.active
 
         headers = [cell.value for cell in sheet[1]]
-        # "Mait", not "Sahayak" — the MPP master's Sahayak column is a different person.
+        # Plant first; then "Mait", not "Sahayak" — the MPP master's Sahayak column is a
+        # different person.
         assert headers == [
+            "Plant Name",
             "MPP Code",
             "MPP Name",
             "District",
@@ -206,15 +208,18 @@ class TestTemplate:
             "Mobile No",
         ]
 
-        codes = {sheet.cell(row=r, column=1).value: r for r in range(2, sheet.max_row + 1)}
+        # MPP code is now the second column, the plant name having taken the first.
+        codes = {sheet.cell(row=r, column=2).value: r for r in range(2, sheet.max_row + 1)}
         assert mpp.mpp_code in codes
-        assert sheet.cell(row=codes[mpp.mpp_code], column=4).value == mait.sahayak_vendor_code
+        assert sheet.cell(row=codes[mpp.mpp_code], column=1).value == mpp.plant_name
+        assert sheet.cell(row=codes[mpp.mpp_code], column=5).value == mait.sahayak_vendor_code
 
     def test_unassigned_mpps_are_included(self, mpp):
         MPP.objects.filter(pk=mpp.pk).update(mait=None)
 
         sheet = build_assignment_workbook().active
-        rows = {sheet.cell(row=r, column=1).value for r in range(2, sheet.max_row + 1)}
+        # MPP code is the second column now (plant name leads).
+        rows = {sheet.cell(row=r, column=2).value for r in range(2, sheet.max_row + 1)}
 
         # They are the rows most likely to need filling; omitting them would hide the work.
         assert mpp.mpp_code in rows
@@ -229,10 +234,10 @@ class TestTemplate:
         for line in range(2, sheet.max_row + 1):
             _apply_assignment(
                 {
-                    "mpp code": sheet.cell(row=line, column=1).value,
-                    "mait vendor": sheet.cell(row=line, column=4).value,
-                    "mait name": sheet.cell(row=line, column=5).value,
-                    "mobile no": sheet.cell(row=line, column=6).value,
+                    "mpp code": sheet.cell(row=line, column=2).value,
+                    "mait vendor": sheet.cell(row=line, column=5).value,
+                    "mait name": sheet.cell(row=line, column=6).value,
+                    "mobile no": sheet.cell(row=line, column=7).value,
                 },
                 context,
             )

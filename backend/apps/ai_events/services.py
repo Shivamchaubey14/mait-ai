@@ -231,6 +231,8 @@ def attach_photo(
     photo_url: str,
     thumbnail_url: str = "",
     checksum: str = "",
+    ahash: str = "",
+    dhash: str = "",
     gps_lat=None,
     gps_lng=None,
     performed_at=None,
@@ -315,7 +317,25 @@ def attach_photo(
             "updated_at",
         ]
     )
+
+    # Persist the photo's fingerprints beside the event, in the same committed transaction, so the
+    # record that answers "has this picture been sent before?" is durable the moment the capture
+    # is. Written even when blank (an image Pillow could not decode): the row's presence marks an
+    # event that has been through fingerprinting, and the duplicate scan simply skips empty hashes.
+    # The actual cross-event comparison and risk scoring run later, off-request (see tasks.py).
+    upsert_fingerprint(event, checksum=checksum, ahash=ahash, dhash=dhash)
     return event
+
+
+def upsert_fingerprint(event: AIEvent, *, checksum: str, ahash: str, dhash: str) -> None:
+    """Create or refresh the event's :class:`EvidenceFingerprint`. Separate so a backfill can
+    reuse it. Imported lazily to keep the module's import graph flat."""
+    from .models import EvidenceFingerprint
+
+    EvidenceFingerprint.objects.update_or_create(
+        event=event,
+        defaults={"sha256": checksum, "ahash": ahash, "dhash": dhash},
+    )
 
 
 @transaction.atomic
@@ -498,6 +518,14 @@ def complete_ai_event(event: AIEvent, *, actor=None, without_stock: bool = False
     from apps.pregnancy.services import schedule_check
 
     schedule_check(event, actor=actor)
+
+    # The CRM request this insemination answered is now fulfilled, so it is closed here — the same
+    # reasoning as the pregnancy check: booked the moment the event exists rather than by a later
+    # sweep. This is what clears the Mait's home bell, which counts *open* requests; acknowledging
+    # one never cleared it, and doing the AI is what should. Local import for the same reason.
+    from apps.service_requests.services import close_request_for_event
+
+    close_request_for_event(event, actor=actor)
 
     logger.info(
         "AI event completed",

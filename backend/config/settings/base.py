@@ -60,6 +60,8 @@ LOCAL_APPS = [
     "apps.zonal",
     "apps.pregnancy",
     "apps.dashboard",
+    "apps.service_requests",
+    "apps.sync_feed",
 ]
 
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
@@ -87,6 +89,7 @@ MIDDLEWARE = [
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "apps.core.middleware.RequestIDMiddleware",
+    "apps.core.middleware.MinimumAppVersionMiddleware",
 ]
 
 ROOT_URLCONF = "config.urls"
@@ -198,6 +201,9 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_RATES": {
         # OTP endpoints are the fraud surface — throttled hardest (SRS §16).
         "otp_send": "5/hour",
+        # The sign-in screen's "is this number registered?" check, asked as the 10th digit is
+        # typed. Looser than a send (no SMS goes out) but bounded so the roster cannot be walked.
+        "mobile_check": "30/hour",
         # Revealing one member's full Aadhaar on the portal. Generous for a day on the phones,
         # nowhere near enough to read the 105,000-row roll through it.
         "aadhaar_reveal": "300/hour",
@@ -305,8 +311,12 @@ OTP_MAX_ATTEMPTS = env.int("OTP_MAX_ATTEMPTS", default=3)  # SRS §6.5.1
 # on an older build is nudged to update, and one older than `min` is told it must. Bumped when a
 # release adds something the app itself has to carry (e.g. the procurement pill and code gate).
 # The app checks these at startup and shows a bilingual "please install the new version" prompt.
-MOBILE_LATEST_VERSION = env("MOBILE_LATEST_VERSION", default="0.2.0")
-MOBILE_MIN_VERSION = env("MOBILE_MIN_VERSION", default="0.2.0")
+MOBILE_LATEST_VERSION = env("MOBILE_LATEST_VERSION", default="0.3.0")
+MOBILE_MIN_VERSION = env("MOBILE_MIN_VERSION", default="0.3.0")
+# Also refuse handsets from before the app sent its version at all (they cannot show the update
+# card, so they see the server's bilingual message instead). Turn ON only once the new APK is
+# published at MOBILE_UPDATE_URL — until then it would lock the whole field out.
+MOBILE_BLOCK_LEGACY_APPS = env.bool("MOBILE_BLOCK_LEGACY_APPS", default=False)
 # Where the APK is served from, shown as the install action. Blank hides the button.
 MOBILE_UPDATE_URL = env("MOBILE_UPDATE_URL", default="")
 
@@ -334,6 +344,42 @@ FIXED_LOGIN_OTP_CODE = env("FIXED_LOGIN_OTP_CODE", default="123456")
 # so always raise the server first, then ship the APK.
 IDEMPOTENCY_TTL_HOURS = env.int("IDEMPOTENCY_TTL_HOURS", default=168)
 LOW_STOCK_THRESHOLD = env.int("LOW_STOCK_THRESHOLD", default=5)
+
+# Proof-photo object detection (person / animal). Off unless a model file is named here AND
+# `onnxruntime` is installed — the field workflow and the rest of verification never depend on it.
+# Point it at a YOLO-family ONNX export and validate the output on site before trusting the figures
+# (see apps.ai_events.detection). Empty = detection disabled; brightness analysis still runs.
+AI_DETECTION_MODEL_PATH = env("AI_DETECTION_MODEL_PATH", default="")
+
+# What a member is charged for one insemination with sex-sorted (sexed) semen. Sexed semen is
+# a premium service priced apart from the ordinary breed rate, so it is a flat charge applied to
+# any straw whose breed is flagged `is_sex_sorted` — whatever that breed's own `rate` is — rather
+# than something an admin has to remember to price on every sexed breed row. One place to change
+# when the dairy revises the sexed price. Non-members are unaffected (they pay cash at the breed's
+# non-member rate). See apps.payments.pricing.price_for.
+SEX_SORTED_MEMBER_RATE = env.str("SEX_SORTED_MEMBER_RATE", default="500.00")
+
+# SUGAM demand: SUGAM has ONE product code for an insemination (0662) at a fixed unit rate of
+# ₹100, so a charge is written as a whole number of ₹100 units — a ₹100 conventional AI is Qty 1,
+# a ₹500 sex-sorted AI is Qty 5. When SUGAM later gets a material of its own for sexed semen, set
+# SUGAM_SEX_SORTED_PRODUCT_CODE (and optionally the name) and every sex-sorted row is written on
+# that code instead, one line per dose at the full ₹500 — no code change needed.
+SUGAM_UNIT_RATE = env.str("SUGAM_UNIT_RATE", default="100")
+SUGAM_SEX_SORTED_PRODUCT_CODE = env.str("SUGAM_SEX_SORTED_PRODUCT_CODE", default="")
+SUGAM_SEX_SORTED_PRODUCT_NAME = env.str("SUGAM_SEX_SORTED_PRODUCT_NAME", default="AI SEX SORTED")
+
+# SUGAM Demand Compiler — optional Ollama (local LLM) recommender. The compiler always works
+# deterministically (smallest-rate-first); when OLLAMA_ENABLED is on and a model is reachable at
+# OLLAMA_BASE_URL, it is asked to propose which products to remove and its answer is accepted only
+# after being re-validated against the money math. Off by default — nothing external is called.
+OLLAMA_ENABLED = env.bool("OLLAMA_ENABLED", default=False)
+OLLAMA_BASE_URL = env("OLLAMA_BASE_URL", default="http://localhost:11434")
+OLLAMA_MODEL = env("OLLAMA_MODEL", default="llama3.1")
+OLLAMA_TIMEOUT = env.int("OLLAMA_TIMEOUT", default=20)
+# One LLM call per over-budget member is slow, so only the first N members get an AI suggestion;
+# the rest fall back to the (instant, authoritative) smallest-rate rule, keeping the request
+# responsive even on a demand with hundreds of over-budget members.
+OLLAMA_MAX_MEMBERS = env.int("OLLAMA_MAX_MEMBERS", default=40)
 
 SMS_GATEWAY = {
     "PROVIDER": env("SMS_GATEWAY_PROVIDER", default="console"),

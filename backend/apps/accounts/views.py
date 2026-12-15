@@ -187,6 +187,36 @@ class OTPSendView(APIView):
 
 
 @extend_schema(tags=["auth"])
+class MobileCheckView(APIView):
+    """
+    Is this mobile number one that can sign in to the app?
+
+    Asked by the sign-in screen the moment the tenth digit is typed, so a Mait who mistyped, or
+    whose number the office never set, is told at once ("number not registered") instead of
+    waiting for an SMS that will never arrive. Uses exactly the lookup the OTP send does.
+
+    This does tell a caller whether a number is registered — the trade the dairy chose for the
+    field. It is throttled (``mobile_check``) so the workforce cannot be walked number by number,
+    and it sends nothing and reveals nothing beyond the yes/no.
+    """
+
+    permission_classes = [AllowAny]
+    authentication_classes: list = []
+    throttle_scope = "mobile_check"
+
+    @extend_schema(
+        summary="Check whether a mobile number is registered for app sign-in",
+        request=OTPSendSerializer,
+        responses={200: dict},
+    )
+    def post(self, request):
+        serializer = OTPSendSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user = OTPSendView._resolve_field_user(serializer.validated_data["mobile_no"])
+        return Response({"registered": user is not None})
+
+
+@extend_schema(tags=["auth"])
 class OTPVerifyView(APIView):
     """Verify a login OTP and issue tokens."""
 

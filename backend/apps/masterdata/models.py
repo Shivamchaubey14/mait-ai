@@ -398,6 +398,10 @@ class DataUploadLog(TimeStampedModel):
         FAILED = "failed", "Failed"
 
     upload_type = models.CharField(max_length=20, choices=UploadType.choices, db_index=True)
+    #: A procurement upload sent through the "Final Payment (ZRPAYTM)" tile rather than the daily
+    #: procurement one. The rows it imports are marked ``MemberProcurement.is_final`` — the cycle
+    #: is settled — so they drop out of current eligibility. Only meaningful for PROCUREMENT.
+    is_final_payment = models.BooleanField(default=False)
     file_name = models.CharField(max_length=255)
     file = models.FileField(upload_to="uploads/master-data/%Y/%m/")
     uploaded_by = models.ForeignKey(
@@ -501,8 +505,18 @@ class MemberProcurement(TimeStampedModel):
     avg_snf = models.DecimalField(max_digits=5, decimal_places=2, default=0)
     #: Rupees owed for the milk in the window — the figure eligibility is measured against.
     amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    #: What she was actually paid for the cycle after recoveries (SAP "Net Value"). Carried on
+    #: the final-payment (ZRPAYTM) rows; the deduction is ``amount - net_value``. Zero on the
+    #: ongoing daily rows, which have not been settled yet.
+    net_value = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     no_of_pouring_days = models.PositiveSmallIntegerField(default=0)
     no_of_pouring_shift = models.PositiveSmallIntegerField(default=0)
+
+    #: True when this row came from the cycle's *final payment* (the SAP ZRPAYTM report), which
+    #: settles the cycle: the AI charges were recovered from this milk, so it must no longer
+    #: count toward *current* eligibility. The daily/ongoing procurement rows carry False, and
+    #: those are what the open cycle's eligibility is summed from (``procurement.open_cycle``).
+    is_final = models.BooleanField(default=False, db_index=True)
 
     #: The upload this row came from, so a period can be traced to its file and audited.
     source_upload = models.ForeignKey(
@@ -645,3 +659,101 @@ def plants_with_counts() -> list[dict]:
         )
     rows.sort(key=lambda row: row["plant_name"])
     return rows
+
+
+# ==========================================================================
+# SAP Sale (Order) Generator config
+# --------------------------------------------------------------------------
+# Turns the SUGAM/zone demand into the SAP sales-order upload files. Ported from the
+# shwetDhara project (main_app/sap_order.py). Two admin-editable, seeded tables describe the
+# output: one row per output file (its SAP header constants + the ordered material-code
+# columns), and the product -> SAP material links the demand lines are mapped through. Nothing
+# about a run is persisted; only this configuration lives in the DB.
+# ==========================================================================
+class SapCategoryConfig(TimeStampedModel):
+    """One SAP output file (Cattle Feed / Ghee / AI) and its header constants."""
+
+    CATEGORY_CHOICES = [
+        ("CATTLE_FEED", "Cattle Feed"),
+        ("GHEE", "Ghee"),
+        ("AI", "AI Service"),
+    ]
+
+    category = models.CharField(max_length=20, choices=CATEGORY_CHOICES, unique=True)
+    order_type = models.CharField(
+        max_length=10,
+        help_text="SAP 'Order Type', e.g. ZO04 (cattle feed), ZO03 (ghee), ZSER (AI).",
+    )
+    vkorg = models.CharField(max_length=10, default="1000", help_text="VBAK-VKORG (sales org).")
+    vtweg = models.CharField(
+        max_length=10, default="02", help_text="VBAK-VTWEG (distribution channel)."
+    )
+    spart = models.CharField(max_length=10, help_text="VBAK-SPART (division), e.g. 03 / 04 / 06.")
+    sheet_name = models.CharField(
+        max_length=64,
+        help_text="Worksheet tab name in the generated file, e.g. 'E&I', 'GHEE', 'AI Service'.",
+    )
+    filename = models.CharField(
+        max_length=128,
+        help_text="Base file name for this sheet inside the ZIP (without extension).",
+    )
+    material_columns = models.TextField(
+        help_text="Comma/newline separated ordered SAP material codes that form the quantity "
+        "columns of this sheet, e.g. '3600000, 3600001, 3600004'.",
+    )
+    is_active = models.BooleanField(default=True)
+    display_order = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        verbose_name = "SAP Category Config"
+        verbose_name_plural = "SAP Category Configs"
+        ordering = ["display_order", "category"]
+
+    def __str__(self):
+        return f"{self.get_category_display()} ({self.order_type})"
+
+    def column_codes(self):
+        """Ordered list of material-code column headers, de-duplicated, blanks dropped."""
+        raw = (self.material_columns or "").replace("\n", ",").split(",")
+        out, seen = [], set()
+        for c in raw:
+            c = c.strip()
+            if c and c not in seen:
+                seen.add(c)
+                out.append(c)
+        return out
+
+
+class SapMaterialMapping(TimeStampedModel):
+    """SUGAM/zone demand product -> SAP material code + category (admin-editable, seeded)."""
+
+    category = models.CharField(max_length=20, choices=SapCategoryConfig.CATEGORY_CHOICES)
+    indent_product_name = models.CharField(
+        max_length=255,
+        unique=True,
+        help_text="Product Name exactly as in the demand sheet, e.g. 'Cattle feed SAG 50 kg'. "
+        "Matching ignores case, extra spaces, tabs and punctuation.",
+    )
+    indent_product_code = models.CharField(
+        max_length=50,
+        blank=True,
+        default="",
+        help_text="Optional demand 'Product Code' (e.g. 402) — matched before the name.",
+    )
+    sap_material_code = models.CharField(
+        max_length=50,
+        help_text="Target SAP material code (must be one of the category's columns), e.g. 3600010.",
+    )
+    sap_material_desc = models.CharField(
+        max_length=255, blank=True, default="", help_text="SAP material description, for reference."
+    )
+    is_active = models.BooleanField(default=True)
+    notes = models.CharField(max_length=255, blank=True, default="")
+
+    class Meta:
+        verbose_name = "SAP Material Mapping"
+        verbose_name_plural = "SAP Material Mappings"
+        ordering = ["category", "indent_product_name"]
+
+    def __str__(self):
+        return f"{self.indent_product_name} -> {self.sap_material_code}"

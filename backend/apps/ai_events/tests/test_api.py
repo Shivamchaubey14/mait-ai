@@ -406,6 +406,25 @@ class TestReading:
         results = admin_client.get(f"{BASE}/?search={member.mobile_no}").json()["results"]
         assert len(results) == 1
 
+    def test_search_matches_each_word_in_any_order(
+        self, admin_client, mait_client, payload, member
+    ):
+        """"sadhu saran" finds "Sadhu Kumar Saran".
+
+        Each word is matched on its own; the phrase need not appear as one contiguous run, and the
+        words need not be in the typed order. The old whole-phrase `icontains` left the box empty
+        until the operator pasted the name back verbatim.
+        """
+        member.member_name = "Sadhu Kumar Saran"
+        member.save(update_fields=["member_name"])
+        mait_client.post(f"{BASE}/", payload(), format="json")
+
+        assert admin_client.get(BASE + "/", {"search": "sadhu saran"}).json()["count"] == 1
+        # Order-independent.
+        assert admin_client.get(BASE + "/", {"search": "saran sadhu"}).json()["count"] == 1
+        # Every word must land: one that is nowhere narrows the set back to nothing.
+        assert admin_client.get(BASE + "/", {"search": "sadhu bhuvan"}).json()["count"] == 0
+
     def test_carries_the_names_the_offline_list_renders(self, mait_client, payload, member):
         """A cached row holding only foreign keys would render blank with no signal."""
         event_id = mait_client.post(f"{BASE}/", payload(), format="json").json()["id"]
@@ -422,7 +441,9 @@ class TestProcurementEligibility:
     another screen (`masterdata.procurement`).
     """
 
-    def _poured(self, member, amount, qty="90.00"):
+    def _poured(self, member, amount, qty="1.00"):
+        # qty is small (1 L) so the share EMI (₹1.60/L, taken before the AI) is a clean, minor
+        # deduction and these tests stay about the amount-vs-bar gate, not the share arithmetic.
         return MemberProcurement.objects.create(
             member=member,
             from_date=date(2026, 10, 1),
@@ -434,15 +455,39 @@ class TestProcurementEligibility:
     def test_a_member_below_the_bar_reads_not_eligible(self, admin_client, mait_client, payload, member):
         # The gate goes live once any procurement exists; ₹100 is the cheapest priced rate.
         BreedConfig.objects.create(animal_type=AnimalType.COW, code="GIR", name="Gir", rate=100)
-        self._poured(member, amount="40.00")
+        # Captured while the gate is still off — no procurement on record yet — so a below-bar
+        # member's event is allowed; her thin milk arrives afterwards, which is when the office
+        # reads "not eligible" on the record. (An ineligible member can no longer *start* an AI
+        # once her milk is on file; that capture gate is proved in test_capture_api.py.)
         event_id = mait_client.post(f"{BASE}/", payload(), format="json").json()["id"]
+        self._poured(member, amount="40.00")
 
         proc = admin_client.get(f"{BASE}/{event_id}/").json()["procurement"]
         assert proc["gated"] is True
         assert proc["eligible"] is False
-        assert proc["amount"] == "40.00"
+        assert proc["amount"] == "38.40"  # ₹40 poured − ₹1.60 share (1 L); still under the ₹100 bar
         assert proc["threshold"] == "100.00"
-        assert proc["period"]["qty"] == "90.00"
+        assert proc["period"]["qty"] == "1.00"
+
+    def test_a_mait_reading_the_event_gets_the_verdict_not_the_figures(
+        self, mait_client, payload, member
+    ):
+        """The Mait's own event row carries the verdict but none of the milk figures.
+
+        The amount, bar, litres and period are the dairy's private record and are not sent to the
+        handset at all — only the office sees them, on the portal (the admin cases above).
+        """
+        BreedConfig.objects.create(animal_type=AnimalType.COW, code="GIR", name="Gir", rate=100)
+        # Captured before her milk is on file (see the note above), so the event exists for the
+        # Mait to read back afterwards.
+        event_id = mait_client.post(f"{BASE}/", payload(), format="json").json()["id"]
+        self._poured(member, amount="40.00")
+
+        proc = mait_client.get(f"{BASE}/{event_id}/").json()["procurement"]
+        assert proc["eligible"] is False
+        assert proc["gated"] is True
+        for withheld in ("amount", "threshold", "qty", "period"):
+            assert withheld not in proc
 
     def test_a_member_over_the_bar_reads_eligible(self, admin_client, mait_client, payload, member):
         BreedConfig.objects.create(animal_type=AnimalType.COW, code="GIR", name="Gir", rate=100)
@@ -464,7 +509,7 @@ class TestProcurementEligibility:
 
         proc = admin_client.get(f"{BASE}/{event_id}/").json()["procurement"]
         assert proc["eligible"] is True
-        assert proc["amount"] == "250.00"
+        assert proc["amount"] == "248.40"  # ₹250 − ₹1.60 share (1 L)
 
     def test_a_non_member_carries_no_procurement(self, admin_client, mait, mpp):
         """A non-member pays cash on the spot and is never gated — the field is null for her."""

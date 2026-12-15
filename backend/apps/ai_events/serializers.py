@@ -10,6 +10,7 @@ compromised app.
 from __future__ import annotations
 
 from datetime import timedelta
+from decimal import Decimal
 
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema_field
@@ -18,6 +19,7 @@ from rest_framework import serializers
 from apps.animals.models import Animal
 from apps.inventory.models import Consumable
 from apps.masterdata.models import MPP, Member, NonMember
+from apps.masterdata.procurement import ai_deducted_from_periods, open_cycle_qty
 from apps.masterdata.procurement import decide_from_periods as decide_eligibility
 from apps.masterdata.procurement import serializer_context as procurement_context
 from apps.payments.models import Payment
@@ -286,6 +288,15 @@ class AIEventSerializer(serializers.ModelSerializer):
             return None
         member = obj.member
 
+        # Only the office (a portal admin) is shown the milk behind the verdict. A Mait reading
+        # the event row is told whether the member clears the bar and no more — the figures are
+        # the dairy's private record and are never put on the handset (not merely hidden in the
+        # app, but not sent from the server). Computed below only when there is an admin to send
+        # them to.
+        request = self.context.get("request")
+        viewer = getattr(request, "user", None)
+        viewer_is_admin = bool(viewer and getattr(viewer, "is_admin", False))
+
         gated = self.context.get("procurement_gated")
         threshold = self.context.get("procurement_threshold")
         if gated is None or threshold is None:
@@ -297,17 +308,35 @@ class AIEventSerializer(serializers.ModelSerializer):
 
         rows = list(member.procurements.all())  # prefetched, newest first (model Meta ordering)
         latest = rows[0] if rows else None
-        # Sum her latest cycle (a month that may have been uploaded in pieces) rather than the
-        # newest window alone — the one rule the member serializers also take.
-        decision = decide_eligibility(periods=rows, threshold=threshold, gated=gated)
+        # The AI already drawn against this cycle's milk, netted off the amount — from the page-
+        # wide map a list view builds (one query for the whole page), or computed for this one
+        # member when the serializer is used on its own.
+        ai_map = self.context.get("ai_deducted_map")
+        ai_deducted = (
+            ai_map.get(member.id, Decimal("0"))
+            if ai_map is not None
+            else ai_deducted_from_periods(member.id, rows)
+        )
+        # Her latest *open decadal* cycle, net of that AI — the one rule the member serializers
+        # also take, so the pill, the milk panel and the office never disagree.
+        decision = decide_eligibility(
+            periods=rows, threshold=threshold, gated=gated, ai_deducted=ai_deducted
+        )
         block = {
             "member_code": member.member_code,
             "member_name": member.member_name,
             "eligible": decision.eligible,
             "gated": decision.gated,
-            "threshold": str(decision.threshold),
-            "amount": str(decision.amount) if decision.amount is not None else None,
         }
+        # A Mait gets the verdict and stops there — the milk figures below are the office's.
+        if not viewer_is_admin:
+            return block
+        # The litres of that same open cycle (gross — the netting is a rupee recovery, not milk
+        # unpoured), so the note can pair the ₹ and the L of one figure.
+        cycle_qty = open_cycle_qty(rows)
+        block["threshold"] = str(decision.threshold)
+        block["amount"] = str(decision.amount) if decision.amount is not None else None
+        block["qty"] = str(cycle_qty) if cycle_qty is not None else None
         if latest is not None:
             block["period"] = {
                 # ISO strings, never raw `date` objects. DRF renders these to strings over HTTP

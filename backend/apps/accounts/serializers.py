@@ -131,6 +131,7 @@ class CurrentUserSerializer(serializers.ModelSerializer):
     sahayak_vendor_code = serializers.SerializerMethodField()
     assigned_mpp_codes = serializers.SerializerMethodField()
     portal_sections = serializers.SerializerMethodField()
+    app_sections = serializers.SerializerMethodField()
     zones = serializers.SerializerMethodField()
     store = serializers.SerializerMethodField()
 
@@ -150,10 +151,15 @@ class CurrentUserSerializer(serializers.ModelSerializer):
             "sahayak_vendor_code",
             "assigned_mpp_codes",
             "portal_sections",
+            "app_sections",
             "zones",
             "store",
         ]
         read_only_fields = fields
+
+    def get_app_sections(self, obj) -> list[str]:
+        """The mobile-app sections switched on for this account (its tabs and screens)."""
+        return obj.allowed_app_sections
 
     def get_portal_sections(self, obj) -> list[str]:
         """

@@ -73,6 +73,7 @@ def _row(serial: int, row) -> dict:
         "mait_name": row.mait_name,
         "vendor_code": row.vendor_code,
         "ai_performed": row.ai_performed,
+        "sexed_ai_performed": row.sexed_ai_performed,
         "commission": str(row.commission),
         "fixed_amount": str(row.fixed_amount),
         "gross": str(row.gross),
@@ -135,6 +136,7 @@ def mait_payment(request):
             "in_progress": report["month"] == timezone.localdate().replace(day=1),
             "scheme": {
                 "commission_per_ai": str(scheme.commission_per_ai),
+                "sex_sorted_commission_per_ai": str(scheme.sex_sorted_commission_per_ai),
                 "monthly_fixed_amount": str(scheme.monthly_fixed_amount),
                 "fixed_min_ai": scheme.fixed_min_ai,
             },
@@ -143,6 +145,7 @@ def mait_payment(request):
             "totals": {
                 "maits": report["totals"]["maits"],
                 "ai_performed": report["totals"]["ai_performed"],
+                "sexed_ai_performed": report["totals"]["sexed_ai_performed"],
                 "commission": str(report["totals"]["commission"]),
                 "fixed_amount": str(report["totals"]["fixed_amount"]),
                 "gross": str(report["totals"]["gross"]),
@@ -213,7 +216,13 @@ class PayoutSchemeSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = MaitPayoutScheme
-        fields = ["commission_per_ai", "monthly_fixed_amount", "fixed_min_ai", "straw_rate"]
+        fields = [
+            "commission_per_ai",
+            "sex_sorted_commission_per_ai",
+            "monthly_fixed_amount",
+            "fixed_min_ai",
+            "straw_rate",
+        ]
 
 
 @extend_schema(
