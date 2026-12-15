@@ -1,0 +1,372 @@
+"""
+AI Service Verification & Fraud Monitoring — the admin surface over the verification results.
+
+Four endpoints, all admin-only and behind the ``verification`` portal section:
+
+* ``summary``  — the headline tiles: how many proofs, how many at each risk band, how many still
+  unreviewed, duplicate/anomaly counts, and the recorded payment value sitting behind each band.
+* ``list``     — the queue itself: flagged events, filterable by band, status, review state, Mait,
+  MPP and date, newest first.
+* ``detail``   — one event's whole evidence picture: both photos, the duplicate collisions, the
+  GPS, the reasons, and the trail of review verdicts.
+* ``review``   — record a reviewer's verdict (approve / reject / recapture / escalate /
+  inconclusive) with a required reason. Appends to the audit trail; never moves money.
+
+Everything is scoped to the plants the account may see (``apps.core.scoping``) and reads the
+verification tables, never re-runs any image work. The money shown is recorded ``Payment`` amounts,
+not an estimate — "do not fabricate financial numbers".
+"""
+
+from __future__ import annotations
+
+import django_filters
+from django.db.models import Count, Q, Sum
+from django.utils import timezone
+from drf_spectacular.utils import extend_schema
+from rest_framework import serializers
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.exceptions import NotFound, ValidationError
+from rest_framework.generics import ListAPIView
+from rest_framework.response import Response
+
+from apps.accounts.models import PortalSection
+from apps.core.models import AuditLog
+from apps.core.permissions import IsAdmin, in_section
+from apps.core.scoping import apply_scope
+from apps.core.services import record_audit
+
+from .models import AIEvent, DuplicateMatch, VerificationResult, VerificationReview
+
+VERIFICATION_PERMS = [IsAdmin, in_section(PortalSection.VERIFICATION)]
+
+# The bands that make something worth a reviewer's time. Low is the ordinary, unremarkable capture.
+FLAGGED_BANDS = (
+    VerificationResult.Risk.MEDIUM,
+    VerificationResult.Risk.HIGH,
+    VerificationResult.Risk.CRITICAL,
+)
+
+
+def _scoped_results(request):
+    """Verification results for the plants this account may see, newest first."""
+    qs = VerificationResult.objects.select_related(
+        "event",
+        "event__mait",
+        "event__mpp",
+        "event__member",
+        "event__non_member",
+    )
+    return apply_scope(qs, request, path="event__mpp__plant_code")
+
+
+def _owner_name(event: AIEvent) -> str:
+    if event.member_id:
+        return event.member.member_name
+    if event.non_member_id:
+        return event.non_member.name
+    return ""
+
+
+# --------------------------------------------------------------------------------------
+# Summary
+# --------------------------------------------------------------------------------------
+@extend_schema(
+    summary="AI verification summary tiles",
+    description="Counts by risk band and review state, duplicate/anomaly totals, and the recorded "
+    "payment value behind each band. Scoped to the account's plants.",
+    responses={200: dict},
+)
+@api_view(["GET"])
+@permission_classes(VERIFICATION_PERMS)
+def summary(request):
+    results = _scoped_results(request)
+
+    by_risk = {
+        row["risk_level"]: row["n"]
+        for row in results.values("risk_level").annotate(n=Count("id"))
+    }
+    by_status = {
+        row["status"]: row["n"]
+        for row in results.values("status").annotate(n=Count("id"))
+    }
+
+    flagged = results.filter(risk_level__in=FLAGGED_BANDS)
+    # Unreviewed work: flagged, and nobody has recorded a verdict yet.
+    pending_review = flagged.filter(review_decision="").count()
+
+    # Recorded money behind each band — the verified payment on each event, summed. Real figures,
+    # not an estimate: this is what the dairy has actually paid out on evidence at this band.
+    exposure_rows = (
+        flagged.filter(event__payment__status="verified")
+        .values("risk_level")
+        .annotate(total=Sum("event__payment__amount"))
+    )
+    exposure = {row["risk_level"]: str(row["total"] or 0) for row in exposure_rows}
+
+    # Duplicate alerts: events that collide with another's photo, exact or near.
+    dup_events = (
+        results.filter(event__duplicate_matches__isnull=False).values("event_id").distinct().count()
+    )
+    exact_dup_events = (
+        results.filter(event__duplicate_matches__kind=DuplicateMatch.Kind.EXACT)
+        .values("event_id")
+        .distinct()
+        .count()
+    )
+    gallery = flagged.filter(event__photo_source=AIEvent.PhotoSource.GALLERY).count()
+
+    return Response(
+        {
+            "total": results.count(),
+            "by_risk": {
+                "low": by_risk.get("low", 0),
+                "medium": by_risk.get("medium", 0),
+                "high": by_risk.get("high", 0),
+                "critical": by_risk.get("critical", 0),
+            },
+            "by_status": {
+                "pending": by_status.get("pending", 0),
+                "processed": by_status.get("processed", 0),
+                "error": by_status.get("error", 0),
+            },
+            "flagged": flagged.count(),
+            "pending_review": pending_review,
+            "duplicate_events": dup_events,
+            "exact_duplicate_events": exact_dup_events,
+            "gallery_photos": gallery,
+            "exposure": exposure,
+        }
+    )
+
+
+# --------------------------------------------------------------------------------------
+# List
+# --------------------------------------------------------------------------------------
+class VerificationRowSerializer(serializers.Serializer):
+    event_id = serializers.IntegerField()
+    risk_level = serializers.CharField()
+    risk_score = serializers.IntegerField()
+    status = serializers.CharField()
+    review_decision = serializers.CharField()
+    reviewed = serializers.SerializerMethodField()
+    performed_at = serializers.DateTimeField(source="event.performed_at")
+    created_at = serializers.DateTimeField()
+    mait_name = serializers.CharField(source="event.mait.name", default="")
+    mpp_code = serializers.CharField(source="event.mpp.mpp_code", default="")
+    mpp_name = serializers.CharField(source="event.mpp.mpp_name", default="")
+    owner_name = serializers.SerializerMethodField()
+    thumbnail_url = serializers.CharField(source="event.ai_photo_thumbnail_url", default="")
+    duplicate_count = serializers.IntegerField(source="dup_count")
+    reasons = serializers.JSONField()
+
+    def get_reviewed(self, obj) -> bool:
+        return bool(obj.review_decision)
+
+    def get_owner_name(self, obj) -> str:
+        return _owner_name(obj.event)
+
+
+class VerificationFilter(django_filters.FilterSet):
+    risk_level = django_filters.CharFilter(field_name="risk_level")
+    status = django_filters.CharFilter(field_name="status")
+    review_decision = django_filters.CharFilter(field_name="review_decision")
+    reviewed = django_filters.BooleanFilter(method="filter_reviewed")
+    flagged = django_filters.BooleanFilter(method="filter_flagged")
+    mait = django_filters.NumberFilter(field_name="event__mait_id")
+    mpp_code = django_filters.CharFilter(field_name="event__mpp__mpp_code")
+    district_code = django_filters.CharFilter(field_name="event__mpp__district_code")
+    village_code = django_filters.CharFilter(field_name="event__mpp__village_code")
+    # On when the insemination happened, not when it was scored.
+    from_date = django_filters.DateFilter(field_name="event__performed_at", lookup_expr="date__gte")
+    to_date = django_filters.DateFilter(field_name="event__performed_at", lookup_expr="date__lte")
+    search = django_filters.CharFilter(method="filter_search")
+
+    class Meta:
+        model = VerificationResult
+        fields: list[str] = []
+
+    def filter_reviewed(self, queryset, name, value):
+        if value:
+            return queryset.exclude(review_decision="")
+        return queryset.filter(review_decision="")
+
+    def filter_flagged(self, queryset, name, value):
+        return queryset.filter(risk_level__in=FLAGGED_BANDS) if value else queryset
+
+    def filter_search(self, queryset, name, value):
+        return queryset.filter(
+            Q(event__mait__name__icontains=value)
+            | Q(event__mpp__mpp_name__icontains=value)
+            | Q(event__member__member_name__icontains=value)
+            | Q(event__non_member__name__icontains=value)
+            | Q(event__straw_unique_no__icontains=value)
+        )
+
+
+class VerificationListView(ListAPIView):
+    """The monitoring queue: flagged events, filterable, newest first."""
+
+    permission_classes = VERIFICATION_PERMS
+    serializer_class = VerificationRowSerializer
+    filterset_class = VerificationFilter
+
+    def get_queryset(self):
+        return _scoped_results(self.request).annotate(
+            dup_count=Count("event__duplicate_matches", distinct=True)
+        )
+
+
+# --------------------------------------------------------------------------------------
+# Detail
+# --------------------------------------------------------------------------------------
+@extend_schema(
+    summary="One event's verification evidence",
+    description="Both photos, duplicate collisions, GPS, reasons and the review history for one "
+    "AI event. 404 if the event is outside the account's scope or has no verification yet.",
+    responses={200: dict},
+)
+@api_view(["GET"])
+@permission_classes(VERIFICATION_PERMS)
+def detail(request, event_id: int):
+    result = _scoped_results(request).filter(event_id=event_id).first()
+    if result is None:
+        raise NotFound("No verification on file for this event.")
+    event = result.event
+
+    matches = (
+        DuplicateMatch.objects.filter(event=event)
+        .select_related("matched_event", "matched_event__mait")
+        .order_by("distance", "id")
+    )
+    duplicates = [
+        {
+            "matched_event_id": m.matched_event_id,
+            "kind": m.kind,
+            "distance": m.distance,
+            "mait_name": m.matched_event.mait.name if m.matched_event.mait_id else "",
+            "performed_at": m.matched_event.performed_at,
+            # Root-relative stored paths; the portal turns them into URLs with api.mediaUrl(),
+            # the same as every other proof photo it shows — absolutising here would bake in the
+            # wrong origin on the tunnel/dev path.
+            "thumbnail_url": m.matched_event.ai_photo_thumbnail_url,
+            "photo_url": m.matched_event.ai_photo_url,
+        }
+        for m in matches
+    ]
+
+    reviews = [
+        {
+            "decision": r.decision,
+            "note": r.note,
+            "actor": r.actor.get_full_name() or r.actor.username if r.actor_id else "",
+            "created_at": r.created_at,
+        }
+        for r in event.verification_reviews.select_related("actor").all()
+    ]
+
+    return Response(
+        {
+            "event_id": event.id,
+            "status": result.status,
+            "risk_level": result.risk_level,
+            "risk_score": result.risk_score,
+            "reasons": result.reasons,
+            "checks": result.checks,
+            "computed_at": result.computed_at,
+            "review": {
+                "decision": result.review_decision,
+                "note": result.review_note,
+                "reviewed_by": (
+                    result.reviewed_by.get_full_name() or result.reviewed_by.username
+                    if result.reviewed_by_id
+                    else ""
+                ),
+                "reviewed_at": result.reviewed_at,
+            },
+            "event": {
+                "straw_unique_no": event.straw_unique_no,
+                "performed_at": event.performed_at,
+                "created_at": event.created_at,
+                "photo_source": event.photo_source,
+                "gps_source": event.gps_source,
+                "gps_lat": str(event.gps_lat) if event.gps_lat is not None else None,
+                "gps_lng": str(event.gps_lng) if event.gps_lng is not None else None,
+                "mait_name": event.mait.name if event.mait_id else "",
+                "mpp_code": event.mpp.mpp_code if event.mpp_id else "",
+                "mpp_name": event.mpp.mpp_name if event.mpp_id else "",
+                "owner_name": _owner_name(event),
+                "owner_type": event.owner_type,
+                # The proof photo, and the animal's registration portrait — the pair a reviewer
+                # compares to judge whether the same animal was served. Root-relative; the portal
+                # builds the URL with api.mediaUrl().
+                "proof_photo_url": event.ai_photo_url,
+                "proof_thumbnail_url": event.ai_photo_thumbnail_url,
+                "animal_photo_url": event.animal.photo_url if event.animal_id else "",
+            },
+            "duplicates": duplicates,
+            "reviews": reviews,
+        }
+    )
+
+
+# --------------------------------------------------------------------------------------
+# Review
+# --------------------------------------------------------------------------------------
+class ReviewSerializer(serializers.Serializer):
+    decision = serializers.ChoiceField(choices=VerificationResult.Decision.choices)
+    note = serializers.CharField(max_length=2000)
+
+    def validate_note(self, value: str) -> str:
+        if not value.strip():
+            raise ValidationError("A reason is required for every review decision.")
+        return value.strip()
+
+
+@extend_schema(
+    summary="Record a review verdict on an event's evidence",
+    description="Appends a verdict (approve / reject / recapture / escalate / inconclusive) with a "
+    "required reason, and mirrors the latest verdict onto the result. Audited. Changes no payment "
+    "and does not reopen the event — the verdict is evidence for a decision, not the action.",
+    request=ReviewSerializer,
+    responses={200: dict},
+)
+@api_view(["POST"])
+@permission_classes(VERIFICATION_PERMS)
+def review(request, event_id: int):
+    result = _scoped_results(request).filter(event_id=event_id).first()
+    if result is None:
+        raise NotFound("No verification on file for this event.")
+
+    payload = ReviewSerializer(data=request.data)
+    payload.is_valid(raise_exception=True)
+    decision = payload.validated_data["decision"]
+    note = payload.validated_data["note"]
+
+    VerificationReview.objects.create(
+        event=result.event, decision=decision, note=note, actor=request.user
+    )
+    result.review_decision = decision
+    result.review_note = note
+    result.reviewed_by = request.user
+    result.reviewed_at = timezone.now()
+    result.save(update_fields=["review_decision", "review_note", "reviewed_by", "reviewed_at",
+                               "updated_at"])
+
+    # STATE_CHANGE: the verdict changes the evidence's review state. The decision and band go in
+    # meta so the trail says what was decided and against what risk, without a new action verb.
+    record_audit(
+        action=AuditLog.Action.STATE_CHANGE,
+        entity_type="ai_event",
+        entity_id=result.event_id,
+        actor=request.user,
+        meta={"ai_verification_review": decision, "risk_level": result.risk_level},
+        request=request,
+    )
+
+    return Response(
+        {
+            "event_id": result.event_id,
+            "review_decision": result.review_decision,
+            "reviewed_at": result.reviewed_at,
+        }
+    )

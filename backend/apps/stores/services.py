@@ -532,3 +532,134 @@ def reissue_code(handover: IndentHandover, *, store: Store, actor=None, request=
         meta={"new_code": True},
     )
     return handover
+
+
+# --------------------------------------------------------------------------------------
+# Transfers between locations (zonal manager)
+# --------------------------------------------------------------------------------------
+@transaction.atomic
+def transfer_stock(
+    *,
+    from_store: Store,
+    qty: int,
+    product_type: str = ProductType.STRAW,
+    breed: str = "",
+    product_ref_id: int = 0,
+    to_store: Store | None = None,
+    to_mait=None,
+    actor=None,
+    note: str = "",
+    request=None,
+) -> dict:
+    """
+    Move stock out of one location — to another depot, or straight to a Mait.
+
+    For a zonal manager whose Maits at one centre are empty while another depot has straws to
+    spare. Only what is *available* can leave (on hand less what is packed for Maits who have
+    a code), so a transfer never takes straws already promised to somebody.
+
+    To a depot: written as a ``transfer`` on both shelves, so each sums to its balance. To a
+    Mait: the depot's shelf goes down by a ``transfer`` and the Mait is credited through
+    ``add_mait_stock`` — the same path the office uses — so the straws are on their ledger and
+    are recovered on the payout like any other stock they hold.
+    """
+    if (to_store is None) == (to_mait is None):
+        raise serializers.ValidationError("Choose exactly one destination: a store or a Mait.")
+    if to_store is not None and to_store.pk == from_store.pk:
+        raise serializers.ValidationError({"to_store": ["Pick a different location to send to."]})
+    if qty is None or qty <= 0:
+        raise serializers.ValidationError({"qty": ["Transfer at least one."]})
+
+    if product_type == ProductType.STRAW:
+        breed = (breed or "").strip().upper()
+        if not breed:
+            raise serializers.ValidationError({"breed": ["Say which breed to send."]})
+        product_ref_id = 0
+    else:
+        breed = ""
+        if not product_ref_id:
+            raise serializers.ValidationError({"product_ref_id": ["Say which product to send."]})
+    product_ref_id = int(product_ref_id or 0)
+    item = (product_type, breed, product_ref_id)
+
+    # Lock both shelves, lower id first, so two transfers crossing each other cannot deadlock.
+    stores = sorted([from_store] + ([to_store] if to_store else []), key=lambda st: st.pk)
+    rows = {}
+    for store in stores:
+        rows[store.pk], _ = StoreStock.objects.select_for_update().get_or_create(
+            store=store,
+            product_type=product_type,
+            breed=breed,
+            product_ref_id=product_ref_id,
+            defaults={"qty_on_hand": 0},
+        )
+    source = rows[from_store.pk]
+    available = availability(from_store).get(item, {}).get("available", 0)
+    if qty > available:
+        raise serializers.ValidationError(
+            {"qty": [f"{from_store.name} has only {available} available to send."]}
+        )
+
+    label = breed or f"product #{product_ref_id}"
+    destination = to_store.name if to_store else getattr(to_mait, "name", "Mait")
+    text = (note or f"Transferred to {destination}")[:255]
+
+    source.qty_on_hand -= qty
+    source.save(update_fields=["qty_on_hand", "updated_at"])
+    StoreLedger.objects.create(
+        stock=source,
+        txn_type=StoreLedger.TxnType.TRANSFER,
+        qty=-qty,
+        balance_after=source.qty_on_hand,
+        note=text,
+        created_by=actor,
+    )
+
+    if to_store is not None:
+        target = rows[to_store.pk]
+        target.qty_on_hand += qty
+        target.save(update_fields=["qty_on_hand", "updated_at"])
+        StoreLedger.objects.create(
+            stock=target,
+            txn_type=StoreLedger.TxnType.TRANSFER,
+            qty=qty,
+            balance_after=target.qty_on_hand,
+            note=(note or f"Received from {from_store.name}")[:255],
+            created_by=actor,
+        )
+    else:
+        from apps.inventory.services import add_mait_stock
+
+        add_mait_stock(
+            mait=to_mait,
+            product_type=product_type,
+            qty=qty,
+            breed=breed,
+            product_ref_id=product_ref_id,
+            actor=actor,
+            note=(note or f"Sent from {from_store.name}")[:255],
+            request=request,
+        )
+
+    record_audit(
+        action=AuditLog.Action.UPDATE,
+        entity_type="store_transfer",
+        entity_id=source.id,
+        actor=actor,
+        request=request,
+        meta={
+            "from": from_store.code,
+            "to_store": getattr(to_store, "code", None),
+            "to_mait": getattr(to_mait, "id", None),
+            "item": label,
+            "qty": qty,
+        },
+    )
+    return {
+        "from_store": from_store.code,
+        "to_store": getattr(to_store, "code", None),
+        "to_mait": getattr(to_mait, "id", None),
+        "item": label,
+        "qty": qty,
+        "from_balance": source.qty_on_hand,
+    }

@@ -13,10 +13,25 @@ what lets the dairy price them apart, which it does.
 
 from __future__ import annotations
 
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
+
+from django.conf import settings
 
 from apps.animals.models import BreedConfig
 from apps.pregnancy.models import PregnancyRate
+
+
+def sex_sorted_member_rate() -> Decimal:
+    """The flat member charge for sex-sorted (sexed) semen (``settings.SEX_SORTED_MEMBER_RATE``).
+
+    A premium priced apart from the ordinary breed rate. Read through a helper so a malformed
+    override cannot take the pricing path down — it falls back to ₹500 rather than raising.
+    """
+    try:
+        rate = Decimal(str(settings.SEX_SORTED_MEMBER_RATE))
+    except (InvalidOperation, TypeError, ValueError):
+        return Decimal("500.00")
+    return rate if rate > 0 else Decimal("500.00")
 
 
 def price_for(*, breed: str, animal_type: str, owner_type: str) -> Decimal | None:
@@ -38,6 +53,13 @@ def price_for(*, breed: str, animal_type: str, owner_type: str) -> Decimal | Non
     )
     if config is None:
         return None
+
+    # Sex-sorted semen is a premium a member pays a flat rate for, whatever this breed's own
+    # `rate` is — the ordinary breed rate prices conventional straws, and a sexed straw of the
+    # same breed costs more. A non-member still pays the breed's cash rate: the sexed premium is
+    # a milk-deduction arrangement that does not apply to a yard payment.
+    if owner_type == "member" and config.is_sex_sorted:
+        return sex_sorted_member_rate()
 
     rate = config.rate if owner_type == "member" else config.non_member_rate
     return rate if rate and rate > 0 else None

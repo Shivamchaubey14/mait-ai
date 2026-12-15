@@ -60,6 +60,8 @@ LOCAL_APPS = [
     "apps.zonal",
     "apps.pregnancy",
     "apps.dashboard",
+    "apps.service_requests",
+    "apps.sync_feed",
 ]
 
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
@@ -87,6 +89,7 @@ MIDDLEWARE = [
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "apps.core.middleware.RequestIDMiddleware",
+    "apps.core.middleware.MinimumAppVersionMiddleware",
 ]
 
 ROOT_URLCONF = "config.urls"
@@ -198,6 +201,9 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_RATES": {
         # OTP endpoints are the fraud surface — throttled hardest (SRS §16).
         "otp_send": "5/hour",
+        # The sign-in screen's "is this number registered?" check, asked as the 10th digit is
+        # typed. Looser than a send (no SMS goes out) but bounded so the roster cannot be walked.
+        "mobile_check": "30/hour",
         # Revealing one member's full Aadhaar on the portal. Generous for a day on the phones,
         # nowhere near enough to read the 105,000-row roll through it.
         "aadhaar_reveal": "300/hour",
@@ -206,6 +212,10 @@ REST_FRAMEWORK = {
         # is throttled like the SMS it stands in for.
         "super_otp_request": "5/hour",
         "login": "20/hour",
+        # Password reset is an OTP door onto an office account, so it is throttled like the OTP
+        # endpoints rather than like login — tighter, because each request sends an SMS.
+        "password_reset_request": "5/hour",
+        "password_reset_verify": "10/hour",
         "upload": "10/hour",
         "burst": "120/min",
     },
@@ -292,7 +302,23 @@ SUPER_OTP_EXPIRY_SECONDS = env.int("SUPER_OTP_EXPIRY_SECONDS", default=600)
 SUPER_OTP_MAX_ATTEMPTS = env.int("SUPER_OTP_MAX_ATTEMPTS", default=5)
 # An ask nobody answered within this long leaves the queue.
 SUPER_OTP_REQUEST_TTL_HOURS = env.int("SUPER_OTP_REQUEST_TTL_HOURS", default=24)
+# The number a Mait with no signal rings for a farmer's code (accounts.field_codes). Shown on
+# the phone with a button to dial it; blank, and the phone says "call the office" without one.
+FIELD_OFFICE_PHONE = env("FIELD_OFFICE_PHONE", default="")
 OTP_MAX_ATTEMPTS = env.int("OTP_MAX_ATTEMPTS", default=3)  # SRS §6.5.1
+
+# The mobile app version the server expects. `latest` is what a fresh install carries; a handset
+# on an older build is nudged to update, and one older than `min` is told it must. Bumped when a
+# release adds something the app itself has to carry (e.g. the procurement pill and code gate).
+# The app checks these at startup and shows a bilingual "please install the new version" prompt.
+MOBILE_LATEST_VERSION = env("MOBILE_LATEST_VERSION", default="0.3.0")
+MOBILE_MIN_VERSION = env("MOBILE_MIN_VERSION", default="0.3.0")
+# Also refuse handsets from before the app sent its version at all (they cannot show the update
+# card, so they see the server's bilingual message instead). Turn ON only once the new APK is
+# published at MOBILE_UPDATE_URL — until then it would lock the whole field out.
+MOBILE_BLOCK_LEGACY_APPS = env.bool("MOBILE_BLOCK_LEGACY_APPS", default=False)
+# Where the APK is served from, shown as the install action. Blank hides the button.
+MOBILE_UPDATE_URL = env("MOBILE_UPDATE_URL", default="")
 
 # Numbers that receive a known OTP instead of a random one, so the app can be demonstrated
 # without a live SMS gateway.
@@ -304,13 +330,81 @@ OTP_MAX_ATTEMPTS = env.int("OTP_MAX_ATTEMPTS", default=3)  # SRS §6.5.1
 # Empty here and populated only in dev. `production.py` refuses to boot if it is non-empty.
 DEV_FIXED_OTP_NUMBERS = env.list("DEV_FIXED_OTP_NUMBERS", default=[])
 DEV_FIXED_OTP_CODE = env("DEV_FIXED_OTP_CODE", default="123456")
-IDEMPOTENCY_TTL_HOURS = env.int("IDEMPOTENCY_TTL_HOURS", default=24)
+# The fixed code an account signs in with when an admin has turned on `User.fixed_otp_enabled`
+# — the training / SMS-outage switch. Unlike `DEV_FIXED_OTP_*` this is a real, audited
+# production feature, so it is not refused anywhere; it only ever applies to the specific
+# accounts an admin has flipped it on for.
+FIXED_LOGIN_OTP_CODE = env("FIXED_LOGIN_OTP_CODE", default="123456")
+# How long the server remembers an idempotency key and replays its stored response. This is
+# also the window a queued offline write stays safely resendable: past it a resend is read as a
+# new request, which is how one insemination becomes two records (ADR 0003). Set to a week to
+# match the refresh-token lifetime the offline queue is built around — a Mait who spends days in
+# a dead patch still drains every capture on reconnect instead of stranding it at `straw_verified`.
+# The mobile client's IDEMPOTENCY_TTL_HOURS (mobile/src/config/env.ts) MUST stay <= this value,
+# so always raise the server first, then ship the APK.
+IDEMPOTENCY_TTL_HOURS = env.int("IDEMPOTENCY_TTL_HOURS", default=168)
 LOW_STOCK_THRESHOLD = env.int("LOW_STOCK_THRESHOLD", default=5)
+
+# Proof-photo object detection (person / animal). Off unless a model file is named here AND
+# `onnxruntime` is installed — the field workflow and the rest of verification never depend on it.
+# Point it at a YOLO-family ONNX export and validate the output on site before trusting the figures
+# (see apps.ai_events.detection). Empty = detection disabled; brightness analysis still runs.
+AI_DETECTION_MODEL_PATH = env("AI_DETECTION_MODEL_PATH", default="")
+
+# What a member is charged for one insemination with sex-sorted (sexed) semen. Sexed semen is
+# a premium service priced apart from the ordinary breed rate, so it is a flat charge applied to
+# any straw whose breed is flagged `is_sex_sorted` — whatever that breed's own `rate` is — rather
+# than something an admin has to remember to price on every sexed breed row. One place to change
+# when the dairy revises the sexed price. Non-members are unaffected (they pay cash at the breed's
+# non-member rate). See apps.payments.pricing.price_for.
+SEX_SORTED_MEMBER_RATE = env.str("SEX_SORTED_MEMBER_RATE", default="500.00")
+
+# SUGAM demand: SUGAM has ONE product code for an insemination (0662) at a fixed unit rate of
+# ₹100, so a charge is written as a whole number of ₹100 units — a ₹100 conventional AI is Qty 1,
+# a ₹500 sex-sorted AI is Qty 5. When SUGAM later gets a material of its own for sexed semen, set
+# SUGAM_SEX_SORTED_PRODUCT_CODE (and optionally the name) and every sex-sorted row is written on
+# that code instead, one line per dose at the full ₹500 — no code change needed.
+SUGAM_UNIT_RATE = env.str("SUGAM_UNIT_RATE", default="100")
+SUGAM_SEX_SORTED_PRODUCT_CODE = env.str("SUGAM_SEX_SORTED_PRODUCT_CODE", default="")
+SUGAM_SEX_SORTED_PRODUCT_NAME = env.str("SUGAM_SEX_SORTED_PRODUCT_NAME", default="AI SEX SORTED")
+
+# SUGAM Demand Compiler — optional Ollama (local LLM) recommender. The compiler always works
+# deterministically (smallest-rate-first); when OLLAMA_ENABLED is on and a model is reachable at
+# OLLAMA_BASE_URL, it is asked to propose which products to remove and its answer is accepted only
+# after being re-validated against the money math. Off by default — nothing external is called.
+OLLAMA_ENABLED = env.bool("OLLAMA_ENABLED", default=False)
+OLLAMA_BASE_URL = env("OLLAMA_BASE_URL", default="http://localhost:11434")
+OLLAMA_MODEL = env("OLLAMA_MODEL", default="llama3.1")
+OLLAMA_TIMEOUT = env.int("OLLAMA_TIMEOUT", default=20)
+# One LLM call per over-budget member is slow, so only the first N members get an AI suggestion;
+# the rest fall back to the (instant, authoritative) smallest-rate rule, keeping the request
+# responsive even on a demand with hundreds of over-budget members.
+OLLAMA_MAX_MEMBERS = env.int("OLLAMA_MAX_MEMBERS", default=40)
 
 SMS_GATEWAY = {
     "PROVIDER": env("SMS_GATEWAY_PROVIDER", default="console"),
     "API_KEY": env("SMS_GATEWAY_API_KEY", default=""),
-    "SENDER_ID": env("SMS_GATEWAY_SENDER_ID", default="MAITAI"),
+    "SENDER_ID": env("SMS_GATEWAY_SENDER_ID", default="SHWETD"),
+    # smsfortius (Shwetdhara's DLT account). The API key is a secret and is read only from the
+    # environment — never committed. The endpoint, sender id and DLT template ids are
+    # registration metadata, so they carry the dairy's real values as defaults.
+    "BASE_URL": env("SMS_GATEWAY_BASE_URL", default="https://smsfortius.work/V2/apikey.php"),
+    "TEMPLATES": {
+        # A Mait, store keeper or zonal manager signing in — "tell no one".
+        "login": {
+            "template_id": env("SMS_TEMPLATE_LOGIN", default="1777179118415192372"),
+            "text": "Welcome to MAIT A.I. लॉगिन ओटीपी {#var#} है। किसी को न बताएं।Shwetdhara",
+        },
+        # A farmer confirming her identity or authorising a payment: she reads the code to the
+        # Mait. The one template the dairy registered for every farmer-facing step.
+        "verify": {
+            "template_id": env("SMS_TEMPLATE_VERIFY", default="1777179118440743640"),
+            "text": (
+                "Shwetdhara MAIT A.I. में पहचान की पुष्टि के लिए ओटीपी {#var#} है। "
+                "यह otp MAIT को बताएं।"
+            ),
+        },
+    },
 }
 
 # --------------------------------------------------------------------------------------

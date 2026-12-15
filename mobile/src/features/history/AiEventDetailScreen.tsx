@@ -25,9 +25,9 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
   View,
 } from 'react-native';
+import AppText from '@/components/AppText';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
@@ -35,15 +35,17 @@ import { useTranslation } from 'react-i18next';
 import { useGetAiEventQuery, useGetAiEventTimelineQuery, useListBreedsQuery } from '@api/endpoints';
 import type { AIEvent } from '@api/types';
 import { BrandMark } from '@/components/brand';
+import Glyph, { GlyphName, STRAW_GLYPH } from '@/components/glyph';
 import Problem, { useOnline } from '@/components/problem';
 import { SkeletonList } from '@/components/states';
 import { whatIsMissing } from '@/features/aiFlow/resume';
 import { mediaUrl } from '@/config/env';
 import {
   colors,
+  green,
+  ink,
   MIN_TOUCH_TARGET,
   radius,
-  shadows,
   spacing,
   typography,
   yolk,
@@ -93,37 +95,65 @@ function standingOf(event: AIEvent): Standing {
  * One fact in a box: what it is, the figure, and the qualifier that stops the figure being
  * misread. "₹ 50" alone is a number a farmer can argue with; "₹ 50 / deducted from milk" is
  * an answer.
+ *
+ * Always in a colour — green settled, yolk waiting, red missing, blue a fact, slate nothing to
+ * say — with its glyph on a solid chip, so the four read before a word of them is.
  */
+type Tone = 'good' | 'warn' | 'bad' | 'info' | 'slate';
+
+const SOLID: Record<Tone, string> = {
+  good: colors.primary,
+  warn: yolk[500],
+  bad: colors.error,
+  info: colors.info,
+  slate: ink[400],
+};
+
+/** A word on a wash: green and yolk read darker than their solids. */
+const WORD: Record<Tone, string> = {
+  good: colors.primaryDark,
+  warn: yolk[800],
+  bad: colors.error,
+  info: colors.info,
+  slate: ink[500],
+};
+
+function onSolid(tone: Tone): string {
+  return tone === 'warn' ? colors.ink : colors.surface;
+}
+
 function Tile({
   icon,
   label,
   value,
   note,
-  tone = 'plain',
+  tone,
   testID,
 }: {
-  icon: React.ComponentProps<typeof Ionicons>['name'];
+  icon: GlyphName;
   label: string;
   value: string;
   note?: string;
-  tone?: 'plain' | 'good' | 'info' | 'warn';
+  tone: Tone;
   testID?: string;
 }): React.JSX.Element {
   return (
-    <View style={[styles.tile, styles[`tile_${tone}`]]} testID={testID}>
+    <View style={[styles.tile, styles[`tone_${tone}`]]} testID={testID}>
       <View style={styles.tileHead}>
-        <Ionicons name={icon} size={13} color={colors.textMuted} />
-        <Text style={styles.tileLabel} numberOfLines={1}>
+        <View style={[styles.chip, { backgroundColor: SOLID[tone] }]}>
+          <Glyph name={icon} size={15} color={onSolid(tone)} />
+        </View>
+        <AppText style={[styles.tileLabel, { color: WORD[tone] }]} numberOfLines={1}>
           {label}
-        </Text>
+        </AppText>
       </View>
-      <Text style={styles.tileValue} numberOfLines={1} adjustsFontSizeToFit>
+      <AppText style={styles.tileValue} numberOfLines={1} adjustsFontSizeToFit>
         {value}
-      </Text>
+      </AppText>
       {!!note && (
-        <Text style={styles.tileNote} numberOfLines={2}>
+        <AppText style={[styles.tileNote, { color: WORD[tone] }]} numberOfLines={2}>
           {note}
-        </Text>
+        </AppText>
       )}
     </View>
   );
@@ -136,10 +166,12 @@ function Tile({
  * thing that happened in order — a column of loose dots reads as four unrelated notes.
  */
 function TrailStep({
+  n,
   note,
   meta,
   last,
 }: {
+  n: number;
   note: string;
   meta: string;
   last: boolean;
@@ -147,12 +179,18 @@ function TrailStep({
   return (
     <View style={styles.step}>
       <View style={styles.stepRail}>
-        <View style={styles.stepDot} />
+        {/* Numbered, and the latest in green: where the capture has got to. */}
+        <View style={[styles.stepDot, last && styles.stepDotLast]}>
+          <AppText style={styles.stepDotLabel}>{n}</AppText>
+        </View>
         {!last && <View style={styles.stepLine} />}
       </View>
-      <View style={styles.stepBody}>
-        <Text style={styles.stepNote}>{note}</Text>
-        <Text style={styles.stepMeta}>{meta}</Text>
+      <View style={[styles.stepBody, last && styles.stepBodyLast]}>
+        <AppText style={styles.stepNote}>{note}</AppText>
+        <View style={styles.stepMetaLine}>
+          <Ionicons name="time-outline" size={12} color={ink[500]} />
+          <AppText style={styles.stepMeta}>{meta}</AppText>
+        </View>
       </View>
     </View>
   );
@@ -166,6 +204,8 @@ export default function AiEventDetailScreen({
   onBack,
   onResume,
   busy = false,
+  pendingPhoto = null,
+  sending = false,
 }: {
   eventId: number;
   onBack: () => void;
@@ -180,6 +220,17 @@ export default function AiEventDetailScreen({
    * button a Mait taps four times.
    */
   busy?: boolean;
+  /**
+   * The proof photo for this record that is still on the phone's queue, waiting to send.
+   *
+   * This screen reads the server, which has not seen a queued photo yet — so without this it
+   * would show "proof photo never taken" over a photo that is right here and about to go. When
+   * present, the screen says the truth (taken, waiting), shows the local photo, and offers to
+   * push it now rather than sending the Mait to retake one they already have.
+   */
+  pendingPhoto?: { photoUri: string | null; failed: boolean } | null;
+  /** A drain is in flight, so the auto-send status says "Sending…" rather than "will send". */
+  sending?: boolean;
 }): React.JSX.Element {
   const { t, i18n } = useTranslation();
   const insets = useSafeAreaInsets();
@@ -268,7 +319,14 @@ export default function AiEventDetailScreen({
         : t('aiEvent.notConfirmed');
 
   const located = !!event.gps_lat && !!event.gps_lng;
-  const photo = mediaUrl(event.ai_photo_url);
+  /**
+   * The photo on the phone's queue for this record, waiting to send — shown while the server
+   * has none of its own. A local `file://` URI, so it is used as-is and never run through
+   * `mediaUrl`, which would prepend the server origin and break it.
+   */
+  const queuedPhotoUri = (waiting && pendingPhoto?.photoUri) || null;
+  const photoQueued = waiting && !!pendingPhoto;
+  const photo = mediaUrl(event.ai_photo_url) || queuedPhotoUri || undefined;
   /**
    * A photo chosen from the gallery rather than taken here.
    *
@@ -280,11 +338,13 @@ export default function AiEventDetailScreen({
   const chosen = event.photo_source === 'gallery';
 
   /** Said in both places the photo appears, so the two can never disagree about it. */
-  const photoCaption = !photo
-    ? t('aiEvent.photoPending')
-    : t(chosen ? 'aiEvent.photoChosen' : 'aiEvent.photoCaption', {
-        when: shortStamp(event.performed_at ?? event.created_at),
-      });
+  const photoCaption = photoQueued
+    ? t('aiEvent.photoWaitingToSend')
+    : !photo
+      ? t('aiEvent.photoPending')
+      : t(chosen ? 'aiEvent.photoChosen' : 'aiEvent.photoCaption', {
+          when: shortStamp(event.performed_at ?? event.created_at),
+        });
 
   const trailRows = trail.data ?? [];
 
@@ -307,55 +367,111 @@ export default function AiEventDetailScreen({
           <BrandMark size="small" />
 
           <View style={[styles.standing, styles[`standing_${standing}`]]} testID="ai-event-status">
-            <Text style={[styles.standingLabel, styles[`standingLabel_${standing}`]]}>
+            <Ionicons
+              name={
+                standing === 'completed'
+                  ? 'checkmark-circle'
+                  : standing === 'waiting'
+                    ? 'time'
+                    : 'close-circle'
+              }
+              size={14}
+              color={standing === 'waiting' ? colors.ink : colors.surface}
+            />
+            <AppText style={[styles.standingLabel, styles[`standingLabel_${standing}`]]}>
               {t(`aiEvent.state_${standing}`)}
-            </Text>
+            </AppText>
           </View>
         </View>
 
-        <Text style={styles.heroTitle} numberOfLines={1}>
+        <AppText style={styles.heroTitle} numberOfLines={1}>
           {event.owner_name}
-        </Text>
+        </AppText>
         {/* Two quiet lines rather than one long one: the first identifies the record for
             somebody on a phone call, the second identifies the animal for somebody in a yard.
             They are different questions asked by different people. */}
-        <Text style={styles.heroLine}>
-          {[
-            t('aiEvent.eventNo', { id: event.id }),
-            member ? event.member_code : t('aiEvent.nonMember'),
-            event.mpp_name,
-          ]
-            .filter(Boolean)
-            .join(' · ')}
-        </Text>
-        <Text style={styles.heroLine}>
-          {stamp(event.performed_at ?? event.created_at)} · {animal}
-        </Text>
+        <View style={styles.heroPills}>
+          <View style={[styles.heroPill, styles.heroPillSlate]}>
+            <Ionicons name="document-text" size={12} color={colors.surface} />
+            <AppText style={styles.heroPillLabel}>{t('aiEvent.eventNo', { id: event.id })}</AppText>
+          </View>
+          <View
+            style={[styles.heroPill, member ? styles.heroPillInfo : styles.heroPillWarm]}
+            testID="ai-event-owner"
+          >
+            <Ionicons
+              name={member ? 'people' : 'person'}
+              size={12}
+              color={member ? colors.surface : colors.ink}
+            />
+            <AppText style={[styles.heroPillLabel, !member && { color: colors.ink }]}>
+              {member ? event.member_code : t('aiEvent.nonMember')}
+            </AppText>
+          </View>
+          {!!event.mpp_name && (
+            <View style={[styles.heroPill, styles.heroPillSlate]}>
+              <Ionicons name="home" size={12} color={colors.surface} />
+              <AppText style={styles.heroPillLabel} numberOfLines={1}>
+                {event.mpp_name}
+              </AppText>
+            </View>
+          )}
+        </View>
+        <View style={styles.heroFacts}>
+          <Ionicons name="calendar" size={13} color={colors.surface} />
+          <AppText style={styles.heroLine}>{stamp(event.performed_at ?? event.created_at)}</AppText>
+          <Ionicons name="paw" size={13} color={colors.surface} />
+          <AppText style={[styles.heroLine, styles.heroLineShrink]} numberOfLines={1}>
+            {animal}
+          </AppText>
+        </View>
       </View>
 
       <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
         {/* What is missing, before anything else on the screen. A Mait who opened this row
-            opened it because of this sentence. */}
-        {waiting && (
-          <View style={styles.alert} testID="ai-event-alert">
-            <Ionicons name="alert-circle" size={18} color={colors.error} />
+            opened it because of this sentence.
+
+            But a record whose photo is on the queue is not missing it — the server simply has
+            not been reached yet. So that case gets a calm, yolk "taken, waiting to send" rather
+            than the red "never taken", which is the lie that sent Maits back to retake a photo
+            they already had. */}
+        {photoQueued ? (
+          <View style={[styles.alert, styles.alertWaiting]} testID="ai-event-alert">
+            <View style={[styles.chipLarge, { backgroundColor: yolk[500] }]}>
+              <Ionicons name="cloud-upload" size={20} color={colors.ink} />
+            </View>
             <View style={styles.alertBody}>
-              <Text style={styles.alertTitle}>{t(`aiEvent.missing_${missing}`)}</Text>
-              <Text style={styles.alertText}>
-                {/* The cash sentence only where cash was actually taken. A non-member at
-                    `photo_captured` has handed over nothing yet, and telling a Mait that
-                    money is unconfirmed when none was collected sends them looking for it. */}
-                {missing === 'payment_pending' && !member && charge
-                  ? t('aiEvent.missingBodyCash', { amount: `₹ ${Math.round(Number(charge))}` })
-                  : t(`aiEvent.missingBody_${missing}`)}
-              </Text>
+              <AppText style={styles.alertTitle}>{t('aiEvent.photoQueuedTitle')}</AppText>
+              <AppText style={[styles.alertText, styles.alertTextWaiting]}>
+                {t('aiEvent.photoQueuedBody')}
+              </AppText>
             </View>
           </View>
+        ) : (
+          waiting && (
+            <View style={styles.alert} testID="ai-event-alert">
+              <View style={[styles.chipLarge, { backgroundColor: colors.error }]}>
+                <Ionicons name="alert" size={20} color={colors.surface} />
+              </View>
+              <View style={styles.alertBody}>
+                <AppText style={styles.alertTitle}>{t(`aiEvent.missing_${missing}`)}</AppText>
+                <AppText style={styles.alertText}>
+                  {/* The cash sentence only where cash was actually taken. A non-member at
+                      `photo_captured` has handed over nothing yet, and telling a Mait that
+                      money is unconfirmed when none was collected sends them looking for it. */}
+                  {missing === 'payment_pending' && !member && charge
+                    ? t('aiEvent.missingBodyCash', { amount: `₹ ${Math.round(Number(charge))}` })
+                    : t(`aiEvent.missingBody_${missing}`)}
+                </AppText>
+              </View>
+            </View>
+          )
         )}
 
         <View style={styles.tiles}>
           <Tile
-            icon="git-branch-outline"
+            icon={STRAW_GLYPH}
+            tone="info"
             label={t('aiEvent.breed')}
             value={breedName(event.semen_breed || event.breed)}
             note={t('aiEvent.doseCount', {
@@ -365,15 +481,17 @@ export default function AiEventDetailScreen({
             testID="tile-breed"
           />
           <Tile
-            icon="pricetag-outline"
+            icon="cash"
             label={t('aiEvent.payment')}
             value={chargeLabel}
             note={paymentNote}
-            tone={event.payment?.is_verified ? 'good' : event.payment ? 'warn' : 'plain'}
+            // A member's deduction is settled the moment it is recorded — the dairy takes it
+            // from her milk — so only a non-member's unconfirmed cash waits.
+            tone={!event.payment ? 'bad' : member || event.payment.is_verified ? 'good' : 'warn'}
             testID="tile-payment"
           />
           <Tile
-            icon="location-outline"
+            icon="location"
             label={t('aiEvent.location')}
             value={
               located
@@ -387,15 +505,15 @@ export default function AiEventDetailScreen({
                   : t('aiEvent.fromTheHandset')
                 : undefined
             }
-            tone={located ? 'info' : 'plain'}
+            tone={located ? 'info' : 'slate'}
             testID="tile-location"
           />
           <Tile
-            icon="cloud-done-outline"
+            icon={event.completed_at ? 'cloud-done' : 'phone-portrait'}
             label={t('aiEvent.recorded')}
             value={event.completed_at ? clock(event.completed_at) : t('aiEvent.notYet')}
             note={event.completed_at ? t('aiEvent.onTheServer') : t('aiEvent.stillOnThisPhone')}
-            tone={event.completed_at ? 'good' : 'plain'}
+            tone={event.completed_at ? 'good' : 'warn'}
             testID="tile-recorded"
           />
         </View>
@@ -409,21 +527,28 @@ export default function AiEventDetailScreen({
         {event.consumables?.length > 0 && (
           <View style={styles.used} testID="ai-event-used">
             <View style={styles.usedHead}>
-              <Ionicons name="cube-outline" size={16} color={colors.info} />
-              <Text style={[styles.usedTitle, styles.usedTitleTone]}>{t('aiEvent.used')}</Text>
+              <View style={[styles.chip, { backgroundColor: colors.primary }]}>
+                <Ionicons name="flask" size={15} color={colors.surface} />
+              </View>
+              <AppText style={styles.usedTitle}>{t('aiEvent.used')}</AppText>
+              <View style={styles.usedCount}>
+                <AppText style={styles.usedCountLabel}>{event.consumables.length}</AppText>
+              </View>
             </View>
 
             {event.consumables.map(line => (
               <View key={line.code} style={styles.usedRow}>
                 <View style={styles.usedBody}>
-                  <Text style={styles.usedName} numberOfLines={1}>
+                  <AppText style={styles.usedName} numberOfLines={1}>
                     {line.name}
-                  </Text>
-                  <Text style={styles.usedMeta}>{line.code}</Text>
+                  </AppText>
+                  <AppText style={styles.usedMeta}>{line.code}</AppText>
                 </View>
-                <Text style={styles.usedQty}>
-                  {t('aiEvent.usedQty', { count: line.qty, unit: line.unit })}
-                </Text>
+                <View style={styles.usedQty}>
+                  <AppText style={styles.usedQtyLabel}>
+                    {t('aiEvent.usedQty', { count: line.qty, unit: line.unit })}
+                  </AppText>
+                </View>
               </View>
             ))}
           </View>
@@ -432,7 +557,19 @@ export default function AiEventDetailScreen({
         {/* The photo, at the size it is worth showing. Never a thumbnail: it is the evidence
             the whole record hangs on, and a farmer has to be able to recognise her own animal
             in it from arm's length. */}
-        <View style={styles.photoCard}>
+        <View style={[styles.photoCard, chosen ? styles.tone_warn : styles.tone_info]}>
+          <View style={styles.photoHead}>
+            <View style={[styles.chip, { backgroundColor: chosen ? yolk[500] : colors.info }]}>
+              <Ionicons
+                name={chosen ? 'images' : 'camera'}
+                size={15}
+                color={chosen ? colors.ink : colors.surface}
+              />
+            </View>
+            <AppText style={[styles.photoTitle, { color: chosen ? yolk[800] : colors.info }]}>
+              {t('aiEvent.proofPhoto')}
+            </AppText>
+          </View>
           {/* Tapping it opens it whole. The card crops to a 180pt band so the page below it
               stays reachable, and a cropped photograph is exactly the wrong thing to settle
               an argument with — the ear tag a farmer is being asked to recognise is as often
@@ -464,13 +601,20 @@ export default function AiEventDetailScreen({
             ) : (
               <View style={styles.photoEmpty} testID="ai-event-photo-empty">
                 <Ionicons name="camera-outline" size={22} color={colors.surface} />
-                <Text style={styles.photoEmptyLabel}>{t('aiEvent.noPhotoYet')}</Text>
+                <AppText style={styles.photoEmptyLabel}>{t('aiEvent.noPhotoYet')}</AppText>
               </View>
             )}
           </Pressable>
-          <Text style={[styles.photoCaption, chosen && styles.photoCaptionChosen]}>
-            {photoCaption}
-          </Text>
+          <View style={styles.photoCaptionLine}>
+            <Ionicons
+              name={chosen ? 'warning' : photo ? 'time' : 'hourglass'}
+              size={13}
+              color={chosen ? yolk[800] : colors.info}
+            />
+            <AppText style={[styles.photoCaption, chosen && styles.photoCaptionChosen]}>
+              {photoCaption}
+            </AppText>
+          </View>
         </View>
 
         {/* Closed by default on a finished event, because nothing about it is in question;
@@ -482,24 +626,35 @@ export default function AiEventDetailScreen({
             style={({ pressed }) => [styles.trailToggle, pressed && styles.trailTogglePressed]}
             testID="ai-event-trail-open"
           >
-            <Ionicons name="reload-outline" size={16} color={colors.primaryDark} />
-            <Text style={styles.trailToggleLabel}>{t('aiEvent.seeTheTrail')}</Text>
+            <View style={[styles.chip, { backgroundColor: ink[500] }]}>
+              <Ionicons name="git-commit" size={15} color={colors.surface} />
+            </View>
+            <AppText style={styles.trailToggleLabel}>{t('aiEvent.seeTheTrail')}</AppText>
+            <Ionicons name="chevron-down" size={16} color={ink[500]} />
           </Pressable>
         ) : (
           <View style={styles.trail} testID="ai-event-trail">
             <View style={styles.trailHead}>
-              <Ionicons name="reload-outline" size={16} color={colors.textMuted} />
-              <Text style={styles.trailTitle}>{t('aiEvent.auditTrail')}</Text>
+              <View style={[styles.chip, { backgroundColor: ink[500] }]}>
+                <Ionicons name="git-commit" size={15} color={colors.surface} />
+              </View>
+              <AppText style={styles.trailTitle}>{t('aiEvent.auditTrail')}</AppText>
+              {trailRows.length > 0 && (
+                <View style={styles.trailCount}>
+                  <AppText style={styles.trailCountLabel}>{trailRows.length}</AppText>
+                </View>
+              )}
             </View>
 
             {trail.isLoading ? (
               <ActivityIndicator color={colors.primary} />
             ) : trailRows.length === 0 ? (
-              <Text style={styles.trailEmpty}>{t('aiEvent.trailUnavailable')}</Text>
+              <AppText style={styles.trailEmpty}>{t('aiEvent.trailUnavailable')}</AppText>
             ) : (
               trailRows.map((entry, index) => (
                 <TrailStep
                   key={entry.id}
+                  n={index + 1}
                   note={entry.note || entry.to_status}
                   meta={`${clock(entry.created_at)} · ${entry.actor_name || t('aiEvent.handset')}`}
                   last={index === trailRows.length - 1}
@@ -509,7 +664,12 @@ export default function AiEventDetailScreen({
           </View>
         )}
 
-        {showTrail && <Text style={styles.footnote}>{t('aiEvent.trailFootnote')}</Text>}
+        {showTrail && (
+          <View style={styles.footnote}>
+            <Ionicons name="lock-closed" size={13} color={ink[500]} />
+            <AppText style={styles.footnoteLabel}>{t('aiEvent.trailFootnote')}</AppText>
+          </View>
+        )}
       </ScrollView>
 
       {/* The photo, whole.
@@ -564,38 +724,70 @@ export default function AiEventDetailScreen({
           {/* The same line the card carries, kept with the photograph it qualifies: whether
               this was taken here or chosen from the gallery is the first question asked of a
               photograph being used as proof. */}
-          <Text
+          <AppText
             style={[styles.viewerCaption, { paddingBottom: insets.bottom + spacing[4] }]}
             testID="ai-event-photo-viewer-caption"
           >
             {photoCaption}
-          </Text>
+          </AppText>
         </View>
       </Modal>
 
-      {/* The way back into the capture, and only where there is a capture to go back into. */}
-      {waiting && !!onResume && (
+      {/* A record whose photo is queued shows that the photo is sending — on its own. There is
+          no button to press: the queue drains it automatically the moment there is signal, and
+          this only reports that it is happening, so the wait reads as progress and never as
+          something the Mait forgot to do. Retaking stays as the quieter choice beneath, for the
+          rare bad shot. A record genuinely missing a step leads, as before, with the button that
+          picks the capture back up where it stopped. */}
+      {photoQueued ? (
         <View style={[styles.foot, { paddingBottom: spacing[3] + insets.bottom }]}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ busy, disabled: busy }}
-            onPress={() => onResume(event)}
-            disabled={busy}
-            style={({ pressed }) => [styles.cta, pressed && !busy && styles.ctaPressed]}
-            testID="ai-event-resume"
-          >
-            {busy ? (
-              <ActivityIndicator color={colors.surface} />
+          <View style={styles.autosend} testID="ai-event-autosend">
+            {sending ? (
+              <ActivityIndicator color={colors.primary} />
             ) : (
-              <>
-                <Text style={styles.ctaLabel} numberOfLines={1}>
-                  {t(`aiEvent.finish_${finishKey}`)}
-                </Text>
-                <Ionicons name="arrow-forward" size={18} color={colors.surface} />
-              </>
+              <Ionicons name="cloud-upload-outline" size={18} color={colors.primaryDark} />
             )}
-          </Pressable>
+            <AppText style={styles.autosendLabel} numberOfLines={2}>
+              {t(sending ? 'aiEvent.sending' : 'aiEvent.willSendAuto')}
+            </AppText>
+          </View>
+          {!!onResume && (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => onResume(event)}
+              disabled={busy}
+              style={styles.retake}
+              testID="ai-event-retake"
+            >
+              <AppText style={styles.retakeLabel}>{t('aiEvent.retakePhoto')}</AppText>
+            </Pressable>
+          )}
         </View>
+      ) : (
+        waiting &&
+        !!onResume && (
+          <View style={[styles.foot, { paddingBottom: spacing[3] + insets.bottom }]}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ busy, disabled: busy }}
+              onPress={() => onResume(event)}
+              disabled={busy}
+              style={({ pressed }) => [styles.cta, pressed && !busy && styles.ctaPressed]}
+              testID="ai-event-resume"
+            >
+              {busy ? (
+                <ActivityIndicator color={colors.surface} />
+              ) : (
+                <>
+                  <AppText style={styles.ctaLabel} numberOfLines={1}>
+                    {t(`aiEvent.finish_${finishKey}`)}
+                  </AppText>
+                  <Ionicons name="arrow-forward" size={18} color={colors.surface} />
+                </>
+              )}
+            </Pressable>
+          </View>
+        )
       )}
     </View>
   );
@@ -627,17 +819,41 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.14)',
   },
   backPressed: { backgroundColor: 'rgba(255,255,255,0.28)' },
-  heroTitle: { ...typography.display, fontSize: 26, lineHeight: 34, color: colors.surface },
-  heroLine: {
+  heroTitle: { ...typography.display, fontSize: 23, lineHeight: 31, color: colors.surface },
+  heroLine: { ...typography.caption, color: colors.surface, opacity: 0.85 },
+  heroLineShrink: { flexShrink: 1 },
+  heroFacts: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing[1],
+    marginTop: spacing[2],
+  },
+  heroPills: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing[2], marginTop: spacing[2] },
+  heroPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    maxWidth: '100%',
+    paddingHorizontal: spacing[2],
+    paddingVertical: 3,
+    borderRadius: radius.pill,
+  },
+  heroPillSlate: { backgroundColor: 'rgba(255,255,255,0.16)' },
+  heroPillInfo: { backgroundColor: colors.info },
+  heroPillWarm: { backgroundColor: yolk[500] },
+  heroPillLabel: {
     ...typography.caption,
+    fontFamily: typography.label.fontFamily,
     color: colors.surface,
-    opacity: 0.72,
-    marginTop: spacing[1],
+    flexShrink: 1,
   },
 
   // -- standing --------------------------------------------------------------------------
   standing: {
     marginLeft: 'auto',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     paddingHorizontal: spacing[3],
     paddingVertical: 4,
     borderRadius: radius.pill,
@@ -657,6 +873,7 @@ const styles = StyleSheet.create({
   // -- alert -----------------------------------------------------------------------------
   alert: {
     flexDirection: 'row',
+    alignItems: 'center',
     gap: spacing[3],
     padding: spacing[4],
     marginBottom: spacing[3],
@@ -665,9 +882,14 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.error,
   },
+  // Yolk, not red: a queued photo is in flight, not missing. Same wash the "waiting" tiles and
+  // standing pill on this screen already wear, so the record reads as one thing waiting rather
+  // than one thing wrong.
+  alertWaiting: { backgroundColor: colors.secondaryWash, borderColor: yolk[300] },
   alertBody: { flex: 1 },
   alertTitle: { ...typography.bodyStrong, color: colors.ink },
   alertText: { ...typography.caption, color: colors.error, marginTop: 2 },
+  alertTextWaiting: { color: yolk[800] },
 
   // -- tiles -----------------------------------------------------------------------------
   tiles: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing[3], marginBottom: spacing[3] },
@@ -675,21 +897,37 @@ const styles = StyleSheet.create({
     // Two to a row on every handset this ships to, with the gap taken out of the width.
     flexBasis: '47%',
     flexGrow: 1,
-    padding: spacing[4],
+    padding: spacing[3],
     borderRadius: radius.lg,
-    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: colors.border,
-    ...shadows.card,
   },
-  tile_plain: {},
-  tile_good: { backgroundColor: colors.primaryWash, borderColor: colors.primary },
-  tile_info: { backgroundColor: colors.infoWash, borderColor: colors.info },
-  tile_warn: { backgroundColor: colors.secondaryWash, borderColor: colors.secondary },
-  tileHead: { flexDirection: 'row', alignItems: 'center', gap: spacing[1] },
-  tileLabel: { ...typography.caption, color: colors.textMuted },
+  tone_good: { backgroundColor: colors.primaryWash, borderColor: green[300] },
+  tone_warn: { backgroundColor: colors.secondaryWash, borderColor: yolk[300] },
+  tone_bad: { backgroundColor: colors.errorWash, borderColor: colors.error },
+  tone_info: { backgroundColor: colors.infoWash, borderColor: colors.info },
+  tone_slate: { backgroundColor: ink[50], borderColor: ink[100] },
+  chip: {
+    width: 28,
+    height: 28,
+    borderRadius: radius.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chipLarge: {
+    width: 40,
+    height: 40,
+    borderRadius: radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tileHead: { flexDirection: 'row', alignItems: 'center', gap: spacing[2] },
+  tileLabel: {
+    ...typography.caption,
+    fontFamily: typography.label.fontFamily,
+    flexShrink: 1,
+  },
   tileValue: { ...typography.h3, color: colors.ink, marginTop: spacing[2] },
-  tileNote: { ...typography.caption, color: colors.textMuted, marginTop: 2 },
+  tileNote: { ...typography.caption, marginTop: 2 },
 
   // -- what was used -----------------------------------------------------------------------
   // Blue, the same pair the location tile on this screen already wears.
@@ -708,10 +946,9 @@ const styles = StyleSheet.create({
     padding: spacing[4],
     marginBottom: spacing[3],
     borderRadius: radius.lg,
-    backgroundColor: colors.infoWash,
+    backgroundColor: colors.primaryWash,
     borderWidth: 1,
-    borderColor: colors.info,
-    ...shadows.card,
+    borderColor: green[300],
   },
   usedHead: {
     flexDirection: 'row',
@@ -719,27 +956,67 @@ const styles = StyleSheet.create({
     gap: spacing[2],
     marginBottom: spacing[2],
   },
-  usedTitle: { ...typography.label, color: colors.textMuted, letterSpacing: 1 },
+  usedTitle: { ...typography.label, color: colors.primaryDark, flex: 1 },
+  usedCount: {
+    minWidth: 22,
+    height: 22,
+    paddingHorizontal: 6,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.primary,
+  },
+  usedCountLabel: {
+    ...typography.caption,
+    fontFamily: typography.label.fontFamily,
+    color: colors.surface,
+  },
   usedRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing[3],
     paddingVertical: spacing[2],
+    paddingHorizontal: spacing[3],
+    marginTop: spacing[2],
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: green[300],
+    backgroundColor: colors.surface,
   },
-  usedTitleTone: { color: colors.info },
   usedBody: { flex: 1 },
   usedName: { ...typography.bodyStrong, color: colors.ink },
   usedMeta: { ...typography.caption, color: colors.textMuted, marginTop: 2 },
-  usedQty: { ...typography.bodyStrong, color: colors.ink },
+  usedQty: {
+    paddingHorizontal: spacing[2],
+    paddingVertical: 2,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primary,
+  },
+  usedQtyLabel: {
+    ...typography.caption,
+    fontFamily: typography.label.fontFamily,
+    color: colors.surface,
+  },
 
   // -- photo -----------------------------------------------------------------------------
   photoCard: {
     borderRadius: radius.lg,
     overflow: 'hidden',
     marginBottom: spacing[3],
-    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: colors.border,
+  },
+  photoHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing[2],
+    padding: spacing[3],
+  },
+  photoTitle: { ...typography.label },
+  photoCaptionLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing[1],
+    paddingHorizontal: spacing[3],
   },
   photoFrame: { height: 180, backgroundColor: colors.ink },
   photoFramePressed: { opacity: 0.85 },
@@ -759,10 +1036,15 @@ const styles = StyleSheet.create({
   },
   photoEmpty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing[2] },
   photoEmptyLabel: { ...typography.caption, color: colors.surface, opacity: 0.8 },
-  photoCaption: { ...typography.caption, color: colors.textMuted, padding: spacing[3] },
+  photoCaption: {
+    ...typography.caption,
+    color: colors.info,
+    paddingVertical: spacing[3],
+    flexShrink: 1,
+  },
   // Not red — a chosen photo is allowed, not an error. Amber is this product's "read this
   // before you rely on it", which is exactly what the line is for.
-  photoCaptionChosen: { color: yolk[800], backgroundColor: colors.secondaryWash },
+  photoCaptionChosen: { color: yolk[800] },
 
   // -- the photo, whole ------------------------------------------------------------------
   viewer: { flex: 1, backgroundColor: '#000000' },
@@ -791,25 +1073,24 @@ const styles = StyleSheet.create({
   trailToggle: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing[2],
-    minHeight: MIN_TOUCH_TARGET,
+    gap: spacing[3],
+    minHeight: MIN_TOUCH_TARGET + 8,
+    paddingHorizontal: spacing[4],
     borderRadius: radius.lg,
-    backgroundColor: colors.surface,
+    backgroundColor: ink[50],
     borderWidth: 1,
-    borderColor: colors.border,
-    ...shadows.card,
+    borderColor: ink[100],
   },
-  trailTogglePressed: { backgroundColor: colors.primaryWash },
-  trailToggleLabel: { ...typography.bodyStrong, color: colors.primaryDark },
+  trailTogglePressed: { opacity: 0.8 },
+  trailToggleLabel: { ...typography.bodyStrong, color: ink[600], flex: 1 },
 
+  // Slate, the colour of a trail: a record of what happened, neither done nor waiting.
   trail: {
     padding: spacing[4],
     borderRadius: radius.lg,
-    backgroundColor: colors.surface,
+    backgroundColor: ink[50],
     borderWidth: 1,
-    borderColor: colors.border,
-    ...shadows.card,
+    borderColor: ink[100],
   },
   trailHead: {
     flexDirection: 'row',
@@ -817,29 +1098,68 @@ const styles = StyleSheet.create({
     gap: spacing[2],
     marginBottom: spacing[3],
   },
-  trailTitle: { ...typography.label, color: colors.textMuted, letterSpacing: 1 },
-  trailEmpty: { ...typography.caption, color: colors.textMuted },
+  trailTitle: { ...typography.label, color: ink[600], flex: 1 },
+  trailCount: {
+    minWidth: 22,
+    height: 22,
+    paddingHorizontal: 6,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: ink[500],
+  },
+  trailCountLabel: {
+    ...typography.caption,
+    fontFamily: typography.label.fontFamily,
+    color: colors.surface,
+  },
+  trailEmpty: { ...typography.caption, color: ink[500] },
 
   step: { flexDirection: 'row', gap: spacing[3] },
-  stepRail: { alignItems: 'center', width: 12 },
+  stepRail: { alignItems: 'center', width: 24 },
   stepDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: colors.primary,
-    marginTop: 5,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: ink[400],
   },
-  stepLine: { flex: 1, width: 2, backgroundColor: colors.primaryWash },
-  stepBody: { flex: 1, paddingBottom: spacing[4] },
+  stepDotLast: { backgroundColor: colors.primary },
+  stepDotLabel: {
+    ...typography.caption,
+    fontSize: 11,
+    lineHeight: 14,
+    fontFamily: typography.label.fontFamily,
+    color: colors.surface,
+  },
+  stepLine: { flex: 1, width: 2, backgroundColor: ink[200] },
+  stepBody: {
+    flex: 1,
+    padding: spacing[3],
+    marginBottom: spacing[2],
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: ink[100],
+    backgroundColor: colors.surface,
+  },
+  stepBodyLast: { backgroundColor: colors.primaryWash, borderColor: green[300] },
   stepNote: { ...typography.bodyStrong, color: colors.ink },
-  stepMeta: { ...typography.caption, color: colors.textMuted, marginTop: 2 },
+  stepMetaLine: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 },
+  stepMeta: { ...typography.caption, color: ink[500] },
 
   footnote: {
-    ...typography.caption,
-    color: colors.textMuted,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing[2],
     marginTop: spacing[3],
-    paddingHorizontal: spacing[1],
+    padding: spacing[3],
+    borderRadius: radius.md,
+    backgroundColor: ink[50],
+    borderWidth: 1,
+    borderColor: ink[100],
   },
+  footnoteLabel: { ...typography.caption, color: ink[600], flex: 1 },
 
   // -- foot ------------------------------------------------------------------------------
   // Opaque: the body scrolls behind it, and a transparent foot would show rows sliding
@@ -861,4 +1181,41 @@ const styles = StyleSheet.create({
   },
   ctaPressed: { backgroundColor: colors.primaryPressed },
   ctaLabel: { ...typography.bodyStrong, fontSize: 16, color: colors.surface, flexShrink: 1 },
+
+  // The quieter choice under Send-now: retaking a photo already taken is the rare case, so it
+  // reads as a muted link rather than a second button competing with the one that sends.
+  retake: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: MIN_TOUCH_TARGET,
+    marginTop: spacing[2],
+  },
+  retakeLabel: {
+    ...typography.caption,
+    color: ink[500],
+    textDecorationLine: 'underline',
+  },
+
+  // The auto-send status, where the button used to be: a calm green-washed row, not a control,
+  // so it reads as the app working rather than a thing to tap. Same height as the CTA it stands
+  // in for, so the foot does not resize as a record moves between states.
+  autosend: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing[2],
+    minHeight: 56,
+    paddingHorizontal: spacing[5],
+    borderRadius: radius.lg,
+    backgroundColor: colors.primaryWash,
+    borderWidth: 1,
+    borderColor: green[300],
+  },
+  autosendLabel: {
+    ...typography.bodyStrong,
+    fontSize: 15,
+    color: colors.primaryDark,
+    flexShrink: 1,
+    textAlign: 'center',
+  },
 });

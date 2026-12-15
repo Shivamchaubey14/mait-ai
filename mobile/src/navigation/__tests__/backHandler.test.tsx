@@ -19,7 +19,7 @@ import NetInfo from '@react-native-community/netinfo';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 
 import RootNavigator from '../index';
-import { clearQueue } from '@api/queue';
+import { clearQueue, enqueue } from '@api/queue';
 import type { InventorySummary } from '@api/types';
 import { loggedIn } from '@/features/auth/authSlice';
 import type { AuthUser } from '@/features/auth/authSlice';
@@ -136,6 +136,8 @@ describe('back from the tabs', () => {
 
 describe('back from the waiting list', () => {
   it('goes to Home, the screen it was opened from', async () => {
+    // Something waiting to go, which is when Home shows the tile that opens the list.
+    await enqueue('completeEvent', 'uuid-waiting', { eventId: 5 });
     renderApp();
     fireEvent.press(await screen.findByTestId('tile-waiting'));
     await screen.findByText('Nothing here is lost');
@@ -155,14 +157,19 @@ describe('back inside the capture flow', () => {
     await screen.findByText('Is she a member?');
 
     fireEvent.press(screen.getByTestId('owner-type-continue'));
+    await screen.findByText('Which semen will you use?');
+    fireEvent.press(screen.getByTestId('semen-type-continue'));
     await screen.findByText('Which collection point?');
 
     expect(pressBack()).toBe(true);
 
-    // Back to the fork, still in the flow. A gesture that dropped the whole capture here
-    // would cost a Mait every answer they had given.
-    await screen.findByText('Is she a member?');
+    // Back one step — to the semen choice — still in the flow. A gesture that dropped the
+    // whole capture here would cost a Mait every answer they had given.
+    await screen.findByText('Which semen will you use?');
     expect(screen.queryByText('Which collection point?')).toBeNull();
+
+    expect(pressBack()).toBe(true);
+    await screen.findByText('Is she a member?');
   });
 
   it('leaves the capture for the tab that was tapped, even when it is the one already lit', async () => {

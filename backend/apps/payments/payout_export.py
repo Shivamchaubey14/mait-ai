@@ -52,6 +52,11 @@ TOTAL_FILL = PatternFill("solid", fgColor="EAF7F1")
 TOTAL_FONT = Font(bold=True)
 LEGEND_FILL = PatternFill("solid", fgColor="FFF8E9")
 LEGEND_FONT = Font(bold=True, size=10)
+#: The "added by admin" block — stock the office credited by hand, shown beside the recovered
+#: material columns so the reader can see it is reported, not charged. Tinted the portal's info
+#: wash so the eye reads the four columns as one group that is doing a different job.
+ADMIN_FILL = PatternFill("solid", fgColor="EAF2FB")
+ADMIN_HEADER_FILL = PatternFill("solid", fgColor="3E6E9A")
 #: A payout that came out below zero — more issued than earned. Tinted rather than filtered
 #: out: it is the row somebody has to look at before the file goes to the bank.
 NEGATIVE_FILL = PatternFill("solid", fgColor="FDECEA")
@@ -74,9 +79,21 @@ COLUMNS = [
     ("FIXED AMOUNT", 13, "money"),
     ("TOTAL", 12, "money"),
     ("SEMEN", 9, "qty"),
+    # Sexed-sorted straws, beside ordinary ones: the same consumable to a Mait, but recovered at
+    # the sexed premium (₹500) rather than the flat straw rate — the gap the office asked to close.
+    ("SEXED", 9, "qty"),
     ("LN2", 9, "qty"),
     ("SHEETH", 9, "qty"),
     ("GLOVES", 9, "qty"),
+    # Added by the office by hand (a manual adjustment), not issued against an indent — so it
+    # sits here, beside what was issued, and is recovered in the deduction to its right just as
+    # the issued columns are: a Mait is charged for stock they hold however it reached them. One
+    # admin column per material, in the same order as the five above it.
+    ("SEMEN\n(ADMIN)", 10, "qty"),
+    ("SEXED\n(ADMIN)", 10, "qty"),
+    ("LN2\n(ADMIN)", 10, "qty"),
+    ("SHEETH\n(ADMIN)", 10, "qty"),
+    ("GLOVES\n(ADMIN)", 10, "qty"),
     ("TOTAL DEDUCTION", 15, "money"),
     ("AFTER DEDUCTION", 15, "money"),
     ("TAGGING", 10, "money"),
@@ -87,8 +104,25 @@ COLUMNS = [
     ("VENDOR", 14, "text"),
 ]
 
-#: Which material column each quantity heading is fed by, in the sheet's own order.
-QUANTITY_KEYS = ["semen", "ln2", "sheath", "gloves"]
+#: Which material column each quantity heading is fed by, in the sheet's own order. The same
+#: keys feed the "(ADMIN)" block, which mirrors these.
+QUANTITY_KEYS = ["semen", "sexed_semen", "ln2", "sheath", "gloves"]
+
+
+def _col(title: str) -> int:
+    """The 1-based column number of a heading, so the totals row follows the layout rather than
+    a magic number that a new column silently shifts out from under."""
+    for index, (name, _w, _k) in enumerate(COLUMNS, start=1):
+        if name == title:
+            return index
+    raise KeyError(title)
+
+#: The 1-based column numbers of the "added by admin" block, derived from the headings so a
+#: future reorder of `COLUMNS` moves the tint and the header style with them rather than
+#: leaving a magic number behind.
+ADMIN_COLUMN_INDEXES = {
+    index for index, (title, _w, _k) in enumerate(COLUMNS, start=1) if "(ADMIN)" in title
+}
 
 MONTH_NAMES = [
     "JAN",
@@ -140,7 +174,7 @@ def _payout_sheet(sheet, report: dict) -> None:
     # the audit log with the month it covered.
     for index, (title, width, _kind) in enumerate(COLUMNS, start=1):
         cell = sheet.cell(row=1, column=index, value=title)
-        cell.fill = HEADER_FILL
+        cell.fill = ADMIN_HEADER_FILL if index in ADMIN_COLUMN_INDEXES else HEADER_FILL
         cell.font = HEADER_FONT
         cell.border = GRID
         cell.alignment = Alignment(vertical="center", horizontal="center", wrap_text=True)
@@ -158,6 +192,8 @@ def _payout_sheet(sheet, report: dict) -> None:
             float(row.fixed_amount),
             float(row.gross),
             *(row.quantities.get(key, 0) for key in QUANTITY_KEYS),
+            # The "added by admin" block, one per material, right after what was issued.
+            *(row.admin_quantities.get(key, 0) for key in QUANTITY_KEYS),
             float(row.deduction),
             float(row.after_deduction),
             float(row.tagging),
@@ -170,32 +206,41 @@ def _payout_sheet(sheet, report: dict) -> None:
             row.vendor_code,
         ]
         for index, value in enumerate(values, start=1):
-            _write(sheet, line, index, value, kind=COLUMNS[index - 1][2], fill=tint)
+            # An overdrawn row owns its red band whole; otherwise the admin block keeps its own
+            # wash so the four columns read as a group that is reported, not recovered.
+            cell_fill = tint or (ADMIN_FILL if index in ADMIN_COLUMN_INDEXES else None)
+            _write(sheet, line, index, value, kind=COLUMNS[index - 1][2], fill=cell_fill)
         line += 1
 
     totals = report["totals"]
     _write(sheet, line, 3, "Total", fill=TOTAL_FILL, font=TOTAL_FONT)
     for index in (1, 2):
         _write(sheet, line, index, None, fill=TOTAL_FILL)
+    issued_start = _col("SEMEN")
+    admin_start = _col("SEMEN\n(ADMIN)")
     total_values = [
-        (4, totals["ai_performed"], "qty"),
-        (5, float(totals["commission"]), "money"),
-        (6, float(totals["fixed_amount"]), "money"),
-        (7, float(totals["gross"]), "money"),
+        (_col("AI PERFORMED"), totals["ai_performed"], "qty"),
+        (_col("TOTAL AMOUNT"), float(totals["commission"]), "money"),
+        (_col("FIXED AMOUNT"), float(totals["fixed_amount"]), "money"),
+        (_col("TOTAL"), float(totals["gross"]), "money"),
         *(
-            (8 + offset, totals["quantities"].get(key, 0), "qty")
+            (issued_start + offset, totals["quantities"].get(key, 0), "qty")
             for offset, key in enumerate(QUANTITY_KEYS)
         ),
-        (12, float(totals["deduction"]), "money"),
-        (13, float(totals["after_deduction"]), "money"),
-        (14, float(totals["tagging"]), "money"),
-        (15, float(totals["net_payable"]), "money"),
+        *(
+            (admin_start + offset, totals["admin_quantities"].get(key, 0), "qty")
+            for offset, key in enumerate(QUANTITY_KEYS)
+        ),
+        (_col("TOTAL DEDUCTION"), float(totals["deduction"]), "money"),
+        (_col("AFTER DEDUCTION"), float(totals["after_deduction"]), "money"),
+        (_col("TAGGING"), float(totals["tagging"]), "money"),
+        (_col("NET PAYABLE"), float(totals["net_payable"]), "money"),
     ]
     for index, value, kind in total_values:
         _write(sheet, line, index, value, kind=kind, fill=TOTAL_FILL, font=TOTAL_FONT)
     # The identifier columns have no total, but the band should run the width of the table
     # rather than stop halfway across it.
-    for index in range(16, len(COLUMNS) + 1):
+    for index in range(_col("Account No"), len(COLUMNS) + 1):
         _write(sheet, line, index, None, fill=TOTAL_FILL)
 
     _legend(sheet, line + 3, scheme, rates)
@@ -223,6 +268,13 @@ def _legend(sheet, line: int, scheme, rates: dict) -> None:
         f"Rs {scheme.commission_per_ai:.0f} Per AI",
         fill=LEGEND_FILL,
     )
+    _write(
+        sheet,
+        line,
+        5,
+        f"Rs {scheme.sex_sorted_commission_per_ai:.0f} Per Sex-sorted AI",
+        fill=LEGEND_FILL,
+    )
     _write(sheet, line, 6, "MATERIAL", fill=LEGEND_FILL, font=LEGEND_FONT)
     _write(sheet, line, 7, "RATE PER PIECE", fill=LEGEND_FILL, font=LEGEND_FONT)
 
@@ -242,11 +294,26 @@ def _legend(sheet, line: int, scheme, rates: dict) -> None:
             fill=LEGEND_FILL,
         )
 
-    materials = [("SEMEN", rates.get("semen")), ("SHEETH", rates.get("sheath"))]
-    materials += [("GLOVES", rates.get("gloves")), ("LN2", rates.get("ln2"))]
+    materials = [("SEMEN", rates.get("semen")), ("SEXED", rates.get("sexed_semen"))]
+    materials += [("SHEETH", rates.get("sheath")), ("GLOVES", rates.get("gloves"))]
+    materials += [("LN2", rates.get("ln2"))]
     for offset, (label, rate) in enumerate(materials, start=1):
         _write(sheet, line + offset, 6, label, fill=LEGEND_FILL)
         _write(sheet, line + offset, 7, float(rate or 0), kind="money", fill=LEGEND_FILL)
+
+    # What the "(ADMIN)" columns mean, said once at the foot where the rates are. Stock the office
+    # credited by hand is recovered in the deduction exactly as issued stock is — a Mait is charged
+    # for what they hold however it reached them.
+    note = sheet.cell(
+        row=line + len(materials) + 2,
+        column=3,
+        value=(
+            'The "(ADMIN)" columns are stock added to a Mait by the office by hand. It is '
+            "recovered in the deduction exactly as stock issued against an indent is."
+        ),
+    )
+    note.font = Font(size=9, color="7A8893")
+    note.alignment = Alignment(wrap_text=True, vertical="top")
 
 
 def _deduction_sheet(sheet, report: dict) -> None:

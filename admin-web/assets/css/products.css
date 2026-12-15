@@ -96,3 +96,26 @@
   background: var(--ink-50);
   cursor: not-allowed;
 }
+
+/* The one boolean on this panel: a tick, not a dropdown of yes/no. Sized and spaced to sit on
+   the same grid row as the text controls, so the editor still reads as one form. */
+.check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 42px;
+  cursor: pointer;
+}
+
+.check__box {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  accent-color: var(--color-info);
+  cursor: pointer;
+}
+
+.check__label {
+  font-size: 0.95rem;
+  color: var(--color-ink);
+}

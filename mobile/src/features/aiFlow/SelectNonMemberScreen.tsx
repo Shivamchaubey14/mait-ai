@@ -88,7 +88,7 @@ export default function SelectNonMemberScreen({
 
   return (
     <FlowScreen
-      step={2}
+      step={3}
       title={t('aiFlow.whichNonMember')}
       subtitle={t('aiFlow.whichNonMemberSubtitle', { mpp: mpp.mpp_name })}
       onBack={onBack}
@@ -146,6 +146,7 @@ export default function SelectNonMemberScreen({
         <OptionCard
           key={farmer.id}
           swatchLabel={initials(farmer.name)}
+          tone="accent"
           round
           title={farmer.name}
           subtitle={describe(farmer)}

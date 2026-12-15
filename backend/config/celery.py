@@ -32,6 +32,13 @@ app.conf.beat_schedule = {
         "task": "apps.inventory.tasks.flag_low_stock_maits",
         "schedule": crontab(hour=6, minute=0),
     },
+    # Near-duplicate proof-photo detection over the whole corpus, via a BK-tree. A full recompute,
+    # so it runs off-peak; new captures get their instant exact-duplicate verdict at upload and
+    # their near-duplicate verdict here.
+    "reconcile-near-duplicate-evidence": {
+        "task": "apps.ai_events.tasks.reconcile_near_duplicates",
+        "schedule": crontab(hour=2, minute=30),
+    },
 }
 
 

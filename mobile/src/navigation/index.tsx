@@ -22,9 +22,9 @@ import NetInfo from '@react-native-community/netinfo';
 import * as Location from 'expo-location';
 import { useTranslation } from 'react-i18next';
 
-import { attachPhoto, completeEvent, isProvisional } from '@api/capture';
+import { attachPhoto, completeEvent, isProvisional, queueFinalize } from '@api/capture';
 import type { CaptureProgress } from '@api/capture';
-import { ErrorCode, errorCodeOf, newClientUuid } from '@api/client';
+import { api, ErrorCode, errorCodeOf, newClientUuid } from '@api/client';
 import {
   maitaiApi,
   useGetInventorySummaryQuery,
@@ -38,10 +38,23 @@ import {
   useVerifyPaymentOtpMutation,
   useAttachPaymentProofMutation,
   useAskPaymentOfficeCodeMutation,
+  useListServiceRequestsQuery,
+  useSetServiceRequestStatusMutation,
 } from '@api/endpoints';
-import { clockTime, enqueue, pendingCount, readQueue, retryFailed } from '@api/queue';
+import {
+  clockTime,
+  describeQueue,
+  enqueue,
+  eventIdFor,
+  readQueue,
+  removeJob,
+  retryFailed,
+  subscribeQueue,
+  wakeAll,
+} from '@api/queue';
 import type { QueuedJob, QueuedLabel } from '@api/queue';
 import { drainQueue } from '@api/sync';
+import { configurePackSync, refreshPack, subscribePack } from '@api/offlinePack';
 import type { SyncProgress } from '@api/sync';
 import type {
   AIEvent,
@@ -52,16 +65,19 @@ import type {
   NonMemberSummary,
   PdOutcome,
   PregnancyCheck,
+  ServiceRequest,
 } from '@api/types';
-import BottomNav, { Tab } from '@/components/BottomNav';
+import BottomNav, { TABS, Tab } from '@/components/BottomNav';
+import { useAppSections } from '@/features/auth/appSections';
+import OfflineBanner from '@/components/OfflineBanner';
 import { RouteTransitionHost, useRouteTransition } from '@/components/routeTransition';
 import type { RouteKey } from '@/navigation/routes';
 import { Toast } from '@/components/toast';
 import AddNonMemberScreen from '@/features/aiFlow/AddNonMemberScreen';
 import CapturePhotoScreen from '@/features/aiFlow/CapturePhotoScreen';
-import CaptureDoneScreen from '@/features/aiFlow/CaptureDoneScreen';
+import RecordedScreen from '@/features/aiFlow/RecordedScreen';
 import CollectPaymentScreen, { PaymentMode } from '@/features/aiFlow/CollectPaymentScreen';
-import ConfirmFarmerScreen from '@/features/aiFlow/ConfirmFarmerScreen';
+import ConfirmFarmerScreen, { type OfficeCheck } from '@/features/aiFlow/ConfirmFarmerScreen';
 import MemberNothingToCollectScreen from '@/features/aiFlow/MemberNothingToCollectScreen';
 import RecordPaymentScreen from '@/features/aiFlow/RecordPaymentScreen';
 import SelectAnimalScreen from '@/features/aiFlow/SelectAnimalScreen';
@@ -70,13 +86,26 @@ import SelectFarmerScreen from '@/features/aiFlow/SelectFarmerScreen';
 import SelectMppScreen from '@/features/aiFlow/SelectMppScreen';
 import SelectNonMemberScreen from '@/features/aiFlow/SelectNonMemberScreen';
 import UnfinishedScreen from '@/features/aiFlow/UnfinishedScreen';
+import NeedsAttentionScreen, { useNeedsAttention } from '@/features/aiFlow/NeedsAttentionScreen';
 import { resumePoint, whatIsMissing } from '@/features/aiFlow/resume';
 import OwnerTypeScreen, { OwnerType } from '@/features/aiFlow/OwnerTypeScreen';
+import SemenTypeScreen, { type SemenType } from '@/features/aiFlow/SemenTypeScreen';
+import PhotoProblemCard from '@/features/aiFlow/PhotoProblemCard';
+import type { ProblemDetails } from '@api/client';
 import { useLiveScope } from '@/features/auth/liveScope';
+import { loggedOut, tokensRefreshed } from '@/features/auth/authSlice';
 import AiEventDetailScreen from '@/features/history/AiEventDetailScreen';
 import AiEventsScreen from '@/features/history/AiEventsScreen';
-import SyncQueueScreen, { toCaptures } from '@/features/history/SyncQueueScreen';
+import { setOnline as publishConnectivity } from '@api/connectivity';
+import { radioSaysOffline, REACH_RETRY_MS, serverReachable } from '@api/reachability';
+import SyncQueueScreen, {
+  toCaptures,
+  type QueuedCapture,
+  type SyncSummary,
+} from '@/features/history/SyncQueueScreen';
 import HomeScreen from '@/features/home/HomeScreen';
+import NotificationsScreen from '@/features/notifications/NotificationsScreen';
+import { usePushRegistration } from '@/features/notifications/push';
 import SettingsScreen from '@/features/settings/SettingsScreen';
 import IndentDetailScreen from '@/features/stock/IndentDetailScreen';
 import IndentsScreen from '@/features/stock/IndentsScreen';
@@ -89,12 +118,16 @@ import PdRecordScreen from '@/features/pregnancy/PdRecordScreen';
 import RequestStockScreen from '@/features/stock/RequestStockScreen';
 import StockScreen from '@/features/stock/StockScreen';
 import { useAppDispatch, useAppSelector } from '@/store';
-import { RETRY_TICK_MS } from '@/config/env';
+import { apiBaseUrl, RETRY_TICK_MS } from '@/config/env';
+
+/** How often the offline pack is brought up to date while the app is open and online. */
+const PACK_REFRESH_MS = 30 * 60_000;
 import { colors } from '@theme/tokens';
 
 /** Where the capture flow has got to. `null` means it is not running. */
 type CaptureStep =
   | 'ownerType'
+  | 'semenType'
   | 'selectMpp'
   | 'selectFarmer'
   | 'selectNonMember'
@@ -117,6 +150,7 @@ type CaptureStep =
  */
 const STEP_ORDER: CaptureStep[] = [
   'ownerType',
+  'semenType',
   'selectMpp',
   'selectFarmer',
   'selectNonMember',
@@ -131,8 +165,13 @@ const STEP_ORDER: CaptureStep[] = [
   'done',
 ];
 
-/** Who the capture is for. Exactly one of the two codes is ever set. */
-type Farmer =
+/**
+ * Who the capture is for. Exactly one of the two codes is ever set.
+ *
+ * `officeCheck` is set where step 3 checked her with no signal, against a code the office
+ * phoned her — carried to the event so the server can match it against the office's record.
+ */
+type Farmer = (
   | { kind: 'member'; name: string; memberCode: string }
   | {
       kind: 'nonMember';
@@ -146,14 +185,25 @@ type Farmer =
        * picked off the collection point's roster.
        */
       clientUuid?: string;
-    };
+    }
+) & { officeCheck?: OfficeCheck };
 
 export default function RootNavigator(): React.JSX.Element {
   const { t } = useTranslation();
   const dispatch = useAppDispatch();
   const accessToken = useAppSelector(state => state.auth.accessToken);
+  // Whose offline pack to keep, where there is one to keep: a Mait's. Null for anyone else.
+  const packOwner = useAppSelector(state =>
+    state.auth.user?.role === 'mait' ? state.auth.user.id : null,
+  );
+  const refreshToken = useAppSelector(state => state.auth.refreshToken);
 
   const [tab, setTab] = useState<Tab>('home');
+  /** Sections the office switched on for this Mait (portal Users page); the rest are hidden. */
+  const sectionOn = useAppSections();
+  const maitTabs = TABS.filter(
+    item => item.key === 'home' || item.key === 'settings' || sectionOn(item.key),
+  );
   const [step, setStepDirect] = useState<CaptureStep | null>(null);
   /**
    * The Mait's own scope, kept current while the app is open.
@@ -270,6 +320,7 @@ export default function RootNavigator(): React.JSX.Element {
   const [pdFrom, setPdFrom] = useState<{ lat: number; lng: number } | null>(null);
 
   const [recordPd] = useRecordPregnancyCheckMutation();
+  const [ackServiceRequest] = useSetServiceRequestStatusMutation();
   const pdChecks = useListPregnancyChecksQuery({ window: 'due' }, { skip: pdView === null });
 
   /**
@@ -314,6 +365,10 @@ export default function RootNavigator(): React.JSX.Element {
   const [queueOpen, setQueueOpen] = useState(false);
   /** The list of captures still owed a finish, opened from Home. */
   const [unfinishedOpen, setUnfinishedOpen] = useState(false);
+  /** Everything on the phone that needs the Mait, opened from Home's red card. */
+  const [attentionOpen, setAttentionOpen] = useState(false);
+  /** The AI service requests (CRM notifications), opened from Home's bell. */
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
   /**
    * The AI event being read, or null for the list.
    *
@@ -326,13 +381,59 @@ export default function RootNavigator(): React.JSX.Element {
   const [closing, setClosing] = useState(false);
   const [closeProblem, setCloseProblem] = useState<string | null>(null);
   const [queueJobs, setQueueJobs] = useState<QueuedJob[]>([]);
+
+  /**
+   * The waiting count and the waiting list, from one place.
+   *
+   * Both are the queue as it stands, so both are set together from it — after every change the
+   * queue makes, and once at launch. They used to be set apart, from a dozen spots, and could
+   * disagree: Home saying "3 waiting" over an empty waiting list.
+   */
+  const showQueue = useCallback((jobs: QueuedJob[]) => {
+    setQueueJobs(jobs);
+    setPending(jobs.length);
+  }, []);
+  useEffect(() => {
+    let alive = true;
+    readQueue().then(jobs => {
+      if (__DEV__) {
+        console.warn(describeQueue(jobs));
+      }
+      if (alive) {
+        showQueue(jobs);
+      }
+    });
+    const stop = subscribeQueue(jobs => alive && showQueue(jobs));
+    return () => {
+      alive = false;
+      stop();
+    };
+  }, [showQueue]);
   const [draining, setDraining] = useState(false);
   /** How far the running drain has got, and which capture is on the wire. */
   const [progress, setProgress] = useState<SyncProgress | null>(null);
+  // What the last manual "Try all again" did, in records, shown as one line on the sync-queue
+  // screen once the drain stops. Only a manual sync sets it, so a background drain never flashes
+  // a summary. Counted in records (captures) so it agrees with the header and the rows.
+  const [syncSummary, setSyncSummary] = useState<SyncSummary | null>(null);
 
   const [clientUuid, setClientUuid] = useState(newClientUuid);
   /** Answered at step 1, and it decides where step 3 goes. */
   const [ownerType, setOwnerType] = useState<OwnerType>('member');
+  /**
+   * Answered at step 2. Null on a capture that skipped the question (a CRM request, a resumed
+   * event) — the breed step then offers every straw, as it always did.
+   */
+  const [semenType, setSemenType] = useState<SemenType | null>(null);
+  /** False once the Mait has stepped *back* to the village step — see SelectMppScreen.autoSkip. */
+  const [mppAutoSkip, setMppAutoSkip] = useState(true);
+  /** A proof photo the server refused, explained on a card (see `PhotoProblemCard`). */
+  const [photoProblem, setPhotoProblem] = useState<{
+    problem: string | null;
+    problemBody: ProblemDetails | null;
+  } | null>(null);
+  /** Bumped to remount the camera for a retake after a refusal. */
+  const [photoAttempt, setPhotoAttempt] = useState(0);
   const [mpp, setMpp] = useState<MPP | null>(null);
   const [farmer, setFarmer] = useState<Farmer | null>(null);
   const [animal, setAnimal] = useState<Animal | null>(null);
@@ -456,16 +557,71 @@ export default function RootNavigator(): React.JSX.Element {
     dispatch(maitaiApi.util.invalidateTags(['Animal', 'Member']));
   }, [dispatch]);
 
+  /**
+   * Refresh the drain's access token when the server rejects it as expired.
+   *
+   * The queue drains with a token minted at sign-in, and those expire every ~15 minutes (SRS
+   * §16). A Mait who captures through a dead patch and rides back into signal an hour later is
+   * draining with a token that aged out long ago — every job meets a 401, which the backend
+   * labels "Authentication required". That is not the record being refused; it is the token.
+   * So the drain is handed this, calls it once on a 401, and sends again with what it returns —
+   * the same single refresh-and-retry the online reads already do (`baseQueryWithReauth`).
+   *
+   * Returns the fresh access token, or null when the session itself is over (the refresh token
+   * has expired or been revoked), at which point the Mait is signed out and the queue waits for
+   * the next sign-in. A refresh that simply could not reach the server returns null too but
+   * leaves the session alone — a dead network is not a dead session.
+   */
+  const reauth = useCallback(async (): Promise<string | null> => {
+    if (!refreshToken) {
+      dispatch(loggedOut());
+      return null;
+    }
+    try {
+      // Bounded like every other call the drain makes (`sync.ts` fetchWithin): the drain awaits
+      // this on a 401, so a refresh that hung on a silent socket would hang the whole drain —
+      // and, through the one-drain-at-a-time guard, every sync after it. An abort here is read
+      // as "could not reach the server", so the Mait stays signed in and the queue waits.
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 30_000);
+      let response: Response;
+      try {
+        response = await fetch(`${apiBaseUrl()}/auth/refresh/`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'ngrok-skip-browser-warning': 'true' },
+          body: JSON.stringify({ refresh: refreshToken }),
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+      if (!response.ok) {
+        dispatch(loggedOut());
+        return null;
+      }
+      const tokens = (await response.json()) as { access: string; refresh?: string };
+      dispatch(tokensRefreshed(tokens));
+      return tokens.access ?? null;
+    } catch {
+      // The refresh request itself never reached the server — a network failure, not a spent
+      // token. The Mait stays signed in and the queue waits for signal, exactly as before.
+      return null;
+    }
+  }, [refreshToken, dispatch]);
+
   const sync = useCallback(async () => {
     setDraining(true);
+    // The farmers and villages on the phone, freshened on the same gesture — never awaited:
+    // the queue going up must not wait on a roster coming down.
+    if (packOwner !== null) {
+      refreshPack(packOwner);
+    }
     // Both directions on one gesture. Every pull-to-refresh in the app calls this, so a Mait
     // pulling any screen also re-reads who they are and what the office has changed — which
     // is the one thing they cannot see from the handset.
     const scopeRead = refreshScope();
-    const result = await drainQueue(accessToken, setProgress);
+    const result = await drainQueue(accessToken, setProgress, reauth);
     await scopeRead;
-    setPending(result.remaining);
-    setQueueJobs(await readQueue());
     setDraining(false);
     // Cleared rather than left at its last value: the line is about a send happening now, and
     // a finished count sitting under the hero reads as one that is still running.
@@ -476,14 +632,142 @@ export default function RootNavigator(): React.JSX.Element {
       // lands.
       eventsChanged();
     }
-  }, [accessToken, eventsChanged, refreshScope]);
+    // Handed back so the one caller that wants to report what happened — the sync-queue screen's
+    // "Try all again" — can, while every other caller (the silent background pulls) ignores it.
+    return result;
+  }, [accessToken, eventsChanged, refreshScope, reauth, packOwner]);
+
+  /**
+   * The offline pack (`offlinePack.ts`): every MPP, farmer and animal this Mait works with,
+   * kept on the phone so steps 1–6 run with no signal.
+   *
+   * Refreshed on sign-in, whenever the connection comes back, every half hour while it holds,
+   * and by `sync` above on every pull and every return to the app. Each change to it tells the
+   * pickers to read again, so a farmer the office added appears without leaving the screen.
+   */
+  const tokenRef = useRef(accessToken);
+  tokenRef.current = accessToken;
+  const onlineRef = useRef(online);
+  onlineRef.current = online;
+
+  // Mirror the reachability verdict into the shared signal the write path reads
+  // (`api/connectivity.ts`), so an offline capture step skips the network attempt and queues at
+  // once instead of waiting out its timeout. One effect rather than touching every `setOnline`
+  // call keeps the two in lockstep however the verdict changed.
+  useEffect(() => {
+    publishConnectivity(online);
+  }, [online]);
+
+  useEffect(() => {
+    if (packOwner === null) {
+      return;
+    }
+    configurePackSync({
+      accessToken: () => tokenRef.current,
+      reauth,
+      online: () => onlineRef.current,
+    });
+    return () => configurePackSync(null);
+  }, [packOwner, reauth]);
+
+  useEffect(
+    () => subscribePack(() => dispatch(api.util.invalidateTags(['MPP', 'Member', 'Animal']))),
+    [dispatch],
+  );
+
+  useEffect(() => {
+    if (packOwner === null || !online) {
+      return;
+    }
+    refreshPack(packOwner);
+    const timer = setInterval(() => refreshPack(packOwner), PACK_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [packOwner, online]);
+
+  /**
+   * What needs the Mait, for Home's red card and the list behind it. A Mait's only: for any
+   * other account the server would answer about nobody, so it is not asked.
+   */
+  const attentionCaptures = useMemo(() => toCaptures(queueJobs), [queueJobs]);
+  const attention = useNeedsAttention(attentionCaptures, packOwner === null);
+
+  /**
+   * The CRM's *open* AI service requests for this Mait — the red count on Home's bell and the
+   * list behind it. Open means unfulfilled: pending, acknowledged, or in progress. Acknowledging
+   * a request does NOT drop it from this count — only capturing the insemination (which completes
+   * the request) does — so the bell stays red as a reminder of work still owed, through going back
+   * to Home and across app restarts (the read is cached to disk, so it holds offline too). A
+   * Mait's only, like the attention card: any other account is answered about nobody.
+   */
+  const serviceRequests = useListServiceRequestsQuery({ open: true }, { skip: packOwner === null });
+  const serviceRequestCount = serviceRequests.data?.results.length ?? 0;
+
+  // Push groundwork (phase 2): register the handset and, on a notification tap, open the
+  // requests list. Inert until the native module is built in, and a Mait's only.
+  usePushRegistration({
+    enabled: packOwner !== null,
+    onTapRequest: () => {
+      serviceRequests.refetch();
+      setNotificationsOpen(true);
+    },
+  });
 
   /** Read the queue for the screen that lists it, without sending anything. */
   const refreshQueue = useCallback(async () => {
-    const jobs = await readQueue();
-    setQueueJobs(jobs);
-    setPending(jobs.length);
-  }, []);
+    showQueue(await readQueue());
+  }, [showQueue]);
+
+  /**
+   * The proof photo for the open record that is still on this phone, if there is one.
+   *
+   * The detail screen reads the *server*, so while a `finalize`/`attachPhoto` job sits in the
+   * queue waiting for signal it has no way to know the photo was ever taken — and it would tell
+   * the Mait "proof photo never taken" over a photo that is right here, about to send. This
+   * resolves the queued job for the event on screen (by the id on the job, or the one the
+   * create wrote down against its `client_uuid`) so the screen can say the truth and offer to
+   * send it now. Null when nothing of this event is queued.
+   */
+  const [pendingPhoto, setPendingPhoto] = useState<{
+    photoUri: string | null;
+    clientUuid: string;
+    failed: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      if (eventView === null) {
+        setPendingPhoto(null);
+        return;
+      }
+      const photoJobs = queueJobs.filter(
+        job => job.kind === 'finalize' || job.kind === 'attachPhoto',
+      );
+      for (const job of photoJobs) {
+        const onJob =
+          typeof job.payload.eventId === 'number' && job.payload.eventId > 0
+            ? job.payload.eventId
+            : null;
+        const resolved = onJob ?? (await eventIdFor(job.clientUuid));
+        if (resolved === eventView) {
+          if (alive) {
+            setPendingPhoto({
+              photoUri: (job.payload.photoUri as string) ?? null,
+              clientUuid: job.clientUuid,
+              failed: !!job.failed,
+            });
+          }
+          return;
+        }
+      }
+      if (alive) {
+        setPendingPhoto(null);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [eventView, queueJobs]);
 
   /**
    * Drain when the connection returns, and once on mount.
@@ -499,38 +783,74 @@ export default function RootNavigator(): React.JSX.Element {
    * over it. The two below are what cover that.
    */
   useEffect(() => {
-    pendingCount().then(setPending);
-
-    const unsubscribe = NetInfo.addEventListener(state => {
-      const connected = !!state.isConnected;
-      setOnline(connected);
-      if (connected) {
-        sync();
+    // Connected is asked of the server too (`api/reachability`): a radio that is up over a
+    // link going nowhere is offline, and is asked again every half-minute until it is not,
+    // because a link like that recovers without the radio ever changing state.
+    let alive = true;
+    let asking = 0;
+    let again: ReturnType<typeof setTimeout> | null = null;
+    const stopAsking = () => {
+      if (again) {
+        clearTimeout(again);
+        again = null;
       }
+    };
+    const ask = async () => {
+      const mine = ++asking;
+      const reachable = await serverReachable();
+      if (!alive || mine !== asking) {
+        return;
+      }
+      setOnline(reachable);
+      if (reachable) {
+        // The link just came back, so the backoff every waiting job earned — almost always the
+        // signal having been gone — is cleared before the drain, or a job not yet due would sit
+        // under a live network for minutes. A refusal stays put; it waits on a person.
+        await wakeAll();
+        sync();
+      } else {
+        again = setTimeout(ask, REACH_RETRY_MS);
+      }
+    };
+    const unsubscribe = NetInfo.addEventListener(state => {
+      stopAsking();
+      if (radioSaysOffline(state)) {
+        asking += 1;
+        setOnline(false);
+        return;
+      }
+      ask();
     });
-    return () => unsubscribe();
+    return () => {
+      alive = false;
+      stopAsking();
+      unsubscribe();
+    };
   }, [sync]);
 
   /**
-   * Ask again, now and then, while anything is still waiting.
+   * Send what is waiting, on its own, while there is a usable network — no Mait tapping
+   * anything. This is the "it should just sync" the field asked for.
    *
-   * Cheap by construction: every job carries its own backoff, so a tick with nothing due
-   * sends no requests at all and this costs a read of one storage key. What it buys is the
-   * case above — a network that never changes state and a server that is briefly unwell —
-   * where without it the only way to move the queue is a Mait who happens to pull a screen.
+   * Every pass first clears the backoff on whatever is still queued, then drains. The backoff
+   * exists to stop a handset hammering a *sick* server between events; but a proof photo that
+   * failed once on a weak bar and then earned a ten-minute wait would otherwise sit untouched
+   * with the signal long since back, which reads to a Mait as the record being stuck. Waking it
+   * each pass means a live connection is all it takes — the photo goes up by itself, within a
+   * tick, every time. A refusal is never woken: it waits on a person, not a timer.
    *
-   * Stopped the moment the queue is empty, so an idle handset in a pocket does no work.
+   * Cheap by construction: the loop runs only while something is queued and the network is up,
+   * and stops the instant the queue empties — an idle handset in a pocket runs nothing.
    */
   useEffect(() => {
     if (!online || pending === 0) {
       return;
     }
     const timer = setInterval(() => {
-      // Never on top of a drain that is already running: two at once would send the same job
-      // twice, and while the server would answer the second as a replay, it is a request
-      // nobody needed to make.
+      // Never on top of a drain already running: two at once would send the same job twice,
+      // and while the server answers the second as a replay, it is a request nobody needed.
       if (!draining) {
-        sync();
+        wakeAll().then(sync);
       }
     }, RETRY_TICK_MS);
     return () => clearInterval(timer);
@@ -547,7 +867,6 @@ export default function RootNavigator(): React.JSX.Element {
   useEffect(() => {
     const subscription = AppState.addEventListener('change', state => {
       if (state === 'active') {
-        pendingCount().then(setPending);
         sync();
       }
     });
@@ -597,10 +916,25 @@ export default function RootNavigator(): React.JSX.Element {
       });
     }
 
+    if (attentionOpen) {
+      return reverse(() => {
+        setAttentionOpen(false);
+        setTab('home');
+      });
+    }
+
+    if (notificationsOpen) {
+      return reverse(() => {
+        setNotificationsOpen(false);
+        setTab('home');
+      });
+    }
+
     if (step) {
       const previous: Partial<Record<CaptureStep, CaptureStep | null>> = {
         ownerType: null,
-        selectMpp: 'ownerType',
+        semenType: 'ownerType',
+        selectMpp: 'semenType',
         selectFarmer: 'selectMpp',
         selectNonMember: 'selectMpp',
         confirmFarmer: farmer?.kind === 'member' ? 'selectFarmer' : 'selectNonMember',
@@ -628,6 +962,9 @@ export default function RootNavigator(): React.JSX.Element {
           setStepDirect(null);
           setTab('home');
         });
+      }
+      if (target === 'selectMpp') {
+        setMppAutoSkip(false);
       }
       transition.slide('back', () => setStepDirect(target));
       return true;
@@ -683,6 +1020,8 @@ export default function RootNavigator(): React.JSX.Element {
   }, [
     queueOpen,
     unfinishedOpen,
+    attentionOpen,
+    notificationsOpen,
     step,
     farmer,
     ownerType,
@@ -752,7 +1091,6 @@ export default function RootNavigator(): React.JSX.Element {
           outcome,
         },
       );
-      setPending(await pendingCount());
       queued = true;
     }
 
@@ -805,11 +1143,50 @@ export default function RootNavigator(): React.JSX.Element {
     setAnimal(null);
     setEvent(null);
     setOwnerType('member');
+    setSemenType(null);
     setClientUuid(newClientUuid());
     clearPaymentDraft();
     // The one step change in the flow that announces itself: this is arriving somewhere, not
     // moving within somewhere. Everything after it is a step, and gets the slide.
     transition.go('capture', () => setStepDirect('ownerType'));
+  };
+
+  /**
+   * Begin an insemination straight from a CRM notification.
+   *
+   * The desk has already named the member and her MPP, so the capture skips the owner-type and
+   * MPP steps and lands on *her verification* — the OTP read back to her phone (`confirmFarmer`)
+   * — which is the one check a notification cannot stand in for: that the woman the office named
+   * is the woman in front of the Mait. Nothing is created until that passes, so a mistaken
+   * notification costs a Mait a tap, never a wrong record.
+   *
+   * Opening it is also the moment the request becomes "seen", so it is marked acknowledged —
+   * best effort, never blocking the flow, so a dead patch of network still lets the work begin.
+   */
+  const startCaptureForRequest = (request: ServiceRequest) => {
+    setEvent(null);
+    setAnimal(null);
+    setClientUuid(newClientUuid());
+    clearPaymentDraft();
+
+    setOwnerType('member');
+    setFarmer({ kind: 'member', name: request.member_name, memberCode: request.member_code });
+    // Built from what the notification carries — the flow shows only the code and name, so a
+    // lookup here would be a spinner between two taps.
+    // Only the code and name are ever read downstream (the member capture keys off `mpp_code`),
+    // so the numeric id is a placeholder the flow never touches.
+    setMpp({ id: 0, mpp_code: request.mpp_code, mpp_name: request.mpp_name } as MPP);
+
+    setNotificationsOpen(false);
+    if (request.status === 'pending') {
+      ackServiceRequest({ id: request.id, status: 'acknowledged' })
+        .unwrap()
+        .catch(() => {
+          /* best effort — the field work matters more than the status flag */
+        });
+    }
+
+    transition.go('capture', () => setStepDirect('confirmFarmer'));
   };
 
   /**
@@ -826,6 +1203,33 @@ export default function RootNavigator(): React.JSX.Element {
     setPayProblem(null);
     setPayFailed(null);
     setPayOfficeAsked(false);
+  };
+
+  /**
+   * Back into the payment step for a queued capture, where her code is asked for again.
+   *
+   * From the waiting list and from Needs attention — one handler, so the two cannot drift.
+   */
+  const enterCodeFor = (capture: QueuedCapture) => {
+    // A member owes no code, and a capture the server has not received yet has no payment to
+    // put a code against — the screen would have nothing to send, and its button did nothing.
+    // Both belong on the waiting list, which sends the capture and says how it stands.
+    if (capture.kind === 'member' || typeof capture.eventId !== 'number') {
+      setAttentionOpen(false);
+      setQueueOpen(true);
+      refreshQueue();
+      sync();
+      return;
+    }
+    const job = queueJobs.find(item => item.clientUuid === capture.clientUuid);
+    setQueueOpen(false);
+    setAttentionOpen(false);
+    setPayMode((job?.payload.mode as PaymentMode) ?? 'COD');
+    setCodeSentTo(null);
+    clearPaymentDraft();
+    setEvent({ id: capture.eventId, amount_due: capture.amount } as AIEvent);
+    setFarmer({ kind: 'nonMember', name: capture.farmer, nonMemberId: 0 });
+    setStep('recordPayment');
   };
 
   const leaveCapture = () => {
@@ -944,7 +1348,6 @@ export default function RootNavigator(): React.JSX.Element {
         // deducts as normal wherever the straw is still there.
         { withoutStock: true },
       );
-      setPending(outcome.remaining);
       setClosing(false);
 
       // Refused, not merely unsent: nothing is queued and no retry will help, so the Mait is
@@ -1031,9 +1434,11 @@ export default function RootNavigator(): React.JSX.Element {
             // Null on a capture the server has not made yet. The drain fills it in from what
             // the create came back with — see `resolveEventId` in `api/sync`.
             eventId: isProvisional(event.id) ? null : event.id,
-            mode: mode ?? 'COD',
+            // No mode for a member: she pays nothing here and the server records a deduction.
+            // Filing hers as cash made the waiting list ask for a code she never gives.
+            ...(mode ? { mode } : {}),
           },
-          captureLabel(mode ?? 'COD'),
+          captureLabel(mode),
         );
       } else {
         // A real refusal, shown rather than swallowed. The commonest by far is a breed the
@@ -1046,7 +1451,6 @@ export default function RootNavigator(): React.JSX.Element {
     }
 
     const outcome = await completeEvent(event.id, clientUuid, accessToken, captureLabel(mode));
-    setPending(outcome.remaining);
 
     // Refused, not merely unsent. Nothing is queued and no retry will help, so the Mait is
     // told why — and left on the payment screen rather than shown a screen saying it is done.
@@ -1143,40 +1547,63 @@ export default function RootNavigator(): React.JSX.Element {
    *
    * The camera keeps no bar: it is a viewfinder, not a screen with furniture.
    */
-  const withTabs = (screen: React.JSX.Element, active: Tab = 'home') => (
-    <View style={styles.flex}>
-      <RouteTransitionHost transition={transition}>{screen}</RouteTransitionHost>
-      <Toast
-        message={closeProblem}
-        onDismiss={() => setCloseProblem(null)}
-        testID="close-off-error"
-      />
-      <Toast message={scopeNotice} tone="info" onDismiss={scope.clear} testID="scope-changed" />
-      <BottomNav
-        // Lit as soon as the tap lands, while the screen behind is still the old one. That
-        // is the point of the exit phase: something has to have answered the tap.
-        active={pendingTab ?? active}
-        pending={waiting}
-        onChange={next => {
-          // No "already there" guard here, unlike the tab bar below. This one only ever draws
-          // under the capture flow, where `active` is the tab the flow was entered from and a
-          // tap on it means "leave this and go back there" — guarding it would strand a Mait
-          // in the flow with a bar that answers nothing.
-          transition.go(next, () => {
-            setStepDirect(null);
-            // The waiting list is layered over the tabs like the capture flow is, so it has to be
-            // closed here too. Without this a tab press left it open and every destination drew
-            // the queue instead — the bar moved and the screen did not. The unfinished list and
-            // the event being read are layered the same way and need the same closing.
-            setQueueOpen(false);
-            setUnfinishedOpen(false);
-            setEventView(null);
-            setTab(next);
-          });
-        }}
-      />
-    </View>
+  /** The DMS-style strip at the top: offline, last sync, and what is waiting to send. */
+  const banner = (content: React.JSX.Element) => (
+    <OfflineBanner
+      online={online}
+      pending={pending}
+      lastSyncAt={lastSyncAt}
+      onPress={() => setQueueOpen(true)}
+    >
+      {content}
+    </OfflineBanner>
   );
+
+  const withTabs = (screen: React.JSX.Element, active: Tab = 'home') =>
+    banner(
+      <View style={styles.flex}>
+        <RouteTransitionHost transition={transition}>{screen}</RouteTransitionHost>
+        <Toast
+          message={closeProblem}
+          onDismiss={() => setCloseProblem(null)}
+          testID="close-off-error"
+        />
+        <Toast message={scopeNotice} tone="info" onDismiss={scope.clear} testID="scope-changed" />
+        <BottomNav
+          tabs={maitTabs}
+          // Lit as soon as the tap lands, while the screen behind is still the old one. That
+          // is the point of the exit phase: something has to have answered the tap.
+          active={pendingTab ?? active}
+          pending={waiting}
+          onChange={next => {
+            // No "already there" guard here, unlike the tab bar below. This one only ever draws
+            // under the capture flow, where `active` is the tab the flow was entered from and a
+            // tap on it means "leave this and go back there" — guarding it would strand a Mait
+            // in the flow with a bar that answers nothing.
+            transition.go(next, () => {
+              setStepDirect(null);
+              // The waiting list is layered over the tabs like the capture flow is, so it has to be
+              // closed here too. Without this a tab press left it open and every destination drew
+              // the queue instead — the bar moved and the screen did not. The unfinished list and
+              // the event being read are layered the same way and need the same closing.
+              setQueueOpen(false);
+              setUnfinishedOpen(false);
+              // The AI Service Requests list and the needs-attention list are layered the same
+              // way. Leaving them open here was the "navbar does nothing on AI Service" bug: the
+              // bar lit the new tab while the requests list kept drawing over it.
+              setNotificationsOpen(false);
+              setAttentionOpen(false);
+              setEventView(null);
+              setIndentView(null);
+              setPdView(null);
+              setPdCheck(null);
+              setPdDone(null);
+              setTab(next);
+            });
+          }}
+        />
+      </View>,
+    );
 
   // -- the capture flow, over the tabs ---------------------------------------------------
   if (step === 'ownerType') {
@@ -1185,6 +1612,20 @@ export default function RootNavigator(): React.JSX.Element {
         onBack={leaveCapture}
         onContinue={choice => {
           setOwnerType(choice);
+          setStep('semenType');
+        }}
+      />,
+    );
+  }
+
+  if (step === 'semenType') {
+    return withTabs(
+      <SemenTypeScreen
+        initial={semenType ?? 'conventional'}
+        onBack={() => setStep('ownerType')}
+        onContinue={choice => {
+          setSemenType(choice);
+          setMppAutoSkip(true);
           setStep('selectMpp');
         }}
       />,
@@ -1194,7 +1635,8 @@ export default function RootNavigator(): React.JSX.Element {
   if (step === 'selectMpp') {
     return withTabs(
       <SelectMppScreen
-        onBack={() => setStep('ownerType')}
+        autoSkip={mppAutoSkip}
+        onBack={() => setStep('semenType')}
         onSelect={selected => {
           setMpp(selected);
           // The fork answered at step 1 decides which roster this is. A non-member is not in
@@ -1211,9 +1653,13 @@ export default function RootNavigator(): React.JSX.Element {
     return withTabs(
       <SelectFarmerScreen
         mpp={mpp}
+        semenType={semenType}
         onSelectMember={chooseMember}
         onAddNonMember={() => setStep('addNonMember')}
-        onBack={() => setStep('selectMpp')}
+        onBack={() => {
+          setMppAutoSkip(false);
+          setStep('selectMpp');
+        }}
       />,
     );
   }
@@ -1224,7 +1670,10 @@ export default function RootNavigator(): React.JSX.Element {
         mpp={mpp}
         onSelect={chooseNonMember}
         onAddNew={() => setStep('addNonMember')}
-        onBack={() => setStep('selectMpp')}
+        onBack={() => {
+          setMppAutoSkip(false);
+          setStep('selectMpp');
+        }}
       />,
     );
   }
@@ -1232,12 +1681,16 @@ export default function RootNavigator(): React.JSX.Element {
   if (step === 'confirmFarmer' && farmer) {
     return withTabs(
       <ConfirmFarmerScreen
+        semenType={semenType}
         farmer={
           farmer.kind === 'member'
             ? { kind: 'member', memberCode: farmer.memberCode }
             : { kind: 'nonMember', id: farmer.nonMemberId }
         }
-        onConfirm={() => setStep('selectAnimal')}
+        onConfirm={(_animals, officeCheck) => {
+          setFarmer(current => (current ? { ...current, officeCheck } : current));
+          setStep('selectAnimal');
+        }}
         // Back to whichever roster she was picked from. Never into the form that may have
         // made her — re-submitting it would try to register the same woman twice, which the
         // server now refuses outright.
@@ -1252,12 +1705,8 @@ export default function RootNavigator(): React.JSX.Element {
         mpp={mpp}
         accessToken={accessToken}
         online={online}
-        onCreated={(created, queued) => {
-          if (queued) {
-            // Registered on this handset, not on the server. The count under Home has just
-            // gone up and should say so before the Mait reaches the next screen.
-            pendingCount().then(setPending);
-          }
+        // Queued or sent, the count under Home follows the queue on its own.
+        onCreated={created => {
           chooseNonMember(created);
         }}
         // Back to whichever roster this was reached from — the members, if the Mait went
@@ -1284,9 +1733,6 @@ export default function RootNavigator(): React.JSX.Element {
           // what this handset is holding.
           if (!animals.some(known => known.id === selected.id)) {
             animalsChanged();
-            if (isProvisional(selected.id)) {
-              pendingCount().then(setPending);
-            }
           }
           setStep('selectBreed');
         }}
@@ -1301,6 +1747,7 @@ export default function RootNavigator(): React.JSX.Element {
   if (step === 'selectBreed' && mpp && farmer && animal) {
     return withTabs(
       <SelectBreedScreen
+        semenType={semenType ?? undefined}
         animalType={animal.animal_type}
         // Her own breed, carried through from step 4 so the step opens already answered.
         suggestedBreed={animal.breed}
@@ -1320,17 +1767,13 @@ export default function RootNavigator(): React.JSX.Element {
             farmer.kind === 'nonMember' && isProvisional(farmer.nonMemberId)
               ? farmer.clientUuid
               : undefined,
+          officeCheck: farmer.officeCheck,
         }}
         accessToken={accessToken}
         queueLabel={captureLabel()}
-        onCreated={(created, queued) => {
+        // Queued or sent, the count under Home follows the queue on its own.
+        onCreated={created => {
           setEvent(created);
-          if (queued) {
-            // Nothing reached the server, and the count under Home has just gone up. Read
-            // back so the badge and the waiting list agree with what actually happened,
-            // rather than waiting for the next drain to notice.
-            pendingCount().then(setPending);
-          }
           setStep('capturePhoto');
         }}
         onBack={() => setStep('selectAnimal')}
@@ -1340,33 +1783,65 @@ export default function RootNavigator(): React.JSX.Element {
 
   if (step === 'capturePhoto' && event) {
     return (
-      <CapturePhotoScreen
-        busy={uploading}
-        progress={sending}
-        onCaptured={async photo => {
-          setUploading(true);
-          const outcome = await attachPhoto(
-            event.id,
-            clientUuid,
-            photo,
-            accessToken,
-            captureLabel(),
-            setSending,
-          );
-          setUploading(false);
-          // Cleared before the step changes, so a second capture does not open its review
-          // screen wearing the tail of the first one's upload.
-          setSending(null);
-          setPending(outcome.remaining);
-          if (outcome.sent) {
-            setLastSyncAt(clockTime());
-          }
-          // A member owes nothing and a non-member owes now: two different screens, and the
-          // fork was answered at step 1.
-          setStep(farmer?.kind === 'member' ? 'memberStatement' : 'collectPayment');
-        }}
-        onBack={() => setStep('selectBreed')}
-      />
+      <>
+        <PhotoProblemCard
+          visible={photoProblem !== null}
+          problem={photoProblem?.problem}
+          problemBody={photoProblem?.problemBody}
+          onRetake={() => {
+            setPhotoProblem(null);
+            // A fresh camera rather than the review of the refused photo.
+            setPhotoAttempt(n => n + 1);
+          }}
+          onClose={() => setPhotoProblem(null)}
+        />
+        <CapturePhotoScreen
+          key={`photo-${photoAttempt}`}
+          busy={uploading}
+          progress={sending}
+          ctaLabel={farmer?.kind === 'member' ? t('aiFlow.recordAi') : undefined}
+          onCaptured={async photo => {
+            // A member owes nothing in the yard, so the photo is the last thing the Mait does.
+            // Everything after it — the photo, the deduction, the close — goes into the queue in
+            // order and is sent from there in the background, the way a capture with no signal
+            // always has been. The Mait is told it is recorded at once and taken Home, rather than
+            // watching a bar while a weak signal carries a photograph. Anything the server
+            // refuses is on the waiting list with its reason, as every queued record is.
+            if (farmer?.kind === 'member') {
+              // Instant: the photo + her deduction + the close go on the phone's queue and the
+              // Mait is on the "recorded" screen at once — no waiting on a weak signal to carry a
+              // photograph. The queue sends it in the background right away (and holds it through
+              // no signal); anything the server refuses shows on the waiting list with its reason.
+              await queueFinalize(event.id, clientUuid, photo, captureLabel());
+              eventsChanged();
+              // Kick the send now rather than at the next tick; not awaited.
+              sync();
+              setStep('done');
+              return;
+            }
+
+            setUploading(true);
+            const outcome = await attachPhoto(
+              event.id,
+              clientUuid,
+              photo,
+              accessToken,
+              captureLabel(),
+              setSending,
+            );
+            setUploading(false);
+            // Cleared before the step changes, so a second capture does not open its review
+            // screen wearing the tail of the first one's upload.
+            setSending(null);
+            if (outcome.sent) {
+              setLastSyncAt(clockTime());
+            }
+            // A member has already gone Home from above; what reaches here owes payment now.
+            setStep('collectPayment');
+          }}
+          onBack={() => setStep('selectBreed')}
+        />
+      </>
     );
   }
 
@@ -1416,7 +1891,9 @@ export default function RootNavigator(): React.JSX.Element {
         code={payCode}
         onCodeChange={setPayCode}
         onResend={() => startCollection(payMode)}
-        problem={payProblem}
+        // The server's refusal of the payment or the close as well as a wrong code: this
+        // screen showed only the second, so a refused finish looked like a button doing nothing.
+        problem={payProblem ?? payFailed}
         busy={payBusy}
         onFinish={async () => {
           // With a code in hand it has to be right before anything closes. With none — no
@@ -1525,6 +2002,46 @@ export default function RootNavigator(): React.JSX.Element {
     );
   }
 
+  if (attentionOpen) {
+    return withTabs(
+      <NeedsAttentionScreen
+        attention={attention}
+        onOpenQueue={() => {
+          setAttentionOpen(false);
+          setQueueOpen(true);
+          refreshQueue();
+          sync();
+        }}
+        onEnterCode={enterCodeFor}
+        onResume={unfinished => {
+          setAttentionOpen(false);
+          resumeCapture(unfinished);
+        }}
+        onOpenEvent={eventId => {
+          setAttentionOpen(false);
+          setTab('history');
+          setEventView(eventId);
+        }}
+        onBack={() => {
+          setAttentionOpen(false);
+          setTab('home');
+        }}
+      />,
+    );
+  }
+
+  if (notificationsOpen) {
+    return withTabs(
+      <NotificationsScreen
+        onOpenRequest={startCaptureForRequest}
+        onBack={() => {
+          setNotificationsOpen(false);
+          setTab('home');
+        }}
+      />,
+    );
+  }
+
   if (queueOpen) {
     // The uuid on the wire is what tells one row's "Syncing" from the rest of the list's
     // "Waiting" — without it every row claimed to be moving at once.
@@ -1537,7 +2054,19 @@ export default function RootNavigator(): React.JSX.Element {
         // long send read "Sending 0 of 3…" from start to finish — which is what being stuck
         // looks like.
         progress={draining && progress && progress.total > 0 ? progress : null}
-        onRetryAll={sync}
+        summary={syncSummary}
+        // The manual sync, wrapped to leave a record-counted summary behind. The queue is read
+        // before and after so "sent" and "remaining" are in records (captures) — the same unit
+        // the header and rows use — rather than the jobs a `SyncResult` counts, which read "2
+        // waiting" over a list of one. Cleared first so the old line never lingers under the new
+        // drain's progress.
+        onRetryAll={async () => {
+          setSyncSummary(null);
+          const before = toCaptures(await readQueue()).length;
+          await sync();
+          const after = toCaptures(await readQueue()).length;
+          setSyncSummary({ sent: Math.max(0, before - after), remaining: after });
+        }}
         /**
          * One refused capture, put back in the queue.
          *
@@ -1554,24 +2083,28 @@ export default function RootNavigator(): React.JSX.Element {
           );
           await sync();
         }}
-        onEnterCode={capture => {
-          // Back into the payment step for that capture, where the code is asked for again.
-          const job = queueJobs.find(item => item.clientUuid === capture.clientUuid);
-          setQueueOpen(false);
-          setPayMode((job?.payload.mode as PaymentMode) ?? 'COD');
-          setCodeSentTo(null);
-          clearPaymentDraft();
-          setEvent({ id: capture.eventId, amount_due: capture.amount } as AIEvent);
-          setFarmer({
-            kind: capture.kind === 'member' ? 'member' : 'nonMember',
-            name: capture.farmer,
-            ...(capture.kind === 'member' ? { memberCode: '' } : { nonMemberId: 0 }),
-          } as Farmer);
-          setStep('recordPayment');
+        /**
+         * One refused capture, taken off the phone for good.
+         *
+         * For a refusal no retry will ever clear — a duplicate registration, a record the
+         * office has told the Mait to drop. Every job of that capture goes, not only the one
+         * marked refused, so the row leaves whole rather than stranding the jobs queued behind
+         * it. Nothing is sent and nothing server-side is touched: a refused record never
+         * reached the server to begin with. The queue's own change notice refreshes the list.
+         */
+        onDiscardCapture={async capture => {
+          await Promise.all(
+            queueJobs
+              .filter(job => job.clientUuid === capture.clientUuid)
+              .map(job => removeJob(job.id)),
+          );
         }}
+        onEnterCode={enterCodeFor}
         // Home, the same place the back gesture goes. The list is reached from Home's tile, and
         // the two ways out of a screen should not land in two different places.
         onBack={() => {
+          // The summary is about the sync just watched; it should not be waiting here next time.
+          setSyncSummary(null);
           setQueueOpen(false);
           setTab('home');
         }}
@@ -1583,25 +2116,14 @@ export default function RootNavigator(): React.JSX.Element {
   }
 
   if (step === 'done') {
-    return (
-      <CaptureDoneScreen
-        event={event}
-        farmerName={farmer?.name ?? ''}
-        animalLabel={animalLabel}
-        time={clockTime()}
-        pending={pending}
-        strawsLeft={
-          event?.semen_breed ? (inventory.data?.by_breed?.[event.semen_breed] ?? null) : null
-        }
-        strawBreed={event?.semen_breed ?? ''}
-        onStartAnother={startCapture}
-        onHome={leaveCapture}
-      />
-    );
+    // A card that says it is recorded, and then Home on its own after four seconds — whether
+    // the capture went up at once or is still in the queue. Starting the next one is a tap on
+    // Home, where the Mait is going anyway.
+    return <RecordedScreen onDone={leaveCapture} />;
   }
 
   // -- the tabs --------------------------------------------------------------------------
-  return (
+  return banner(
     <View style={styles.flex}>
       <RouteTransitionHost transition={transition}>
         {/* Keeps the bar, unlike the capture flow: asking for stock is a form a Mait can
@@ -1617,6 +2139,24 @@ export default function RootNavigator(): React.JSX.Element {
             onOpenStock={() => setTab('stock')}
             onStartCapture={startCapture}
             onOpenUnfinished={() => setUnfinishedOpen(true)}
+            // A Mait's phone counts everything that needs them, and the card opens that list.
+            attentionCount={packOwner !== null ? attention.total : undefined}
+            onOpenAttention={() => {
+              attention.refetch();
+              setAttentionOpen(true);
+            }}
+            // The CRM's AI service requests — a Mait's only, so the bell is shown only for them.
+            notificationCount={
+              packOwner !== null && sectionOn('serviceRequests') ? serviceRequestCount : undefined
+            }
+            onOpenNotifications={
+              sectionOn('serviceRequests')
+                ? () => {
+                    serviceRequests.refetch();
+                    setNotificationsOpen(true);
+                  }
+                : undefined
+            }
             online={online}
             pending={pending}
             // Pull-to-refresh drains and stays put. It shared a prop with the tile below, so
@@ -1666,6 +2206,11 @@ export default function RootNavigator(): React.JSX.Element {
             // and where it lands cannot drift apart.
             onResume={resumeCapture}
             busy={closing}
+            // The photo sitting in the queue for this record, so the screen says "taken,
+            // sending automatically" instead of "never taken". The queue drains it on its own;
+            // `sending` just lets the screen show the upload is in flight.
+            pendingPhoto={pendingPhoto}
+            sending={draining}
           />
         )}
         {/* Pregnancy checks, layered over whichever tab opened them — Profile, where a Mait
@@ -1749,7 +2294,9 @@ export default function RootNavigator(): React.JSX.Element {
             online={online}
             lastSyncAt={lastSyncAt}
             onOpenIndents={() => transition.go('indents', () => setIndentView(0))}
-            onOpenPd={() => transition.go('pd', () => setPdView('list'))}
+            onOpenPd={
+              sectionOn('pd') ? () => transition.go('pd', () => setPdView('list')) : undefined
+            }
           />
         )}
       </RouteTransitionHost>
@@ -1770,6 +2317,7 @@ export default function RootNavigator(): React.JSX.Element {
           screen's own action still lives at the foot of its content: "Start new AI" on Home,
           where it is next to the thing it acts on rather than in the furniture. */}
       <BottomNav
+        tabs={maitTabs}
         active={pendingTab ?? tab}
         pending={waiting}
         onChange={next => {
@@ -1794,7 +2342,7 @@ export default function RootNavigator(): React.JSX.Element {
           });
         }}
       />
-    </View>
+    </View>,
   );
 }
 

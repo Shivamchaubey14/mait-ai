@@ -17,7 +17,7 @@
  * one), or the attempts are gone (wait, or call the IT department).
  */
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo } from 'react';
 import {
   KeyboardAvoidingView,
   Linking,
@@ -25,8 +25,6 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   View,
 } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -34,6 +32,8 @@ import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
+import AppText from '@/components/AppText';
+import OtpInput from '@/components/OtpInput';
 import { Toast } from '@/components/toast';
 import {
   IT_SUPPORT_PHONE,
@@ -42,7 +42,16 @@ import {
   OTP_LOCK_MINUTES,
   OTP_MAX_ATTEMPTS,
 } from '@/config/env';
-import { colors, ink, MIN_TOUCH_TARGET, radius, spacing, typography } from '@theme/tokens';
+import {
+  colors,
+  green,
+  ink,
+  MIN_TOUCH_TARGET,
+  radius,
+  spacing,
+  typography,
+  yolk,
+} from '@theme/tokens';
 
 /** What went wrong last, which decides the notice, the cell colour and the button. */
 export type OtpFailure = 'wrong' | 'expired' | 'locked' | null;
@@ -85,61 +94,6 @@ function mmss(totalSeconds: number): string {
 }
 
 // --------------------------------------------------------------------------------------
-// Digit cells
-// --------------------------------------------------------------------------------------
-/**
- * Rounded slots rather than circles: a square-ish cell gives the digit room to sit at a size
- * that survives sunlight and a cracked screen, and the filled ones read as a block of six at
- * a glance, which is how the code is checked against the SMS.
- */
-function DigitCells({
-  value,
-  failure,
-  focused,
-}: {
-  value: string;
-  failure: OtpFailure;
-  focused: boolean;
-}): React.JSX.Element {
-  const { t } = useTranslation();
-  return (
-    <View
-      style={styles.cellRow}
-      accessible
-      accessibilityRole="text"
-      accessibilityLabel={t('auth.enterSixDigitCode')}
-      accessibilityValue={{ text: value.split('').join(' ') }}
-    >
-      {Array.from({ length: OTP_LENGTH }).map((_, index) => {
-        const digit = value[index] ?? '';
-        const isNext = focused && index === value.length && !failure;
-        return (
-          <View
-            key={index}
-            style={[
-              styles.cell,
-              !!digit && styles.cellFilled,
-              isNext && styles.cellNext,
-              failure === 'wrong' && styles.cellWrong,
-              failure === 'expired' && styles.cellExpired,
-              failure === 'locked' && styles.cellLocked,
-            ]}
-          >
-            {digit ? (
-              <Text style={styles.cellDigit}>{digit}</Text>
-            ) : (
-              // A caret only in the cell about to be typed into, so the eye knows where the
-              // next digit lands without a blinking animation to chase.
-              isNext && <View style={styles.caret} />
-            )}
-          </View>
-        );
-      })}
-    </View>
-  );
-}
-
-// --------------------------------------------------------------------------------------
 // Notice
 // --------------------------------------------------------------------------------------
 /**
@@ -167,10 +121,10 @@ function FailureNotice({
       <View style={styles.inlineError} accessibilityRole="alert" testID="otp-notice-wrong">
         {/* A glyph as well as a colour — colour alone excludes colour-blind users, and the
             wrong/expired pair is exactly the distinction they would lose. */}
-        <Ionicons name="alert-circle" size={15} color={colors.error} />
-        <Text style={styles.inlineErrorText}>
+        <Ionicons name="alert-circle" size={16} color={colors.surface} />
+        <AppText style={styles.inlineErrorText}>
           {`${t('auth.wrongCodeTitle')}. ${t('auth.wrongCodeBody', { count: attemptsLeft })}`}
-        </Text>
+        </AppText>
       </View>
     );
   }
@@ -178,10 +132,10 @@ function FailureNotice({
   const config =
     failure === 'expired'
       ? {
-          tint: colors.secondaryPressed,
+          tint: yolk[500],
           wash: colors.secondaryWash,
-          border: colors.secondary,
-          icon: 'time-outline' as const,
+          border: yolk[300],
+          icon: 'time' as const,
           title: t('auth.expiredTitle'),
           body: t('auth.expiredBody', { minutes: OTP_EXPIRY_SECONDS / 60 }),
         }
@@ -189,7 +143,7 @@ function FailureNotice({
           tint: colors.error,
           wash: colors.errorWash,
           border: colors.error,
-          icon: 'warning-outline' as const,
+          icon: 'warning' as const,
           title: t('auth.lockedTitle'),
           body: lockLifted
             ? t('auth.lockedLiftedBody')
@@ -202,10 +156,16 @@ function FailureNotice({
       accessibilityRole="alert"
       testID={`otp-notice-${failure}`}
     >
-      <Ionicons name={config.icon} size={20} color={config.tint} style={styles.noticeIcon} />
+      <View style={[styles.noticeChip, { backgroundColor: config.tint }]}>
+        <Ionicons
+          name={config.icon}
+          size={20}
+          color={failure === 'expired' ? colors.ink : colors.surface}
+        />
+      </View>
       <View style={styles.noticeBody}>
-        <Text style={styles.noticeTitle}>{config.title}</Text>
-        <Text style={styles.noticeText}>{config.body}</Text>
+        <AppText style={styles.noticeTitle}>{config.title}</AppText>
+        <AppText style={styles.noticeText}>{config.body}</AppText>
       </View>
     </View>
   );
@@ -234,8 +194,6 @@ export default function OtpVerifyScreen({
 }: Props): React.JSX.Element {
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
-  const inputRef = useRef<TextInput>(null);
-  const [focused, setFocused] = useState(false);
 
   const locked = failure === 'locked';
   const attemptsLeft = Math.max(0, OTP_MAX_ATTEMPTS - attemptsUsed);
@@ -251,15 +209,6 @@ export default function OtpVerifyScreen({
     const [head, ...rest] = t('auth.resendCodeIn', { time: countdown }).split(countdown);
     return [head, rest.join(countdown)];
   }, [countdown, t]);
-
-  // Focus on mount so the keyboard is already up — one less tap for someone holding a
-  // phone in one hand and a flask in the other.
-  useEffect(() => {
-    if (!locked) {
-      const timer = setTimeout(() => inputRef.current?.focus(), 250);
-      return () => clearTimeout(timer);
-    }
-  }, [locked]);
 
   /** True once there is nothing left to verify and the only move is to fetch a fresh code. */
   const lockLifted = locked && lockedFor <= 0;
@@ -296,7 +245,7 @@ export default function OtpVerifyScreen({
     <View style={styles.root}>
       {/* The hero runs to the top edge, so the bar sits on Ink rather than on the green the
           rest of the app opens with. */}
-      <StatusBar style="light" backgroundColor={colors.ink} />
+      <StatusBar style="light" />
 
       <Toast message={error} onDismiss={onDismissError} testID="otp-error" />
 
@@ -327,11 +276,14 @@ export default function OtpVerifyScreen({
               >
                 <Ionicons name="arrow-back" size={20} color={colors.surface} />
               </Pressable>
-              <Text style={styles.heroNumber}>{displayMobile}</Text>
+              <View style={styles.heroNumberPill}>
+                <Ionicons name="call" size={13} color={colors.surface} />
+                <AppText style={styles.heroNumber}>{displayMobile}</AppText>
+              </View>
             </View>
 
-            <Text style={styles.heroTitle}>{t('auth.verifyTitle')}</Text>
-            <Text style={styles.heroSubtitle}>{t('auth.verifySubtitle')}</Text>
+            <AppText style={styles.heroTitle}>{t('auth.verifyTitle')}</AppText>
+            <AppText style={styles.heroSubtitle}>{t('auth.verifySubtitle')}</AppText>
           </View>
 
           <View
@@ -344,29 +296,17 @@ export default function OtpVerifyScreen({
               },
             ]}
           >
-            <View style={styles.cellsWrap}>
-              <DigitCells value={otp} failure={failure} focused={focused} />
-
-              {/* One real input, invisible and stretched across the cells. Typing fills
-                  them directly, and because it is a genuine TextInput rather than a
-                  keypress handler, SMS autofill, paste and screen readers all still work. */}
-              <TextInput
-                ref={inputRef}
-                style={styles.hiddenInput}
-                value={otp}
-                onChangeText={text => onChangeOtp(text.replace(/\D/g, '').slice(0, OTP_LENGTH))}
-                onFocus={() => setFocused(true)}
-                onBlur={() => setFocused(false)}
-                keyboardType="number-pad"
-                textContentType="oneTimeCode"
-                autoComplete="sms-otp"
-                maxLength={OTP_LENGTH}
-                editable={!locked}
-                caretHidden
-                accessibilityLabel={t('auth.enterSixDigitCode')}
-                testID="login-otp"
-              />
-            </View>
+            <OtpInput
+              value={otp}
+              onChangeText={onChangeOtp}
+              refusal={failure}
+              editable={!locked}
+              // Open so the keypad is already up — one less tap for someone holding a phone in
+              // one hand and a flask in the other.
+              autoFocus={!locked}
+              accessibilityLabel={t('auth.enterSixDigitCode')}
+              testID="login-otp"
+            />
 
             {/* Directly under the cells, because that is where the eye already is and where
                 the correction gets typed. */}
@@ -378,11 +318,14 @@ export default function OtpVerifyScreen({
             {!locked && failure !== 'expired' && (
               <View style={styles.resendRow}>
                 {resendIn > 0 ? (
-                  <Text style={styles.timerLabel}>
-                    {beforeTime}
-                    <Text style={styles.timerValue}>{countdown}</Text>
-                    {afterTime}
-                  </Text>
+                  <View style={styles.timerPill} testID="otp-timer">
+                    <Ionicons name="time" size={14} color={colors.info} />
+                    <AppText style={styles.timerLabel}>
+                      {beforeTime}
+                      <AppText style={styles.timerValue}>{countdown}</AppText>
+                      {afterTime}
+                    </AppText>
+                  </View>
                 ) : (
                   <View style={styles.flex} />
                 )}
@@ -392,12 +335,17 @@ export default function OtpVerifyScreen({
                   accessibilityState={{ disabled: !canResend }}
                   onPress={onResend}
                   disabled={!canResend}
-                  style={styles.resendButton}
+                  style={[styles.resendButton, canResend && styles.resendButtonOn]}
                   testID="login-resend"
                 >
-                  <Text style={[styles.resendLabel, !canResend && styles.resendLabelDisabled]}>
+                  <Ionicons
+                    name="refresh"
+                    size={15}
+                    color={canResend ? colors.surface : ink[400]}
+                  />
+                  <AppText style={[styles.resendLabel, !canResend && styles.resendLabelDisabled]}>
                     {t('auth.resend')}
-                  </Text>
+                  </AppText>
                 </Pressable>
               </View>
             )}
@@ -413,11 +361,13 @@ export default function OtpVerifyScreen({
               // was rejected does not need a second card explaining network coverage.
               <View style={styles.help}>
                 <View style={styles.helpIcon}>
-                  <Ionicons name="cellular-outline" size={18} color={colors.info} />
+                  <Ionicons name="cellular" size={18} color={colors.surface} />
                 </View>
                 <View style={styles.helpBody}>
-                  <Text style={styles.noticeTitle}>{t('auth.needsSignalTitle')}</Text>
-                  <Text style={styles.noticeText}>{t('auth.needsSignalBody')}</Text>
+                  <AppText style={styles.noticeTitle}>{t('auth.needsSignalTitle')}</AppText>
+                  <AppText style={[styles.noticeText, { color: colors.info }]}>
+                    {t('auth.needsSignalBody')}
+                  </AppText>
                 </View>
               </View>
             )}
@@ -430,13 +380,13 @@ export default function OtpVerifyScreen({
               (askedOffice ? (
                 <View style={styles.office} testID="otp-office-asked">
                   <View style={styles.officeIcon}>
-                    <Ionicons name="call-outline" size={18} color={colors.primaryDark} />
+                    <Ionicons name="call" size={18} color={colors.surface} />
                   </View>
                   <View style={styles.helpBody}>
-                    <Text style={styles.noticeTitle}>{t('auth.officeAskedTitle')}</Text>
-                    <Text style={styles.noticeText}>
+                    <AppText style={styles.noticeTitle}>{t('auth.officeAskedTitle')}</AppText>
+                    <AppText style={styles.noticeText}>
                       {t('auth.officeAskedBody', { number: displayMobile })}
-                    </Text>
+                    </AppText>
                   </View>
                 </View>
               ) : (
@@ -448,8 +398,11 @@ export default function OtpVerifyScreen({
                   style={styles.officeLink}
                   testID="otp-ask-office"
                 >
-                  <Ionicons name="help-buoy-outline" size={16} color={colors.primaryDark} />
-                  <Text style={styles.officeLinkLabel}>{t('auth.askOffice')}</Text>
+                  <View style={styles.officeLinkChip}>
+                    <Ionicons name="help-buoy" size={16} color={colors.ink} />
+                  </View>
+                  <AppText style={styles.officeLinkLabel}>{t('auth.askOffice')}</AppText>
+                  <Ionicons name="chevron-forward" size={16} color={yolk[800]} />
                 </Pressable>
               ))}
 
@@ -469,9 +422,14 @@ export default function OtpVerifyScreen({
               ]}
               testID="login-verify"
             >
-              <Text style={[styles.ctaLabel, !canPress && styles.ctaLabelDisabled]}>
+              <Ionicons
+                name={locked && !lockLifted ? 'lock-closed' : resendMode ? 'refresh' : 'log-in'}
+                size={18}
+                color={canPress ? colors.surface : colors.textDisabled}
+              />
+              <AppText style={[styles.ctaLabel, !canPress && styles.ctaLabelDisabled]}>
                 {primary.label}
-              </Text>
+              </AppText>
             </Pressable>
 
             {/* A lock is the one state with nothing left to press, so it gets the way out
@@ -484,7 +442,8 @@ export default function OtpVerifyScreen({
                 style={styles.callIt}
                 testID="otp-call-it"
               >
-                <Text style={styles.callItLabel}>{t('auth.callIt')}</Text>
+                <Ionicons name="call" size={16} color={colors.error} />
+                <AppText style={styles.callItLabel}>{t('auth.callIt')}</AppText>
               </Pressable>
             )}
           </View>
@@ -500,30 +459,44 @@ const styles = StyleSheet.create({
   officeLink: {
     flexDirection: 'row',
     alignItems: 'center',
-    alignSelf: 'flex-start',
-    gap: spacing[2],
+    gap: spacing[3],
     minHeight: MIN_TOUCH_TARGET,
     marginTop: spacing[3],
+    padding: spacing[2],
+    borderRadius: radius.md,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: yolk[300],
+    backgroundColor: colors.secondaryWash,
   },
-  officeLinkLabel: { ...typography.label, color: colors.primaryDark },
+  officeLinkChip: {
+    width: 32,
+    height: 32,
+    borderRadius: radius.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: yolk[500],
+  },
+  officeLinkLabel: { ...typography.label, color: yolk[800], flex: 1 },
   // Green, not blue: it is not a caution about the network, it is help on its way.
   office: {
     flexDirection: 'row',
+    alignItems: 'center',
     gap: spacing[3],
     marginTop: spacing[4],
-    padding: spacing[4],
+    padding: spacing[3],
     borderRadius: radius.lg,
     borderWidth: 1,
-    borderColor: colors.primary,
+    borderColor: green[300],
     backgroundColor: colors.primaryWash,
   },
   officeIcon: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 36,
+    height: 36,
+    borderRadius: radius.md,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.surface,
+    backgroundColor: colors.primary,
   },
   flex: { flex: 1 },
   scroll: { flexGrow: 1 },
@@ -551,7 +524,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   backButtonPressed: { backgroundColor: 'rgba(255,255,255,0.28)' },
-  heroTitle: { ...typography.display, fontSize: 26, lineHeight: 34, color: colors.surface },
+  heroTitle: { ...typography.display, fontSize: 23, lineHeight: 31, color: colors.surface },
   heroSubtitle: {
     ...typography.body,
     color: colors.surface,
@@ -559,48 +532,19 @@ const styles = StyleSheet.create({
     marginTop: spacing[2],
   },
   heroNumber: { ...typography.bodyStrong, color: colors.surface },
+  heroNumberPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: spacing[3],
+    paddingVertical: 4,
+    borderRadius: radius.pill,
+    backgroundColor: colors.info,
+  },
 
   // flexGrow rather than flex: the sheet fills whatever the hero leaves over, but keeps its
   // natural height when the notice pushes the content past the fold and the screen scrolls.
   sheet: { flexGrow: 1, paddingTop: spacing[6] },
-
-  // -- code entry -----------------------------------------------------------------------
-  cellsWrap: { position: 'relative' },
-  cellRow: { flexDirection: 'row', gap: spacing[2] },
-  cell: {
-    flex: 1,
-    height: 58,
-    maxWidth: 60,
-    borderRadius: radius.md,
-    borderWidth: 1.5,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  // A typed digit firms the outline up. Only the outline — a fill or a shadow here would
-  // make the six cells read as two groups, when the point is that they are one code.
-  cellFilled: { borderColor: ink[200] },
-  cellNext: { borderColor: colors.primary, borderWidth: 2, backgroundColor: colors.surface },
-  // The outline carries the refusal, not a fill. The digits stay Ink and fully legible,
-  // because the next thing the user does is read them back against the SMS.
-  cellWrong: { borderColor: colors.error },
-  cellExpired: { borderColor: colors.warning },
-  cellLocked: { borderColor: colors.error },
-  cellDigit: { ...typography.h2, fontSize: 24, lineHeight: 30, color: colors.ink },
-  caret: { width: 2, height: 24, borderRadius: radius.pill, backgroundColor: colors.primary },
-
-  // Invisible, but a real focusable input covering the whole row — so a tap anywhere on
-  // the cells opens the keyboard, and the text itself is never drawn twice.
-  hiddenInput: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    opacity: 0,
-    color: 'transparent',
-  },
 
   // -- resend ---------------------------------------------------------------------------
   resendRow: {
@@ -610,18 +554,36 @@ const styles = StyleSheet.create({
     gap: spacing[3],
     marginTop: spacing[4],
   },
-  timerLabel: { ...typography.label, color: colors.textMuted },
+  timerLabel: { ...typography.label, color: colors.info },
+  timerPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: spacing[3],
+    paddingVertical: 4,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.info,
+    backgroundColor: colors.infoWash,
+  },
   /** The seconds, in Ink — the one part of the line that moves. */
   timerValue: { ...typography.label, fontFamily: typography.h2.fontFamily, color: colors.ink },
   resendButton: {
-    justifyContent: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     minHeight: MIN_TOUCH_TARGET - 12,
-    paddingLeft: spacing[4],
+    paddingHorizontal: spacing[3],
+    borderRadius: radius.pill,
+    backgroundColor: ink[50],
+    borderWidth: 1,
+    borderColor: ink[100],
   },
+  resendButtonOn: { backgroundColor: colors.primary, borderColor: colors.primary },
   // Green only once it can actually do something. Before that it is grey, which is the
   // honest signal that pressing it now achieves nothing.
-  resendLabel: { ...typography.label, color: colors.primaryDark },
-  resendLabelDisabled: { color: colors.textMuted },
+  resendLabel: { ...typography.label, color: colors.surface },
+  resendLabelDisabled: { color: ink[400] },
 
   // -- notice ---------------------------------------------------------------------------
   /** Sits directly under the cells, where the correction is being typed. */
@@ -630,16 +592,32 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing[2],
     marginTop: spacing[3],
+    paddingHorizontal: spacing[3],
+    paddingVertical: spacing[2],
+    borderRadius: radius.md,
+    backgroundColor: colors.error,
   },
-  inlineErrorText: { ...typography.caption, color: colors.error, flex: 1 },
+  inlineErrorText: {
+    ...typography.caption,
+    fontFamily: typography.label.fontFamily,
+    color: colors.surface,
+    flex: 1,
+  },
   notice: {
     flexDirection: 'row',
     gap: spacing[3],
-    alignItems: 'flex-start',
+    alignItems: 'center',
     borderRadius: radius.md,
     borderWidth: 1,
-    padding: spacing[4],
+    padding: spacing[3],
     marginTop: spacing[4],
+  },
+  noticeChip: {
+    width: 40,
+    height: 40,
+    borderRadius: radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   noticeIcon: { marginTop: 1 },
   noticeBody: { flex: 1 },
@@ -652,22 +630,39 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: spacing[2],
+    paddingHorizontal: spacing[4],
     minHeight: MIN_TOUCH_TARGET + 6,
     borderRadius: radius.md,
   },
   ctaEnabled: { backgroundColor: colors.primary },
   ctaDisabled: { backgroundColor: colors.disabledFill },
   ctaPressed: { backgroundColor: colors.primaryPressed },
-  ctaLabel: { ...typography.bodyStrong, color: colors.surface },
+  // Across the button rather than sized to itself: Android measures a Hindi label narrower
+  // than it draws it, and a label sized to that measurement wrapped "साइन इन" to "साइन" with
+  // "इन" pushed off the button. The padding on the side away from the icon is the icon and the
+  // gap, so the words still sit in the middle of the button rather than of the space beside it.
+  ctaLabel: {
+    ...typography.bodyStrong,
+    color: colors.surface,
+    flex: 1,
+    textAlign: 'center',
+    paddingRight: 18 + spacing[2],
+  },
   ctaLabelDisabled: { color: colors.textDisabled },
 
   callIt: {
+    flexDirection: 'row',
+    gap: spacing[2],
     minHeight: MIN_TOUCH_TARGET,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: spacing[2],
+    borderRadius: radius.md,
+    borderWidth: 1.5,
+    borderColor: colors.error,
+    backgroundColor: colors.errorWash,
   },
-  callItLabel: { ...typography.bodyStrong, color: colors.primaryDark },
+  callItLabel: { ...typography.bodyStrong, color: colors.error },
 
   /** Holds the CTA at the bottom when the content is short, and collapses when it is not. */
   spacer: { flexGrow: 1, minHeight: spacing[6] },
@@ -678,15 +673,17 @@ const styles = StyleSheet.create({
     gap: spacing[3],
     alignItems: 'center',
     backgroundColor: colors.infoWash,
+    borderWidth: 1,
+    borderColor: colors.info,
     borderRadius: radius.md,
     padding: spacing[3],
     marginTop: spacing[4],
   },
   helpIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: radius.sm,
-    backgroundColor: colors.surface,
+    width: 40,
+    height: 40,
+    borderRadius: radius.md,
+    backgroundColor: colors.info,
     alignItems: 'center',
     justifyContent: 'center',
   },

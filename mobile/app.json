@@ -3,17 +3,14 @@
     "name": "Mait AI",
     "slug": "mait-ai",
     "scheme": "maitai",
-    "version": "0.1.0",
+    "version": "0.3.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "primaryColor": "#3BB77E",
     "icon": "./assets/icon.png",
-    "splash": {
-      "image": "./assets/splash.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#253D4E"
-    },
-    "assetBundlePatterns": ["**/*"],
+    "assetBundlePatterns": [
+      "**/*"
+    ],
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "in.Shwetdhara.maitai"
@@ -24,7 +21,10 @@
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#FFFFFF"
       },
-      "permissions": ["CAMERA", "ACCESS_FINE_LOCATION"]
+      "permissions": [
+        "CAMERA",
+        "ACCESS_FINE_LOCATION"
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -34,7 +34,11 @@
         "expo-build-properties",
         {
           "android": {
-            "buildArchs": ["arm64-v8a", "armeabi-v7a"],
+            "minSdkVersion": 24,
+            "buildArchs": [
+              "arm64-v8a",
+              "armeabi-v7a"
+            ],
             "enableMinifyInReleaseBuilds": true,
             "enableShrinkResourcesInReleaseBuilds": true,
             "enablePngCrunchInReleaseBuilds": false
@@ -42,7 +46,17 @@
         }
       ],
       "expo-secure-store",
+      "expo-background-task",
       "expo-font",
+      "expo-status-bar",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash.png",
+          "resizeMode": "contain",
+          "backgroundColor": "#253D4E"
+        }
+      ],
       [
         "expo-camera",
         {
@@ -60,6 +74,12 @@
         "expo-location",
         {
           "locationAlwaysAndWhenInUsePermission": "Mait AI stamps the AI photo with where it was taken, so the event can be tied to the right village."
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#3BB77E"
         }
       ]
     ],

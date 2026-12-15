@@ -57,6 +57,8 @@ returns `429` with `Retry-After`.
 | POST | `/auth/login/` | Username/password login for Admin accounts | Public |
 | POST | `/auth/otp/send/` | Send login OTP to a Mait's registered mobile | Public |
 | POST | `/auth/otp/verify/` | Verify OTP, issue JWT access + refresh | Public |
+| POST | `/auth/password/reset/request/` | `{"username"}` — send a reset OTP to the number on that Admin account. Always `200` with the same body, whether or not the account exists or has a number. Maits are never eligible. Throttled `password_reset_request` | Public |
+| POST | `/auth/password/reset/verify/` | `{"username", "otp", "new_password"}` — verify the reset OTP and set the password (`new_password` ≥ 10 chars). A wrong username, a wrong code and an expired one are indistinguishable. Throttled `password_reset_verify` | Public |
 | POST | `/auth/refresh/` | Exchange refresh token for a new access token | Public |
 | POST | `/auth/logout/` | Blacklist current refresh token | JWT |
 | GET | `/auth/me/` | Current user's profile & role | JWT |
@@ -90,9 +92,34 @@ Sign-in:
 | POST | `/admin/super-otp/{id}/issue/` | Generate the code for an ask. `201` with `code` — **the only response that carries it**, `Cache-Control: no-store`. Revokes any earlier code for the person; `409` if they can no longer sign in | Admin · `super-otp` |
 | POST | `/admin/super-otp/issue-for-number/` | `{"mobile_no"}` — the same, for somebody who phoned. `409` for a number nobody signs in with, `404` outside the admin's zone (checked before anything is revoked) | Admin · `super-otp` |
 | POST | `/admin/super-otp/{id}/decline/` | `{"reason"?}` | Admin · `super-otp` |
+| GET | `/admin/otp-pipeline/?days=1\|7\|30&purpose=&stage=&verdict=&search=` | Every code read back through made → gateway accepted → typed in → used, with `arrived` (`yes` only when somebody typed into it — the gateway reports acceptance, never delivery), the funnel, the gateway's last twenty sends, and each Super OTP ask with a `verdict` (`justified` / `early` / `arrived` / `not_tried` / `not_needed`) judged on the SMS before it — **for information only**. Zone-scoped | Admin · `otp-pipeline` |
 
 A code works once, for `SUPER_OTP_EXPIRY_SECONDS` (600), with `SUPER_OTP_MAX_ATTEMPTS` (5)
 wrong tries; an ask nobody answers leaves the queue after `SUPER_OTP_REQUEST_TTL_HOURS` (24).
+
+### No signal at all — the farmer check by phone (`accounts.field_codes`)
+
+For a Mait with no data where they stand, who can neither ask from the app nor have a typed code
+checked. They phone the office by voice; the office generates the farmer's code on the portal and
+calls **her** on the number on her record, exactly as above; the phone checks what she reads out
+against a per-Mait, per-day key it carries in the offline pack (`field_keys`, seven days of
+them); and the capture carries the code to the server, which matches it against the row the
+office wrote.
+
+| Method | Endpoint | Description | Auth |
+| --- | --- | --- | --- |
+| POST | `/admin/super-otp/field-code/` | `{"mait", "member_code"?, "farmer_mobile"?, "farmer_name"?}` — `mait` is the Mait's sign-in number or vendor code; exactly one of `member_code` (at that Mait's MPPs) or `farmer_mobile` (a non-member, possibly registered on the phone and not yet synced). `201` with `code` and `number_on_file` (hers), `Cache-Control: no-store`. Good until midnight; asking again for the same farmer that day returns the same code. `404` for no such Mait or one outside the zone, `409` for one who can no longer sign in | Admin · `super-otp` |
+
+The code is `HMAC-SHA256(day key, "farmer_verify|<her 10 digits>")`, first four bytes
+big-endian, modulo 10⁶; the day key is `HMAC-SHA256(SECRET_KEY, "maitai.field-code.v1|<mait
+id>|<YYYY-MM-DD>")`. Both sides pin one value in their tests. These codes are left out of the
+SMS check (`consume`), so a farmer's own SMS code keeps working the same day.
+
+On `POST /ai-events/`, `office_code` + `office_code_day` (together or not at all) are matched
+against the office's rows for that Mait, her number and that day. The event is created either
+way — the insemination happened — and carries `farmer_check`: `office_call` when the office gave
+that code (its row is marked used), `office_call_unmatched` when nobody did. Blank for a check
+the server did itself.
 
 ## 9.2 Master data upload (admin)
 
@@ -106,6 +133,8 @@ wrong tries; an ask nobody answers leaves the queue after `SUPER_OTP_REQUEST_TTL
 | GET | `/admin/uploads/{id}/errors/` | Downloadable row-level error report | Admin |
 | GET | `/admin/uploads/assignment-template/` | Download the Mait ↔ MPP sheet, already filled in | Admin |
 | POST | `/admin/uploads/assignments/` | Upload the edited assignment sheet | Admin |
+| POST | `/admin/uploads/procurement/` | Upload the SAP Member-wise Procurement report (daily/ongoing pours). Reads the raw ZRPAYTM columns too (`Milk Producer Code`, `Gross Value`, period from `Key`). Keeps the cycle **open** for eligibility | Admin |
+| POST | `/admin/uploads/procurement-final/` | Same sheet, sent as the cycle's **final payment** (ZRPAYTM). Marks its rows settled, so that cycle's milk stops counting toward current AI eligibility — the open (next) cycle decides instead | Admin |
 
 ### A master upload inserts. It never overwrites.
 
@@ -213,11 +242,12 @@ the rows that actually carry figures rather than the whole roster.
 | --- | --- | --- | --- |
 | GET | `/mpp/` | List/search MPPs (filter: district, tehsil, mait, active) | JWT |
 | GET | `/mpp/{mpp_code}/` | MPP detail incl. assigned Mait | JWT |
-| GET | `/members/` | Search members (by mpp, mobile, member_code, name; `mobile_source=office` for numbers the office set). Each row carries `mobile_source`, `mobile_updated_at`, `mobile_updated_by_name` | JWT |
+| GET | `/members/` | Search members (by mpp, mobile, member_code, SAP vendor code, name; `mobile_source=office` for numbers the office set). Each row carries `mobile_source`, `mobile_updated_at`, `mobile_updated_by_name` | JWT |
 | GET | `/members/{member_code}/` | Member detail incl. animals | JWT |
 | POST | `/members/{member_code}/mobile/` | Change a member's mobile number. `{mobile_no, reason, expected_mobile}`: 10-digit Indian mobile (`+91` accepted), a reason of 4+ characters, and the number the caller was looking at — `409 mobile-changed` if it has changed since. Sets `mobile_source: office`, which **no member-master upload replaces**; audited with both numbers masked. Returns the member and `shared_with` (other members on the number — a warning, not a refusal) | Admin · `members` |
 | GET | `/members/{member_code}/aadhaar/` | One member's **full** Aadhaar, for an Admin checking a caller. Logged as a personal-data read against the account, `Cache-Control: no-store`, throttled (`aadhaar_reveal`, 300/hour). The list itself carries only `aadhar_masked` (last four), and only to an Admin | Admin · `members` |
 | GET | `/members/{member_code}/mobile-history/` | Every change the office made to the number, newest first: `when`, `by`, masked `before` / `after`, `reason` | Admin · `members` |
+| GET | `/members/{member_code}/history/` | Her history across MPPs. A member who moves MPP gets a new member code and keeps her SAP vendor code, so the master holds her twice; this joins them on the vendor. `codes`: every member code that vendor has had (`current` marks this one, with `mpp_*`, `activation_*`, `ai_count`); `events`: every AI event under any of them, newest first (500 max), each with the `member_code` it was recorded against | Admin · `members` |
 | GET | `/non-members/` | The non-members already registered at the Mait's MPPs | Mait |
 | POST | `/non-members/` | Register a new non-member on the fly | Mait |
 | POST | `/non-members/check/` | Is this Aadhaar or mobile already somebody's? | Mait |
@@ -229,6 +259,17 @@ the rows that actually carry figures rather than the whole roster.
 | GET | `/admin/non-members/export/` | The same list as an .xlsx workbook, with full Aadhaar | Admin |
 | POST | `/farmers/otp/send/` | Send a verification code to a farmer, before the capture proceeds | Mait |
 | POST | `/farmers/otp/verify/` | Check the code she read out | Mait |
+| GET | `/mait/offline-pack/` | The offline pack's index: the Mait's active MPPs (the `/mpp/` row shape) and the active breeds, with `server_time`; `field_keys` (`[{day, key}]`, seven days) and `office_phone` (`FIELD_OFFICE_PHONE`) for the farmer check with no signal | Mait |
+| GET | `/mait/offline-pack/{mpp_code}/` | One MPP's members and non-members with their animals, for the handset to keep. `?since=<server_time>` returns only farmers changed since (record, animal, or an insemination on one); `member_codes` / `non_member_ids` always list everyone still there. `404` for an MPP the Mait does not cover | Mait |
+
+**The offline pack is the capture flow's data, kept on the phone.** A Mait works in villages
+with one bar or none, so the app downloads everything steps 1–6 read — the MPPs, every farmer at
+them with her animals, the breeds — and answers its pickers from the handset. The index first,
+then one MPP at a time, so a dropped connection costs one village. Every refresh after the first
+sends `since` (the last `server_time`) and gets back only the farmers touched since; the server
+widens the window by five minutes so a row committed while the last answer was built is not
+missed. The member rows are trimmed to what the flow reads — **no bank, folio, Aadhaar, age or
+education** — because this is every farmer at every MPP, on a phone carried around all day.
 
 **A Mait's non-members are scoped by MPP, not by who typed the row in.** `GET /non-members/`
 lists the farmers registered at the collection points that Mait covers — the roster the capture
@@ -348,6 +389,7 @@ record is refused at `send` with 400 rather than at the end of the capture.
 | GET | `/mait/inventory/` | Logged-in Mait's current stock balance by product | Mait |
 | GET | `/mait/inventory/ledger/` | Stock movement history (issues, consumption, returns) | Mait |
 | GET | `/admin/inventory/` | Stock across every Mait, with low/at-zero counts | Admin |
+| GET/POST | `/admin/inventory/{mait_id}/` | One Mait's full stock plus the `catalogue` to add from. `POST` credits stock as a manual adjustment — straws by `breed`, else `product_ref_id`; `qty`≥1 | Admin · `inventory` |
 | GET/POST | `/admin/products/` | The consumable & equipment catalogue | Admin |
 | GET/PATCH/DELETE | `/admin/products/{id}/` | Edit or remove one | Admin |
 | GET/POST | `/admin/breeds/` | The semen list — breeds, labels in both languages, rate | Admin |
@@ -369,10 +411,21 @@ created here; they arrive by being issued against an indent.
 
 | Method | Endpoint | Description | Auth |
 | --- | --- | --- | --- |
-| POST | `/ai-events/` | Create draft AI event (mpp, member/non-member, animal, straw no.) | Mait |
+| POST | `/ai-events/` | Create draft AI event (mpp, member/non-member, animal, straw no.). `office_code` + `office_code_day` for a farmer checked on the phone with no signal (§9.1, *No signal at all*) | Mait |
+
+**One semen per animal, then 21 days, never while pregnant** (`ai_events/rules.py`). `doses` is
+always 1 — a second is refused with the rule. And the create is refused (`400`, on `animal_id`,
+saying from which day) while an AI on that animal is still open, inside 21 days of her last AI
+that was not cancelled, or while a pregnancy check has found her pregnant and her calving date
+has not passed. A replay of the same `client_uuid` is answered as a replay first, so the queue
+resending a capture is never refused by it. Every animal returned — on a farmer's detail and in
+the offline pack — carries `next_ai_block` (`''` / `open` / `too_soon` / `pregnant`) and
+`next_ai_on` (the first day she may be served), so the app holds her back before a straw is drawn.
+
 | PATCH | `/ai-events/{id}/photo/` | Upload AI proof photo (multipart) with GPS/time stamp | Mait |
 | POST | `/ai-events/{id}/complete/` | Finalise — atomic straw deduction + status=completed | Mait |
-| GET | `/ai-events/` | List AI events (filters: mait, mpp, date range, status, `unfinished`) | JWT |
+| POST | `/ai-events/{id}/office-complete/` | Office completion of a stuck **member** capture (photo_captured/payment_pending, deduction already verified) — same straw deduction + status=completed | Admin |
+| GET | `/ai-events/` | List AI events (filters: mait, mpp, date range, status, `unfinished`, `farmer_check` — the Mait's *Needs attention* list asks for `office_call_unmatched`) | JWT |
 | GET | `/ai-events/{id}/` | AI event full detail | JWT |
 
 **`unfinished=true` is the app's Unfinished list.** It returns the captures that still need
@@ -487,6 +540,7 @@ nothing else — every section-gated and default-permission endpoint refuses the
 | POST | `/store/stock/receive/` | Record a delivery — straws by `breed`, anything else by `product_ref_id`. Idempotent | Store keeper |
 | GET | `/store/catalogue/` | Breeds and products a delivery can be | Store keeper |
 | GET | `/admin/inventory/?zone=<id>` | Stock with every Mait **and on every store's shelf** (`stores`: `lines`, `straws_on_hand`, `straws_set_aside`, `open_indents`), narrowed to the account's zones and optionally one zone. `/admin/inventory/{mait_id}/` answers `404` outside them | Admin · `inventory` |
+| GET/POST | `/admin/inventory/{mait_id}/` | GET is the Mait's full stock + `catalogue`. POST credits stock straight to them — a manual `adjustment` against `manual`, audited: `{"product_type","breed"\|"product_ref_id","qty","note"}`. The everyday path is a store handover, not this | Admin · `inventory` |
 | GET/POST/PATCH/DELETE | `/admin/stores/` | Stores, the BMC/MCCs each serves (`plants`, the whole set on write), keepers and shelf | Admin · `stores` |
 | GET / POST | `/admin/stores/{id}/stock/` | A store's shelf and changing it from the portal. `GET`: `lines` (each item with `on_hand`, `set_aside`, `available`, `category` — `straw` / `consumable` / `asset`) and `catalogue` (breeds and products). `POST` `{mode, product_type, breed | product_ref_id, qty, note}`: `mode: receive` adds a delivery; `mode: count` sets the shelf to what was counted, writes the difference to the store ledger as an adjustment, and is refused below what is packed for Maits. Audited | Admin · `stores` |
 | GET | `/admin/stores/plants/` | Every BMC/MCC and the store serving it | Admin · `stores` |
@@ -519,12 +573,15 @@ say which bundle it came out of. Validate then answers `reason: "breed_required"
 | --- | --- | --- | --- |
 | GET | `/dashboard/summary/` | AI counts today/week/month/lifetime + all-time highs | Admin |
 | GET | `/dashboard/trends/` | Daily/monthly AI trend series, filterable | Admin |
+| GET | `/dashboard/ai-geo/` | GPS of each completed insemination (`[lat, lng]` pairs) for the Uttar Pradesh map below the trend chart (`?days=`, default 120, max 365; newest 6000). The browser shades UP districts from these points and overlays them as the belt layer; a capture with no fix (or the `(0,0)` sentinel) is not on the map | Admin |
 | GET | `/dashboard/mait-performance/` | Per-Mait AI count & collections over a date range, ranked | Admin |
 | GET | `/dashboard/mpp-coverage/` | Members served vs. total per MPP for a window (`?days=`, default 30, max 365) | Admin |
 | GET | `/admin/otp-failures/` | Who is stuck at an OTP and why — the detail behind the Exceptions card (§9.9) | Admin |
 | GET | `/admin/exceptions/{queue}/` | The detail behind any other Exceptions card, in one shared row shape (§9.9) | Admin |
-| GET | `/reports/export/` | CSV/Excel export of AI events / payments (query-filtered) | Admin |
-| GET | `/reports/pregnancy/` | CSV of every pregnancy check: who agreed, who refused, who has not been visited (§9.11) | Admin |
+| GET | `/reports/export/` | Excel workbook (`.xlsx`) of AI events, query-filtered as the list is (`search` matches the SAP vendor too). Codes are text cells, so member, MPP and straw codes keep their leading zeros; carries `SAP vendor` beside `Member code` | Admin |
+| GET | `/reports/pregnancy/` | Excel workbook (`.xlsx`) of every pregnancy check: who agreed, who refused, who has not been visited (§9.11) | Admin |
+| GET | `/reports/sugam/` | Excel workbook (`.xlsx`) in the dairy's SUGAM demand format — one row per finalised AI event in the window (`date_from`/`date_to`). The demand date on every row is the window's last day; eligible members sort first, then members below the milk bar and non-members. Completed is **Approved**, cancelled is **Rejected** | Admin |
+| GET | `/reports/unsettled/` | Excel workbook (`.xlsx`) of every member carrying an unrecovered AI (carry-forward) balance — the whole list behind the dashboard's Unsettled AI panel, heaviest first, with the cycles still carrying and the ₹ owed. Global (unscoped), like the panel | Admin |
 | GET | `/reports/mait-payment/` | A month's Mait payout, one row per Mait, for the preview on W18 (`?month=YYYY-MM`, default this month) | Admin |
 | GET | `/reports/mait-payment/export/` | The same month as the two-tab workbook the office reads | Admin |
 | GET / PATCH | `/reports/mait-payment/scheme/` | The commission, retainer and straw rate the payout is computed from | Admin |
@@ -558,6 +615,29 @@ not volume, which is what separates it from the leaderboard. Each row carries `m
 `mait_name` and `mait_activated` because zero coverage has three causes and three different
 people to call: nobody assigned, somebody assigned who cannot log in, or somebody who can and
 has not been.
+
+### AI service verification & fraud monitoring
+
+| Method | Endpoint | Description | Auth |
+| --- | --- | --- | --- |
+| GET | `/admin/ai-verification/summary/` | Headline tiles: proofs on file, counts by risk band (`low`/`medium`/`high`/`critical`) and processing status, how many flagged proofs still await a verdict, duplicate-photo and gallery-source totals, and `exposure` — the **recorded** verified-`Payment` value behind each flagged band (not an estimate). Zone-scoped | Admin · `verification` |
+| GET | `/admin/ai-verification/` | The review queue: one row per verification result, newest first. Filters: `risk_level`, `status`, `review_decision`, `reviewed` (bool), `flagged` (bool — medium and up), `mait`, `mpp_code`, `district_code`, `village_code`, `from_date`/`to_date` (on `performed_at`), `search` (Mait / MPP / farmer / straw no.). Paginated (`limit`/`offset`). Zone-scoped | Admin · `verification` |
+| GET | `/admin/ai-verification/{event_id}/` | One event's whole evidence picture: proof photo + animal registration photo (root-relative, via `api.mediaUrl`), the per-check results and risk reasons, GPS, the duplicate collisions (exact/near, with the matched event's photo and Mait), and the append-only trail of review verdicts. 404 if out of scope or not yet verified | Admin · `verification` |
+| POST | `/admin/ai-verification/{event_id}/review/` | Record a verdict — `{decision: approved\|rejected\|recapture\|escalated\|inconclusive, note}`. `note` is required (the audit reason). Appends a `VerificationReview` and mirrors the latest verdict onto the result; audited as `state_change`. **Moves no money and does not reopen the event** — the verdict is evidence for a decision, not the action | Admin · `verification` |
+
+The verification runs server-side when a proof photo lands (perceptual-hash dedup + risk banding +
+lighting/object analysis, async); this surface only reads the result and takes a human verdict. The
+`verification` section is its own grant, not a ride on `ai-events`: an admin who reads inseminations
+is not automatically one who judges whether a Mait's evidence is suspect, and the verdict can feed a
+pay decision.
+
+Lighting is always measured. Field AI is routinely done in the evening and at night, so a dark
+frame is normal and **never, on its own, a risk**: a person/animal the detector cannot confirm in
+low light is recorded *inconclusive*, not *missing*. Object detection (person/animal) is optional —
+it runs only where `AI_DETECTION_MODEL_PATH` names a validated model and `onnxruntime` is installed,
+and is `not_run` otherwise. AI-gun / glove detection and animal re-identification are always
+`not_run` here (no model/labelled data) rather than guessed. The `checks.object_detection` block in
+the detail carries `brightness`, `low_light`, and the person/animal verdicts.
 
 ### Downloading a master back
 
@@ -1088,7 +1168,7 @@ with the filters used.
 | Method | Endpoint | Description | Auth |
 | --- | --- | --- | --- |
 | GET / PATCH | `/admin/pregnancy/rate/` | The two prices, read and set from the Rates screen | Admin |
-| GET | `/reports/pregnancy/` | CSV of every check: who agreed, who refused, who has not been visited | Admin |
+| GET | `/reports/pregnancy/` | Excel workbook of every check: who agreed, who refused, who has not been visited | Admin |
 
 **Flat, not per breed** — the one place this differs from the insemination rate. A straw's
 price follows the bull it came from and so belongs on `BreedConfig`; putting a hand on an
@@ -1200,5 +1280,15 @@ POST   /ai-events/{id}/complete/        Idempotency-Key: <uuid>
        └─ 200 { status: "completed" }   ← straw deducted in the same transaction
 ```
 
-`complete` is the only endpoint that mutates inventory. It fails closed: if payment is not
-`verified`, it returns `409` and the straw is untouched.
+`complete` is the Mait's own completion and the ordinary path that mutates inventory. It fails
+closed: if payment is not `verified`, it returns `409` and the straw is untouched.
+
+`office-complete` is the back-office counterpart, for a capture the Mait left stuck — the Mait's
+`complete` is barred to an admin on purpose (nobody closes an insemination they were not at), so
+this is the one narrow door the office gets. Admin only (same gate as delete: `CanDeleteAIEvent`
++ the AI-events section). It accepts only a **member** event at `photo_captured` or
+`payment_pending` whose deduction is already recorded and `verified`; a non-member (whose payment
+needs her own code) and any event without a verified payment are refused with `409`. Where it
+applies it advances `photo_captured → payment_pending` if needed, then deducts the straw and
+closes the event in one transaction — the same inventory move `complete` makes — and is written
+to the event's timeline and the audit log as an office completion.

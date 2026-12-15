@@ -1,0 +1,202 @@
+/*
+ * AI Service Verification & Fraud Monitoring — the few classes this screen adds on top of the
+ * shared portal system. Everything with a `pill`, `tile`, `table`, `panel`, `btn`, `input` or
+ * `chip` prefix is the portal's own; only the `verif__` pieces and three small gap-fillers
+ * (`.chips`, `.btn--sm`, `.input--error`) live here, all built from the design tokens.
+ */
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.btn--sm {
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--text-label);
+}
+
+.input--error {
+  border-color: var(--color-error);
+  box-shadow: 0 0 0 3px var(--color-error-wash);
+}
+
+/* Queue table: a small square proof thumbnail and a reason that may be long. */
+.verif__thumb {
+  width: 44px;
+  height: 44px;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  cursor: zoom-in;
+  display: block;
+}
+
+.verif__thumb-cell {
+  width: 52px;
+}
+
+.verif__reason {
+  max-width: 22rem;
+  color: var(--color-text-muted);
+  font-size: var(--text-label);
+}
+
+/* Evidence dialog: three stacked panels — photos, why, verdict. */
+.verif__grid {
+  display: grid;
+  gap: var(--space-5);
+}
+
+@media (min-width: 900px) {
+  .verif__grid {
+    grid-template-columns: 1.1fr 1fr 1fr;
+    align-items: start;
+  }
+}
+
+.verif__panel h3 {
+  font-size: var(--text-h3);
+  margin: var(--space-4) 0 var(--space-2);
+}
+
+.verif__panel h3:first-child {
+  margin-top: 0;
+}
+
+.verif__photos {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3);
+}
+
+.verif__photo {
+  margin: 0;
+}
+
+.verif__photo img {
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  object-fit: cover;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  cursor: zoom-in;
+  display: block;
+}
+
+.verif__photo figcaption {
+  margin-top: var(--space-1);
+  font-size: var(--text-caption);
+  color: var(--color-text-muted);
+  text-align: center;
+}
+
+.verif__photo-blank {
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-primary-wash);
+  color: var(--color-text-muted);
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--color-border);
+  font-size: var(--text-label);
+}
+
+.verif__muted {
+  color: var(--color-text-muted);
+  font-size: var(--text-label);
+  margin: var(--space-2) 0 0;
+}
+
+.verif__reasons,
+.verif__checks,
+.verif__history {
+  margin: 0;
+  padding-left: var(--space-5);
+  display: grid;
+  gap: var(--space-2);
+}
+
+.verif__checks,
+.verif__history {
+  list-style: none;
+  padding-left: 0;
+}
+
+.verif__check-name {
+  font-weight: 600;
+  margin-right: var(--space-2);
+}
+
+.verif__check-detail {
+  color: var(--color-text-muted);
+}
+
+.verif__detection {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.verif__detection p {
+  margin: 0;
+}
+
+.verif__dupes {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.verif__dupe {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.verif__dupe img,
+.verif__dupe .verif__photo-blank {
+  width: 56px;
+  height: 56px;
+  aspect-ratio: auto;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  cursor: zoom-in;
+  flex: none;
+}
+
+.verif__dupe-kind {
+  font-weight: 600;
+  margin: 0;
+}
+
+.verif__history li {
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.verif__history-head {
+  margin: 0;
+}
+
+.verif__form {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.verif__field {
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--text-label);
+}
+
+.verif__field em {
+  color: var(--color-text-muted);
+  font-style: normal;
+}
+
+.verif__form-actions {
+  display: flex;
+  justify-content: flex-end;
+}

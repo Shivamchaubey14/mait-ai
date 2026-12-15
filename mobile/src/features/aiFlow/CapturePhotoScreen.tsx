@@ -31,7 +31,8 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Image, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Image, Linking, Pressable, StyleSheet, View } from 'react-native';
+import AppText from '@/components/AppText';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
@@ -41,7 +42,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
 import { AI_FLOW_STEPS } from '@/config/env';
-import { colors, MIN_TOUCH_TARGET, radius, spacing, typography } from '@theme/tokens';
+import { colors, MIN_TOUCH_TARGET, radius, spacing, typography, yolk } from '@theme/tokens';
 
 import type { CaptureProgress } from '@api/capture';
 
@@ -149,6 +150,12 @@ interface Props {
    * the sending, so the flow is the only thing that knows.
    */
   progress?: CaptureProgress | null;
+  /**
+   * What the button under the photo says. For a member the photo is the last thing the Mait
+   * does, so it says the AI is being recorded; for a non-member there is still the payment, and
+   * it says Continue.
+   */
+  ctaLabel?: string;
 }
 
 export default function CapturePhotoScreen({
@@ -156,6 +163,7 @@ export default function CapturePhotoScreen({
   onBack,
   busy = false,
   progress = null,
+  ctaLabel,
 }: Props) {
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
@@ -349,7 +357,7 @@ export default function CapturePhotoScreen({
 
     return (
       <FlowScreen
-        step={5}
+        step={6}
         title={t('aiFlow.takePhoto')}
         subtitle={asking ? t('aiFlow.pinSearchingSubtitle') : t('aiFlow.pinNeededSubtitle')}
         onBack={onBack}
@@ -385,7 +393,7 @@ export default function CapturePhotoScreen({
   // -- permission gate -------------------------------------------------------------------
   if (!permission) {
     return (
-      <FlowScreen step={5} title={t('aiFlow.takePhoto')} onBack={onBack}>
+      <FlowScreen step={6} title={t('aiFlow.takePhoto')} onBack={onBack}>
         <ActivityIndicator color={colors.primary} />
       </FlowScreen>
     );
@@ -394,7 +402,7 @@ export default function CapturePhotoScreen({
   if (!permission.granted) {
     return (
       <FlowScreen
-        step={5}
+        step={6}
         title={t('aiFlow.takePhoto')}
         subtitle={t('aiFlow.cameraNeededSubtitle')}
         onBack={onBack}
@@ -417,12 +425,12 @@ export default function CapturePhotoScreen({
   if (shot) {
     return (
       <FlowScreen
-        step={5}
+        step={6}
         title={t('aiFlow.photoTaken')}
         subtitle={t('aiFlow.photoTakenSubtitle')}
         onBack={() => setShot(null)}
         cta={{
-          label: t('common.continue'),
+          label: ctaLabel ?? t('common.continue'),
           onPress: () => onCaptured(shot),
           busy,
           // What the wait is for. Sending the photograph is the slow half of it, and a Mait
@@ -431,17 +439,36 @@ export default function CapturePhotoScreen({
           progress: sendingProgress(progress, t),
           testID: 'photo-continue',
         }}
+        // A button of its own, not small print: a photo that does not show the animal is the
+        // one thing on this screen worth stopping for.
         link={{
           label: t('aiFlow.retake'),
           onPress: () => setShot(null),
           testID: 'photo-retake',
+          button: true,
         }}
       >
         <Image source={{ uri: shot.uri }} style={styles.preview} resizeMode="cover" />
 
-        <View style={styles.stamp}>
-          <Ionicons name="location-outline" size={16} color={colors.textMuted} />
-          <Text style={styles.stampText}>
+        <View
+          style={[styles.stamp, shot.gpsLat == null ? styles.stampNone : styles.stampPinned]}
+          testID="photo-stamp"
+        >
+          <View
+            style={[
+              styles.stampChip,
+              { backgroundColor: shot.gpsLat == null ? yolk[500] : colors.info },
+            ]}
+          >
+            <Ionicons
+              name="location"
+              size={15}
+              color={shot.gpsLat == null ? colors.ink : colors.surface}
+            />
+          </View>
+          <AppText
+            style={[styles.stampText, { color: shot.gpsLat == null ? yolk[800] : colors.info }]}
+          >
             {shot.gpsLat == null
               ? t('aiFlow.noPin')
               : shot.gpsSource === 'photo'
@@ -456,7 +483,7 @@ export default function CapturePhotoScreen({
                     lng: shot.gpsLng?.toFixed(4),
                     accuracy: Math.round(shot.accuracy ?? 0),
                   })}
-          </Text>
+          </AppText>
         </View>
 
         {/* Said before it is sent, not discovered on the record afterwards. A Mait who meant
@@ -489,7 +516,7 @@ export default function CapturePhotoScreen({
   // -- camera ----------------------------------------------------------------------------
   return (
     <View style={styles.root}>
-      <StatusBar style="light" backgroundColor={colors.ink} />
+      <StatusBar style="light" />
 
       {/* The step and the question, on the page rather than in the flow's Ink card — the card
           is a frame for a body, and here the body is a live camera that wants the room. */}
@@ -504,11 +531,11 @@ export default function CapturePhotoScreen({
           >
             <Ionicons name="arrow-back" size={20} color={colors.surface} />
           </Pressable>
-          <Text style={styles.stepLabel}>
+          <AppText style={styles.stepLabel}>
             {t('aiFlow.stepOf', { current: AI_FLOW_STEPS.length, total: AI_FLOW_STEPS.length })}
-          </Text>
+          </AppText>
         </View>
-        <Text style={styles.title}>{t('aiFlow.takePhoto')}</Text>
+        <AppText style={styles.title}>{t('aiFlow.takePhoto')}</AppText>
       </View>
 
       {/* A dashed frame around the preview: it reads as a space to be filled, which is what
@@ -526,7 +553,7 @@ export default function CapturePhotoScreen({
 
         {/* What has to be in shot, said at the top rather than across the middle: the middle
             is where the animal goes. */}
-        <Text style={styles.frameHint}>{t('aiFlow.animalAndMaitInFrame')}</Text>
+        <AppText style={styles.frameHint}>{t('aiFlow.animalAndMaitInFrame')}</AppText>
       </View>
 
       {/* The two facts that will be stamped on the record, shown before the shutter so a Mait
@@ -536,11 +563,11 @@ export default function CapturePhotoScreen({
           <Ionicons name="location-outline" size={16} color={colors.surface} />
           {/* Always a pin by the time this row is on screen — the viewfinder does not open
               without one — so it reads the coordinates rather than hedging about them. */}
-          <Text style={styles.stampValue} numberOfLines={1}>
+          <AppText style={styles.stampValue} numberOfLines={1}>
             {`${pin.fix.coords.latitude.toFixed(4)}, ${pin.fix.coords.longitude.toFixed(4)}`}
-          </Text>
+          </AppText>
         </View>
-        <Text style={styles.stampValue}>{stamp(now)}</Text>
+        <AppText style={styles.stampValue}>{stamp(now)}</AppText>
       </View>
 
       <View style={[styles.controls, { paddingBottom: insets.bottom + spacing[4] }]}>
@@ -604,14 +631,14 @@ export default function CapturePhotoScreen({
           ) : (
             <>
               <Ionicons name="images-outline" size={16} color={colors.surface} />
-              <Text style={styles.galleryLabel}>{t('aiFlow.chooseFromGallery')}</Text>
+              <AppText style={styles.galleryLabel}>{t('aiFlow.chooseFromGallery')}</AppText>
             </>
           )}
         </Pressable>
 
-        <Text style={styles.cameraOnly}>
+        <AppText style={styles.cameraOnly}>
           {galleryDenied ? t('aiFlow.galleryDenied') : t('aiFlow.chosenIsMarked')}
-        </Text>
+        </AppText>
       </View>
     </View>
   );
@@ -651,7 +678,7 @@ const styles = StyleSheet.create({
   },
   backPressed: { backgroundColor: 'rgba(255,255,255,0.28)' },
   stepLabel: { ...typography.label, color: colors.surface, opacity: 0.72 },
-  title: { ...typography.display, fontSize: 26, lineHeight: 34, color: colors.surface },
+  title: { ...typography.display, fontSize: 23, lineHeight: 31, color: colors.surface },
 
   // Dashed, because it is a space waiting to be filled rather than a picture already taken.
   frame: {
@@ -744,8 +771,20 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing[2],
-    minHeight: MIN_TOUCH_TARGET - 12,
+    minHeight: MIN_TOUCH_TARGET - 8,
     marginTop: spacing[3],
+    padding: spacing[2],
+    borderRadius: radius.md,
+    borderWidth: 1,
   },
-  stampText: { ...typography.caption, color: colors.textMuted },
+  stampPinned: { backgroundColor: colors.infoWash, borderColor: colors.info },
+  stampNone: { backgroundColor: colors.secondaryWash, borderColor: yolk[300] },
+  stampChip: {
+    width: 28,
+    height: 28,
+    borderRadius: radius.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stampText: { ...typography.caption, fontFamily: typography.label.fontFamily, flex: 1 },
 });

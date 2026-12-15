@@ -26,11 +26,34 @@ class Role(models.TextChoices):
 
     SUPER_ADMIN = "super_admin", "Super Admin"
     ADMIN = "admin", "Admin / Back-office"
+    # A back-office account that works the portal exactly as an Admin does — same sections, same
+    # screens — with one thing withheld: it cannot delete AI events. For a desk that needs to see
+    # and correct the work but should not be able to erase a capture. Everywhere other than that
+    # one irreversible action it is treated as an Admin (see `is_admin`).
+    NORMAL_USER = "normal_user", "Normal User"
     MAIT = "mait", "Mait (Field Agent)"
     # The person behind the counter at a depot, who hands approved stock to a Mait. Signs in
     # to the same app by OTP, because the store is a room with a phone in it rather than a desk
     # with a browser, and sees one store's queue and nothing else (apps/stores).
     STORE = "store", "Store keeper"
+
+
+#: The mobile app's switchable sections, per kind of field account. Home and Profile are always
+#: there (an app with nothing would be no app), and so is recording an AI for a Mait — that is
+#: the job. The keys are the app's own tab/screen names, so the handset reads them as they are.
+MAIT_APP_SECTIONS = [
+    ("stock", "Inventory"),
+    ("requestStock", "Request stock (indent)"),
+    ("history", "AI events"),
+    ("pd", "Pregnancy diagnosis"),
+    ("serviceRequests", "AI service requests"),
+]
+ZONAL_APP_SECTIONS = [
+    ("zonalIndents", "Indents (approvals)"),
+    ("zoneStock", "Zone stock"),
+    ("zonalTransfer", "Transfer semen"),
+    ("zonalHistory", "History"),
+]
 
 
 class PortalSection(models.TextChoices):
@@ -50,6 +73,11 @@ class PortalSection(models.TextChoices):
     DASHBOARD = "dashboard", "Dashboard"
     UPLOADS = "uploads", "SAP upload"
     AI_EVENTS = "ai-events", "AI events"
+    # The fraud-monitoring desk: who reviews flagged proof photos (duplicates, suspicious captures)
+    # and records a verdict. Its own grant rather than a corner of AI events, because deciding that
+    # a Mait's evidence is suspect is a different and more sensitive job than reading inseminations —
+    # and the verdict can feed a decision about that Mait's pay.
+    VERIFICATION = "verification", "AI verification"
     MAITS = "maits", "Maits"
     MPPS = "mpps", "MPPs"
     ASSIGNMENTS = "assignments", "Assignment"
@@ -75,6 +103,9 @@ class PortalSection(models.TextChoices):
     # Beside Users & roles: handing somebody a code that signs them in without their SMS is
     # account administration, and it belongs to the desk that already does that.
     SUPER_OTP = "super-otp", "Super OTP"
+    # Directly under Super OTP, because it is the evidence that screen decides on: whether a
+    # code ever reached the phone, and so whether the office was right to be asked for one.
+    OTP_PIPELINE = "otp-pipeline", "OTP pipeline"
     # Beside Users & roles, and for the same reason: both hand out reach. That one says which
     # screens an account opens, this one says how much of the network it sees through them —
     # and an account that can edit zones can widen its own view, so it belongs behind the same
@@ -94,7 +125,7 @@ class UserManager(BaseUserManager):
         # the behaviour every admin had before access was assignable, and the same default
         # the migration backfilled with. A caller that means "none" passes an empty list and
         # is left alone; silently creating a locked-out admin is what this avoids.
-        if extra.get("role") == Role.ADMIN and "portal_sections" not in extra:
+        if extra.get("role") in (Role.ADMIN, Role.NORMAL_USER) and "portal_sections" not in extra:
             extra["portal_sections"] = list(PortalSection.values)
         user = self.model(username=username, **extra)
         if password:
@@ -142,6 +173,15 @@ class User(AbstractBaseUser, PermissionsMixin, TimeStampedModel):
             "Super Admin reaches everything and a Mait has no portal."
         ),
     )
+    app_sections = models.JSONField(
+        null=True,
+        blank=True,
+        default=None,
+        help_text=(
+            "Which mobile-app sections this field account sees (a Mait's tabs, a zonal "
+            "manager's). Null means every section — the default for every existing account."
+        ),
+    )
     zones = models.ManyToManyField(
         "masterdata.Zone",
         blank=True,
@@ -162,6 +202,12 @@ class User(AbstractBaseUser, PermissionsMixin, TimeStampedModel):
     )
     is_active = models.BooleanField(default=True)
     is_staff = models.BooleanField(default=False)
+    #: Admin-enabled fixed login code. When on, this account signs in with the fixed training
+    #: code (``FIXED_LOGIN_OTP_CODE``, "123456") instead of a texted one — for a Mait being
+    #: shown the app, and for keeping sign-ins working while the SMS gateway is down. Deliberately
+    #: a per-account switch an admin flips (and the audit log records), never a blanket bypass:
+    #: the real code path is unchanged, so turning this off restores an ordinary OTP at once.
+    fixed_otp_enabled = models.BooleanField(default=False)
     last_login_at = models.DateTimeField(null=True, blank=True)
 
     objects = UserManager()
@@ -178,24 +224,34 @@ class User(AbstractBaseUser, PermissionsMixin, TimeStampedModel):
 
     @property
     def is_admin(self) -> bool:
-        return self.role in (Role.SUPER_ADMIN, Role.ADMIN)
+        # A Normal User is an office account treated as an Admin for everything the portal does
+        # — section access, the screens, what each queryset returns. The one place the two part
+        # company is deleting an AI event, which is gated by its own permission rather than by
+        # this property (see apps/core/permissions.py).
+        return self.role in (Role.SUPER_ADMIN, Role.ADMIN, Role.NORMAL_USER)
 
     @property
     def is_zonal_manager(self) -> bool:
         """
-        An office Admin narrowed to at least one live zone — the dairy's zonal manager.
+        An office account narrowed to at least one live zone — the dairy's zonal manager.
 
         Not a role, and deliberately not one: the business's zonal manager is an ordinary
-        Admin with a zone and a few sections, and every "who" queryset in the product already
-        narrows by ``zone_scope``. Minting a fourth role would fork all of them.
+        office account with a zone and a few sections, and every "who" queryset in the product
+        already narrows by ``zone_scope``. Minting a fourth role would fork all of them.
 
-        What it does decide is the **app**. A head-office Admin has a desk, a browser and a
+        Both office roles count — Admin and Normal User. A Normal User *is* an office account
+        treated as an Admin for everything the portal does (see ``is_admin``), and the dairy
+        creates its zone managers under that role; gating this on ``Role.ADMIN`` alone locked
+        every one of them out of the app while leaving them a full portal login. A Super Admin
+        is never scoped, so they are never this.
+
+        What it does decide is the **app**. A head-office account has a desk, a browser and a
         password; a zonal manager is out at a depot with a handset, and it is this property —
         together with a mobile number on the account — that lets them sign in there
-        (``apps.zonal``). A Super Admin is never scoped, so they are never this.
+        (``apps.zonal``).
         """
         return (
-            self.role == Role.ADMIN
+            self.role in (Role.ADMIN, Role.NORMAL_USER)
             and self.is_active
             and self.zones.filter(is_active=True).exists()
         )
@@ -215,7 +271,9 @@ class User(AbstractBaseUser, PermissionsMixin, TimeStampedModel):
         """
         if self.role == Role.SUPER_ADMIN:
             return list(PortalSection.values)
-        if self.role != Role.ADMIN:
+        # An Admin and a Normal User are both section-scoped: they see the pages their
+        # `portal_sections` list holds. Every other role (a Mait, a store keeper) has no portal.
+        if self.role not in (Role.ADMIN, Role.NORMAL_USER):
             return []
         held = set(self.portal_sections or [])
         return [section for section in PortalSection.values if section in held]
@@ -254,6 +312,24 @@ class User(AbstractBaseUser, PermissionsMixin, TimeStampedModel):
     def zone_names(self) -> list[str]:
         """What the scope is called, for the line on screen that says so."""
         return list(self.zones.filter(is_active=True).values_list("name", flat=True))
+
+    @property
+    def app_section_catalogue(self) -> list[tuple[str, str]]:
+        """The app sections that exist for this kind of account (empty when it has no app)."""
+        if self.role == Role.MAIT:
+            return MAIT_APP_SECTIONS
+        if self.role in (Role.ADMIN, Role.NORMAL_USER) and self.zones.exists():
+            return ZONAL_APP_SECTIONS
+        return []
+
+    @property
+    def allowed_app_sections(self) -> list[str]:
+        """The app sections switched on — every one of them while nothing has been chosen."""
+        keys = [key for key, _label in self.app_section_catalogue]
+        if self.app_sections is None:
+            return keys
+        held = set(self.app_sections)
+        return [key for key in keys if key in held]
 
     def can_view_section(self, *sections: str) -> bool:
         """
@@ -339,6 +415,9 @@ class SuperOTP(TimeStampedModel):
     expires_at = models.DateTimeField(null=True, blank=True)
     attempt_count = models.PositiveSmallIntegerField(default=0)
     used_at = models.DateTimeField(null=True, blank=True)
+    #: Set on a code for a farmer check done with no signal (``field_codes``): the day it is
+    #: good for, and the mark that it is checked on the Mait's phone, not by ``consume``.
+    offline_day = models.DateField(null=True, blank=True, db_index=True)
 
     decided_by = models.ForeignKey(
         User,

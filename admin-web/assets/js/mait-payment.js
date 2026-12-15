@@ -51,6 +51,7 @@
      reading for years. */
   const MATERIALS = [
     ['semen', 'Semen'],
+    ['sexed_semen', 'Sexed'],
     ['ln2', 'LN2'],
     ['sheath', 'Sheath'],
     ['gloves', 'Gloves'],
@@ -221,7 +222,11 @@
 
     $('[data-kpi="ai"]').text(ui.number(totals.ai_performed));
     $('[data-kpi="ai-foot"]').text(
-      'across ' + ui.number(totals.maits) + ' Maits · ' + money(scheme.commission_per_ai) + ' each'
+      'across ' + ui.number(totals.maits) + ' Maits · ' + money(scheme.commission_per_ai) + ' each' +
+        (totals.sexed_ai_performed
+          ? ' · ' + ui.number(totals.sexed_ai_performed) + ' sex-sorted at ' +
+            money(scheme.sex_sorted_commission_per_ai)
+          : '')
     );
 
     $('[data-kpi="gross"]').text(money(totals.gross));
@@ -230,8 +235,12 @@
     );
 
     $('[data-kpi="deduction"]').text(money(totals.deduction));
+    // Straws = ordinary + sexed-sorted. The sexed ones recover at the ₹500 premium, which is the
+    // deduction the office was missing when every straw was recovered at the flat rate.
     $('[data-kpi="deduction-foot"]').text(
-      ui.number(totals.quantities.semen) + ' straws and consumables issued'
+      ui.number(
+        (Number(totals.quantities.semen) || 0) + (Number(totals.quantities.sexed_semen) || 0)
+      ) + ' straws and consumables issued'
     );
 
     $('[data-kpi="net"]').text(money(totals.net_payable));
@@ -251,6 +260,7 @@
 
   function drawRates(report) {
     $('#commission').val(Number(report.scheme.commission_per_ai));
+    $('#commission-sexed').val(Number(report.scheme.sex_sorted_commission_per_ai));
     $('#fixed').val(Number(report.scheme.monthly_fixed_amount));
     $('#threshold').val(report.scheme.fixed_min_ai);
     $('#straw-rate').val(Number(report.rates.semen));
@@ -353,6 +363,7 @@
 
     const body = {
       commission_per_ai: $('#commission').val(),
+      sex_sorted_commission_per_ai: $('#commission-sexed').val(),
       monthly_fixed_amount: $('#fixed').val(),
       fixed_min_ai: $('#threshold').val(),
       straw_rate: $('#straw-rate').val(),

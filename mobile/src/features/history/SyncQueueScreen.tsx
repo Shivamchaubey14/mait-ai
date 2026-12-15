@@ -13,11 +13,17 @@
  * app cannot finish on its own: *Needs attention* is a payment whose code the farmer never
  * read back, and *Not accepted* is the server having looked at a record and refused it.
  *
- * A refusal is shown in the server's own words and the row is never removed. The commonest
- * one is real and unfixable from here — an animal sold, a farmer moved to another collection
- * point, a straw already spent — and a Mait needs to be able to read it out to the office. A
- * refused record that quietly disappeared would be a day's work gone with no account of where
- * it went, which is the exact fear this screen exists to answer.
+ * A refusal is shown in the server's own words and the row is never removed on its own. The
+ * commonest one is real and unfixable from here — an animal sold, a farmer moved to another
+ * collection point, a straw already spent — and a Mait needs to be able to read it out to the
+ * office. A refused record that quietly disappeared would be a day's work gone with no account
+ * of where it went, which is the exact fear this screen exists to answer.
+ *
+ * But a refusal that will never be accepted — a duplicate registration, a record the office
+ * has told the Mait to drop — would otherwise sit on this list for good, retrying forever. So a
+ * refused row also offers *Remove*: a deliberate, confirmed delete that takes it off the phone.
+ * It is never automatic and the confirm reminds the Mait to read the reason to the office first,
+ * so the record is let go on purpose rather than lost.
  *
  * Nothing here has to be tapped. The queue drains itself the moment the handset finds signal
  * (see the NetInfo listener in navigation), and this screen exists for the Mait who wants to
@@ -34,7 +40,8 @@
  */
 
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Alert, StyleSheet, View } from 'react-native';
+import AppText from '@/components/AppText';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 
@@ -42,6 +49,40 @@ import type { QueuedJob } from '@api/queue';
 import { colors, radius, shadows, spacing, typography } from '@theme/tokens';
 
 import { FlowNotice, FlowScreen, OptionCard } from '../aiFlow/components';
+
+/**
+ * What a manual "Try all again" did, counted the way the rest of the screen counts — in
+ * **records** (captures), not in the jobs a record is made of. A member's capture can queue two
+ * or three jobs; reporting the jobs read "2 still waiting" over a list that showed one record,
+ * which is exactly the disagreement this screen exists to avoid.
+ */
+export interface SyncSummary {
+  /** Records that went up this drain. */
+  sent: number;
+  /** Records still on the phone after it — whatever they are waiting on. */
+  remaining: number;
+}
+
+/**
+ * The one line the finished sync leaves behind: how many records went, how many are still here.
+ *
+ * In the same unit as the header ("one record is on this phone") and the rows below, so the two
+ * can never disagree. Returns `null` when there is nothing to say — an empty queue that sent
+ * nothing — so the caller shows it only when it means something.
+ */
+export function syncSummaryLine(summary: SyncSummary, t: TFunction): string | null {
+  const parts: string[] = [];
+  if (summary.sent > 0) {
+    parts.push(t('queue.summarySent', { n: summary.sent }));
+  }
+  if (summary.remaining > 0) {
+    parts.push(t('queue.summaryWaiting', { n: summary.remaining }));
+  }
+  if (parts.length === 0) {
+    return null;
+  }
+  return parts.join(' · ');
+}
 
 /** One capture, however many jobs it is waiting on. */
 export interface QueuedCapture {
@@ -78,11 +119,18 @@ interface Props {
   captures: QueuedCapture[];
   /** How far a drain in progress has got — `2 of 3`. Null when nothing is being sent. */
   progress: { done: number; total: number } | null;
+  /**
+   * What the last manual "Try all again" did, shown once it has finished. Null before any manual
+   * sync and while one is still running (the progress line speaks for that).
+   */
+  summary?: SyncSummary | null;
   /** Records already gone up, kept on screen so the list is the whole day, not the remainder. */
   synced: QueuedCapture[];
   onRetryAll: () => void;
   /** Put one refused capture back in the queue, once whatever it fell over has been fixed. */
   onRetryCapture: (capture: QueuedCapture) => void;
+  /** Take one refused capture off the phone for good — for a refusal that will never be accepted. */
+  onDiscardCapture: (capture: QueuedCapture) => void;
   onEnterCode: (capture: QueuedCapture) => void;
   onBack: () => void;
 }
@@ -129,7 +177,11 @@ export function toCaptures(jobs: QueuedJob[], sendingUuid?: string | null): Queu
     }
     capture.eventId ??= label?.eventId ?? (job.payload.eventId as number | undefined);
 
-    if (job.kind === 'verifyPayment') {
+    // A non-member's payment waits on her code. A member's never does: she pays nothing in
+    // the yard, the charge comes off her milk, and the queued job only records that — so it
+    // is not something the Mait owes. Counting it as a code sent a member's capture to the
+    // cash-and-UPI proof screen, which cannot close a member's AI however often it is tapped.
+    if (job.kind === 'verifyPayment' && (job.label?.kind ?? capture.kind) !== 'member') {
       capture.needsCode = true;
     }
     capture.sending = capture.sending || job.clientUuid === sendingUuid;
@@ -182,13 +234,34 @@ function subtitle(capture: QueuedCapture, t: TFunction): string {
 export default function SyncQueueScreen({
   captures,
   progress,
+  summary,
   synced,
   onRetryAll,
   onRetryCapture,
+  onDiscardCapture,
   onEnterCode,
   onBack,
 }: Props): React.JSX.Element {
   const { t } = useTranslation();
+
+  // Deliberate and confirmed, never a swipe or a stray tap: the record is being let go for good,
+  // so the Mait says so to a dialog that reminds them to read its reason to the office first.
+  const confirmDiscard = (capture: QueuedCapture) => {
+    Alert.alert(t('queue.removeTitle'), t('queue.removeBody'), [
+      { text: t('common.cancel'), style: 'cancel' },
+      {
+        text: t('queue.removeAction'),
+        style: 'destructive',
+        onPress: () => onDiscardCapture(capture),
+      },
+    ]);
+  };
+
+  // The finished-sync line, built only when a manual sync has run and nothing is in flight.
+  const summaryLine = !progress && summary ? syncSummaryLine(summary, t) : null;
+  // Green when the phone is empty, calm blue while records are still waiting on a network — not
+  // alarm, because waiting for signal is nobody's problem to fix.
+  const summaryClean = !!summary && summary.remaining === 0;
 
   const needing = captures.filter(
     capture => capture.needsCode || capture.rejected !== undefined,
@@ -229,6 +302,16 @@ export default function SyncQueueScreen({
             icon="sync-outline"
             testID="queue-progress"
           />
+        ) : summaryLine ? (
+          // The plain answer a Mait wants when the send stops: what went, what was refused, what
+          // is still waiting. Green when all clear, amber when something needs a person.
+          <FlowNotice
+            tone={summaryClean ? 'good' : 'info'}
+            title={t('queue.summaryHeading')}
+            body={summaryLine}
+            icon={summaryClean ? 'checkmark-circle-outline' : 'sync-outline'}
+            testID="queue-summary"
+          />
         ) : undefined
       }
     >
@@ -263,30 +346,40 @@ export default function SyncQueueScreen({
               hourly that their record still does not work. */}
           {capture.rejected !== undefined && (
             <View style={styles.attentionBody}>
-              <Text style={styles.reason} testID={`queue-rejected-${capture.clientUuid}`}>
+              <AppText style={styles.reason} testID={`queue-rejected-${capture.clientUuid}`}>
                 {capture.rejected || t('queue.rejectedNoReason')}
-              </Text>
-              <Text style={styles.reason}>{t('queue.rejectedWhatNow')}</Text>
-              <Text
+              </AppText>
+              <AppText style={styles.reason}>{t('queue.rejectedWhatNow')}</AppText>
+              <AppText
                 style={styles.action}
                 onPress={() => onRetryCapture(capture)}
                 testID={`queue-retry-${capture.clientUuid}`}
               >
                 {t('queue.tryThisAgain')}
-              </Text>
+              </AppText>
+              {/* The quieter, deliberate way out, under the retry: for a refusal that will never
+                  be accepted. Muted, not red — the red lives in the confirm's destructive button,
+                  where the decision to let the record go is actually made. */}
+              <AppText
+                style={styles.remove}
+                onPress={() => confirmDiscard(capture)}
+                testID={`queue-remove-${capture.clientUuid}`}
+              >
+                {t('queue.removeThis')}
+              </AppText>
             </View>
           )}
 
           {capture.needsCode && capture.rejected === undefined && (
             <View style={styles.attentionBody}>
-              <Text style={styles.reason}>{t('queue.codeNeverEntered')}</Text>
-              <Text
+              <AppText style={styles.reason}>{t('queue.codeNeverEntered')}</AppText>
+              <AppText
                 style={styles.action}
                 onPress={() => onEnterCode(capture)}
                 testID={`queue-enter-code-${capture.clientUuid}`}
               >
                 {t('queue.enterTheCode')}
-              </Text>
+              </AppText>
             </View>
           )}
         </View>
@@ -341,5 +434,14 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     backgroundColor: colors.surface,
     overflow: 'hidden',
+  },
+  // Secondary to the retry above it: a plain muted link, no box, so letting the record go reads
+  // as the deliberate smaller choice rather than a second button competing with Try again.
+  remove: {
+    ...typography.caption,
+    color: colors.textMuted,
+    textAlign: 'center',
+    textDecorationLine: 'underline',
+    paddingTop: spacing[3],
   },
 });

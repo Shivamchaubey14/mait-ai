@@ -128,6 +128,10 @@ class StoreLedger(models.Model):
         RECEIVE = "receive", "Received into the store"
         ISSUE = "issue", "Collected by a Mait"
         ADJUSTMENT = "adjustment", "Manual adjustment"
+        # A zonal manager moving stock between locations — out of one depot (negative) and into
+        # another (positive), or out of a depot straight to a Mait. Its own type so a shelf's
+        # history says "sent to Barsana", not a correction nobody can explain.
+        TRANSFER = "transfer", "Transferred between locations"
 
     stock = models.ForeignKey(StoreStock, on_delete=models.PROTECT, related_name="ledger")
     txn_type = models.CharField(max_length=12, choices=TxnType.choices, db_index=True)

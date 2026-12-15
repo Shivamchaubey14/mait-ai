@@ -20,11 +20,16 @@ So this is the third app on the same handset login, beside the Mait's and the st
   (``events.py``). Opened from the Profile tab.
 * ``GET /zonal/events/{id}/`` — one insemination, whole: the portal's AI event detail (W6)
   as one answer rather than three, for a manager standing in the village it happened in.
+* ``GET /zonal/maits/`` — the Maits a manager can assign a collection point to.
+* ``POST /zonal/assignments/`` — hand one MPP to one Mait, by the codes on a screen (W19).
 
-**There is no write path here, and that is deliberate.** Approving and rejecting stay on
-``/indents/{id}/approve|reject/``, where the state machine, the store routing and the audit
-entry already are; the app posts to those. Two endpoints for one decision is two places for
-them to drift, and the one that drifts is always the one nobody tested.
+**The only write here is assignment, and it earns the exception.** Approving and rejecting
+still stay on ``/indents/{id}/approve|reject/`` — that decision's state machine, store routing
+and audit entry already live there, and a second path to it is a second place to drift. But
+assignment has no such home a handset can reach: the portal writes it straight onto the MPP,
+and the one thing it needs beyond that write is the zone scope ``IsZonalManager`` already
+carries. So it lives here, scoped to the point being moved, rather than opening the whole of
+the portal's user-admin surface to a field login.
 
 **Everything is scoped twice.** ``IsZonalManager`` settles who may call these at all, and
 every queryset is narrowed by ``scope_of`` — the same zone scope every "who" screen in the
@@ -33,17 +38,21 @@ portal uses. A manager asking for another zone's figures gets their own.
 
 from __future__ import annotations
 
+from django.db import transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema
+from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 
+from apps.core.models import AuditLog
 from apps.core.permissions import IsZonalManager
 from apps.core.scoping import scope_note, scope_of
+from apps.core.services import record_audit
 from apps.indents.models import IndentRequest
-from apps.masterdata.models import Mait
+from apps.masterdata.models import MPP, Mait
 from apps.stores.models import Store
 from apps.stores.services import availability
 
@@ -51,7 +60,47 @@ from . import dashboard as zone_dashboard
 from . import events as zone_events
 from . import history as zone_history
 from . import stock as zone_stock
-from .serializers import ApprovalSerializer, held_by_maits
+from .serializers import ApprovalSerializer, AssignMppSerializer, held_by_maits
+
+
+def _mait_row(mait) -> dict:
+    """A Mait as the assign and search screens draw them: who they are, and what they cover.
+
+    ``mpps`` carries each point's name beside its code, because the search screen shows a
+    manager the collection points a Mait holds and a bare code is not something they can read
+    back. ``mpp_codes`` is kept for the assign screen, which only ever needed the count.
+    """
+    points = sorted(
+        ({"mpp_code": mpp.mpp_code, "mpp_name": mpp.mpp_name} for mpp in mait.mpps.all()),
+        key=lambda point: point["mpp_code"],
+    )
+    return {
+        "id": mait.id,
+        "name": mait.name,
+        "sahayak_vendor_code": mait.sahayak_vendor_code,
+        "mobile_no": mait.mobile_no,
+        "mpps": points,
+        "mpp_codes": [point["mpp_code"] for point in points],
+        "mpp_count": len(points),
+    }
+
+
+def _mpp_row(mpp) -> dict:
+    """A collection point as the search screen draws it: its name, where it sits, and who holds it."""
+    return {
+        "mpp_code": mpp.mpp_code,
+        "mpp_name": mpp.mpp_name,
+        "plant_name": mpp.plant_name,
+        "mait": (
+            {
+                "name": mpp.mait.name,
+                "sahayak_vendor_code": mpp.mait.sahayak_vendor_code,
+                "mobile_no": mpp.mait.mobile_no,
+            }
+            if mpp.mait
+            else None
+        ),
+    }
 
 
 def _int(params, key, default, *, low=1, high=10_000) -> int:
@@ -167,7 +216,8 @@ def zonal_dashboard(request):
     tags=["zonal"],
     summary="The indents awaiting this manager's decision",
     description=(
-        "Oldest first — the Mait who has waited longest is the one to answer. Each row "
+        "Newest first — the request that has just come in is the one a manager opens the "
+        "screen to answer; how long the oldest has waited is on the zonal home. Each row "
         "carries what the decision turns on: what that Mait already holds of the item, what "
         "the depot serving them can still promise (`in_store`, or `-1` where no depot serves "
         "them yet), and how long it has sat.\n\n"
@@ -194,8 +244,9 @@ def zonal_approvals(request):
             match |= Q(pk=int(number))
         queryset = queryset.filter(match)
 
-    # Oldest first: this is a queue of people waiting, not a list of records.
-    rows = list(queryset.order_by("requested_at"))
+    # Newest first: a manager opens this because a request has just come in, and the oldest
+    # wait is already said on the zonal home ("oldest 6d").
+    rows = list(queryset.order_by("-requested_at"))
 
     # Both context maps are built once for the page. A shelf read per row would be one query
     # per indent on a screen that opens on a village connection.
@@ -356,3 +407,290 @@ def zonal_event(request, event_id: int):
             "timeline": AIEventTimelineSerializer(trail, many=True).data,
         }
     )
+
+
+@extend_schema(
+    tags=["zonal"],
+    summary="The Maits a manager can assign to",
+    parameters=[
+        OpenApiParameter(
+            name="q",
+            description=(
+                "Search by name or Sahayak vendor code. Without it the list is the Maits "
+                "already covering a collection point in this zone; with it the search runs "
+                "across every active Mait, so a manager can hand a point to one who has none "
+                "here yet."
+            ),
+            required=False,
+            type=str,
+        )
+    ],
+    responses={200: dict},
+)
+@api_view(["GET"])
+@permission_classes([IsZonalManager])
+def zonal_maits(request):
+    """
+    Who a manager can give a collection point to.
+
+    Default is the roster of this zone — the Maits a manager already works with, which is who
+    a reassignment moves a point *between*. A search widens to every active Mait by name or
+    code, because the other half of the job is handing a point to a Mait who covers nothing
+    here yet, and that Mait is by definition not in the zone list until they do.
+    """
+    codes = scope_of(request)
+    query = (request.query_params.get("q") or "").strip()
+
+    maits = Mait.objects.filter(is_active=True).prefetch_related("mpps")
+    if query:
+        maits = maits.filter(Q(name__icontains=query) | Q(sahayak_vendor_code__icontains=query))
+    elif codes is not None:
+        maits = maits.filter(mpps__plant_code__in=codes).distinct()
+
+    maits = maits.order_by("name")[:50]
+    return Response(
+        {
+            "results": [_mait_row(mait) for mait in maits],
+            "scope": scope_note(request),
+        }
+    )
+
+
+@extend_schema(
+    tags=["zonal"],
+    summary="Look up a Mait's points, or a point's Mait",
+    description=(
+        "A read-only lookup for a manager standing at a crate with a code in front of them, "
+        "answering it both ways at once off one query.\n\n"
+        "**Search a Mait** by name or Sahayak vendor code and `maits` carries them with every "
+        "collection point they hold — its TR code and its name — so a manager can read back "
+        "the round. **Type an MPP's TR code** (or part of its name) and `mpps` carries the "
+        "point with the Mait it is assigned to, or `null` where it is held by nobody.\n\n"
+        "The point lookup is scoped to the manager's own zones — a code outside them simply "
+        "does not appear, the same silence the assign screen gives it. The Mait lookup is "
+        "across every active Mait, because a manager may want to read back the coverage of one "
+        "who holds nothing here yet. An empty `q` returns two empty lists rather than the "
+        "whole network."
+    ),
+    parameters=[
+        OpenApiParameter(
+            name="q",
+            description="A Mait name or vendor code, or an MPP's TR code or name.",
+            required=False,
+            type=str,
+        )
+    ],
+    responses={200: dict},
+)
+@api_view(["GET"])
+@permission_classes([IsZonalManager])
+def zonal_lookup(request):
+    codes = scope_of(request)
+    query = (request.query_params.get("q") or "").strip()
+    if not query:
+        return Response({"maits": [], "mpps": [], "scope": scope_note(request)})
+
+    # Who, by name or vendor code — across every active Mait, so a manager can read back the
+    # coverage of one who holds nothing in this zone yet.
+    maits = (
+        Mait.objects.filter(is_active=True)
+        .filter(Q(name__icontains=query) | Q(sahayak_vendor_code__icontains=query))
+        .prefetch_related("mpps")
+        .order_by("name")[:25]
+    )
+
+    # Which point, by its TR code or its name — scoped to this manager's zones. A code outside
+    # them does not appear, which is the same answer the assign screen gives a foreign code.
+    points = MPP.objects.select_related("mait").filter(
+        Q(mpp_code__icontains=query) | Q(mpp_name__icontains=query)
+    )
+    if codes is not None:
+        points = points.filter(plant_code__in=codes)
+    points = points.order_by("mpp_code")[:25]
+
+    return Response(
+        {
+            "maits": [_mait_row(mait) for mait in maits],
+            "mpps": [_mpp_row(point) for point in points],
+            "scope": scope_note(request),
+        }
+    )
+
+
+@extend_schema(
+    tags=["zonal"],
+    summary="Hand a collection point to a Mait",
+    description=(
+        "Assign one MPP, by its code, to one Mait, by their Sahayak vendor code — the "
+        "phone-side of the portal's Assignment screen (W19), one point at a time rather than "
+        "a workbook.\n\n"
+        "**Scoped to the MPP, not the Mait.** A manager may only move a collection point that "
+        "reports into their own zone; a code outside it is a `404`, because whether a point "
+        "exists in the next zone along is not this account's to learn. The Mait on the other "
+        "end may be any active Mait — a point is a thing of the zone, a Mait is not.\n\n"
+        "The move is absolute: the point leaves whoever held it before and its members go "
+        "with it (SRS §6.2.2–6.2.3). The previous holder is named back in `moved_from` so the "
+        "screen can say whose round just changed."
+    ),
+    request=AssignMppSerializer,
+    responses={200: dict},
+)
+@api_view(["POST"])
+@permission_classes([IsZonalManager])
+def zonal_assign(request):
+    serializer = AssignMppSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    vendor_code = serializer.validated_data["sahayak_vendor_code"]
+    mpp_code = serializer.validated_data["mpp_code"]
+
+    codes = scope_of(request)
+
+    try:
+        mait = Mait.objects.get(sahayak_vendor_code__iexact=vendor_code, is_active=True)
+    except Mait.DoesNotExist:
+        return Response(
+            {"sahayak_vendor_code": ["No active Mait with this vendor code."]},
+            status=status.HTTP_404_NOT_FOUND,
+        )
+
+    # The MPP is looked up inside the manager's scope. A code outside their zone is reported
+    # as "not found" rather than "forbidden": the same answer a code that is pure fiction
+    # gets, so neither one tells a manager a point exists in a zone that is not theirs.
+    mpps = MPP.objects.select_related("mait")
+    if codes is not None:
+        mpps = mpps.filter(plant_code__in=codes)
+    try:
+        mpp = mpps.get(mpp_code__iexact=mpp_code)
+    except MPP.DoesNotExist:
+        return Response(
+            {"mpp_code": ["No such MPP in your zone."]},
+            status=status.HTTP_404_NOT_FOUND,
+        )
+
+    previous = mpp.mait
+    if previous and previous.id == mait.id:
+        # Already theirs. Nothing to write, and nothing to undo if the manager taps twice —
+        # the honest answer is the state they were asking for.
+        return Response(
+            {
+                "mait": _mait_row(mait),
+                "mpp": {"mpp_code": mpp.mpp_code, "mpp_name": mpp.mpp_name},
+                "moved_from": None,
+                "already_assigned": True,
+            }
+        )
+
+    with transaction.atomic():
+        mpp.mait = mait
+        mpp.save(update_fields=["mait", "updated_at"])
+
+    record_audit(
+        action=AuditLog.Action.UPDATE,
+        entity_type="mpp",
+        entity_id=mpp.id,
+        request=request,
+        meta={
+            "mpp_code": mpp.mpp_code,
+            "to": {"sahayak_vendor_code": mait.sahayak_vendor_code, "name": mait.name},
+            "from": (
+                {"sahayak_vendor_code": previous.sahayak_vendor_code, "name": previous.name}
+                if previous
+                else None
+            ),
+        },
+    )
+
+    mait.refresh_from_db()
+    return Response(
+        {
+            "mait": _mait_row(mait),
+            "mpp": {"mpp_code": mpp.mpp_code, "mpp_name": mpp.mpp_name},
+            "moved_from": (
+                {"sahayak_vendor_code": previous.sahayak_vendor_code, "name": previous.name}
+                if previous
+                else None
+            ),
+            "already_assigned": False,
+        }
+    )
+
+
+def _stores_in_reach(codes):
+    """The depots a manager may move stock between — the same rule the zone's stock uses."""
+    stores = Store.objects.filter(is_active=True)
+    if codes is not None:
+        stores = stores.filter(
+            Q(plants__plant_code__in=codes) | Q(zone__plants__plant_code__in=codes)
+        ).distinct()
+    return stores
+
+
+@extend_schema(
+    tags=["zonal"],
+    summary="Transfer semen (or a consumable) from one location to another, or to a Mait",
+    description=(
+        "Moves available stock out of a depot in the manager's zone — to another depot in the "
+        "zone (`to_store_id`) or straight to a Mait who works in the zone (`to_mait_id`). Exactly "
+        "one destination. Only what is available can leave: straws packed for a Mait who holds "
+        "a collection code stay where they are.\n\n"
+        "Body: `from_store_id`, `qty`, `breed` (for straws) or `product_type` + "
+        "`product_ref_id` (for a consumable), one of `to_store_id` / `to_mait_id`, optional "
+        "`note`. Both shelves are written as a `transfer`; a Mait is credited on their own "
+        "ledger and the move is audit-logged."
+    ),
+    request=dict,
+    responses={201: dict},
+)
+@api_view(["POST"])
+@permission_classes([IsZonalManager])
+def zonal_transfer(request):
+    from rest_framework import serializers as drf_serializers
+
+    from apps.inventory.models import ProductType
+    from apps.stores.services import transfer_stock
+
+    if "zonalTransfer" not in request.user.allowed_app_sections:
+        return Response(
+            {"detail": "Transferring semen is switched off for this account."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    data = request.data
+    codes = scope_of(request)
+    reach = _stores_in_reach(codes)
+
+    def _id(key):
+        try:
+            value = data.get(key)
+            return int(value) if value not in (None, "") else None
+        except (TypeError, ValueError) as exc:
+            raise drf_serializers.ValidationError({key: ["Expected a number."]}) from exc
+
+    from_store = get_object_or_404(reach, pk=_id("from_store_id"))
+    to_store_id = _id("to_store_id")
+    to_mait_id = _id("to_mait_id")
+    to_store = get_object_or_404(reach, pk=to_store_id) if to_store_id else None
+    to_mait = None
+    if to_mait_id:
+        maits = Mait.objects.filter(is_active=True)
+        if codes is not None:
+            maits = maits.filter(mpps__plant_code__in=codes).distinct()
+        to_mait = get_object_or_404(maits, pk=to_mait_id)
+
+    product_type = data.get("product_type") or ProductType.STRAW
+    if product_type not in ProductType.values:
+        raise drf_serializers.ValidationError({"product_type": ["Unknown product type."]})
+
+    result = transfer_stock(
+        from_store=from_store,
+        to_store=to_store,
+        to_mait=to_mait,
+        qty=_id("qty") or 0,
+        product_type=product_type,
+        breed=data.get("breed") or "",
+        product_ref_id=_id("product_ref_id") or 0,
+        actor=request.user,
+        note=(data.get("note") or "").strip(),
+        request=request,
+    )
+    return Response(result, status=status.HTTP_201_CREATED)

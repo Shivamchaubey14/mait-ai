@@ -39,6 +39,10 @@ export interface CurrentUser {
    * back must not invalidate it.
    */
   zones?: { scoped: boolean; names: string[] };
+  /** The portal sections this account may open — the same grant drives the admin app's drawer. */
+  portal_sections?: string[];
+  /** The mobile-app sections switched on for this field account (tabs and screens). */
+  app_sections?: string[];
 }
 
 export interface Paginated<T> {
@@ -46,6 +50,778 @@ export interface Paginated<T> {
   next: string | null;
   previous: string | null;
   results: T[];
+}
+
+/** The status split of the whole filtered set, carried beside a page of AI events. */
+export interface AiEventsSummary {
+  completed: number;
+  unfinished: number;
+  cancelled: number;
+}
+
+/** A page of AI events for the admin list, with the set-wide status counts. */
+export interface AdminAiEventsPage extends Paginated<AIEvent> {
+  summary: AiEventsSummary;
+}
+
+/** A Mait as the admin roster lists them (GET /admin/users/maits/). */
+export interface AdminMait {
+  id: number;
+  sahayak_vendor_code: string;
+  name: string;
+  mobile_no: string;
+  needs_mobile: boolean;
+  is_active: boolean;
+  /** Holds a login. */
+  activated: boolean;
+  /** The login is switched on, or null for a Mait who never activated. */
+  account_active: boolean | null;
+  mpp_codes: string[];
+  mpp_count: number;
+}
+
+/** The roster page, with counts over the whole roster rather than the filtered page. */
+export interface AdminMaitRoster extends Paginated<AdminMait> {
+  summary?: { total: number; activated: number; without_mobile: number; deactivated: number };
+}
+
+/** One Mait in the activation queue (GET /admin/users/pending-maits/). */
+export interface PendingMait {
+  sahayak_vendor_code: string;
+  name: string;
+  mobile_no: string;
+  needs_mobile: boolean;
+  mpp_count: number;
+}
+
+export interface PendingMaitsPage extends Paginated<PendingMait> {
+  summary?: { pending_total: number; without_mobile: number };
+}
+
+/** A field-registered farmer as the admin roster lists them (GET /admin/non-members/). */
+export interface AdminNonMember {
+  id: number;
+  name: string;
+  father_husband_name: string;
+  relation: string;
+  relation_display: string;
+  mobile_no: string;
+  address: string;
+  masked_aadhar: string;
+  aadhar_front_captured: boolean;
+  aadhar_back_captured: boolean;
+  mpp: number | null;
+  mpp_code: string;
+  mpp_name: string;
+  registered_by: string;
+  registered_by_code: string;
+  animal_count: number;
+  ai_event_count: number;
+  cattle_cows: number | null;
+  cattle_buffaloes: number | null;
+  cattle_total: number | null;
+  daily_yield_litres: string | null;
+  /** When she agreed to be on file. Null on rows registered before consent was captured. */
+  consent_captured_at?: string | null;
+  created_at: string;
+}
+
+/** One payment a non-member made, and what proves it (on GET /admin/non-members/{id}/). */
+export interface NonMemberPayment {
+  ai_event: number;
+  amount: string;
+  mode: 'CASH' | 'ONLINE' | string;
+  mode_display: string;
+  status: string;
+  status_display: string;
+  is_verified: boolean;
+  utr_number: string;
+  payment_screenshot_url: string;
+  created_at: string;
+}
+
+/** One field-registered farmer, whole: the card images, her animals and her payments. */
+export interface AdminNonMemberDetail extends AdminNonMember {
+  aadhar_front_url: string;
+  aadhar_back_url: string;
+  animals: Animal[];
+  payments: NonMemberPayment[];
+}
+
+/** One Mait's straw holding on the admin inventory oversight (GET /admin/inventory/). */
+export interface InventoryOversightRow {
+  mait_id: number;
+  name: string;
+  sahayak_vendor_code: string;
+  mpp_codes: string[];
+  by_breed: Record<string, number>;
+  total: number;
+}
+
+export interface InventoryOversight {
+  summary: {
+    total_straws: number;
+    maits: number;
+    low: number;
+    at_zero: number;
+    low_stock_threshold: number;
+    stores: number;
+    store_straws: number;
+  };
+  results: InventoryOversightRow[];
+  /** Every open store in reach and what is on its shelf. Absent from an older server. */
+  stores?: OversightStore[];
+}
+
+/** One store's shelf as the oversight screen shows it (in GET /admin/inventory/). */
+export interface OversightStore {
+  id: number;
+  code: string;
+  name: string;
+  zone_name: string;
+  plant_names: string[];
+  lines: StoreStockLine[];
+  straws_on_hand: number;
+  /** Packed for a Mait who has not typed their collection code yet. */
+  straws_set_aside: number;
+  /** Approved indents waiting at this counter. */
+  open_indents: number;
+}
+
+/** What a Mait's or a store's stock can be changed with — breeds and catalogue products. */
+export interface StockCatalogue {
+  breeds: { code: string; name: string; name_hi?: string; animal_type: string }[];
+  products: {
+    id: number;
+    code?: string;
+    name: string;
+    unit: string;
+    category: 'consumable' | 'asset';
+  }[];
+}
+
+/** One consumable or piece of equipment a Mait holds. */
+export interface MaitStockItem {
+  code: string;
+  name: string;
+  unit: string;
+  qty: number;
+}
+
+/** One Mait's stock for the admin (GET/POST /admin/inventory/{mait_id}/). */
+export interface MaitStockDetail {
+  mait_id: number;
+  mait_name: string;
+  sahayak_vendor_code: string;
+  total_straws: number;
+  is_low_stock: boolean;
+  by_breed: Record<string, number>;
+  consumables: MaitStockItem[];
+  assets: MaitStockItem[];
+  catalogue: StockCatalogue;
+}
+
+/** An office adjustment to a Mait's stock. Straws by breed, the rest by catalogue id. */
+export interface MaitStockAdjustment {
+  product_type: 'straw' | 'consumable';
+  breed?: string;
+  product_ref_id?: number;
+  qty: number;
+  direction: 'add' | 'remove';
+  note?: string;
+}
+
+/** A store's shelf for the admin (GET/POST /admin/stores/{id}/stock/). */
+export interface AdminStoreStock {
+  store: StoreAdmin;
+  lines: StoreStockLine[];
+  catalogue: StockCatalogue;
+}
+
+/** The office changing a store's shelf: a delivery that adds, or a count that replaces. */
+export interface StoreStockUpdate {
+  mode: 'receive' | 'count';
+  product_type: 'straw' | 'consumable';
+  breed?: string;
+  product_ref_id?: number;
+  qty: number;
+  note?: string;
+}
+
+/** What a pregnancy diagnosis costs, flat across every breed (GET /admin/pregnancy/rate/). */
+export interface PregnancyRateConfig {
+  service: string;
+  member_rate: string;
+  non_member_rate: string;
+  updated_at?: string;
+}
+
+/** A breed on the semen list, as the admin edits it (GET /admin/breeds/). */
+export interface AdminBreed {
+  id: number;
+  code: string;
+  name: string;
+  /** What a Mait reads with the app in Hindi. */
+  name_hi: string;
+  animal_type: 'COW' | 'BUFF';
+  rate: string;
+  non_member_rate?: string;
+  display_order: number;
+  is_active: boolean;
+}
+
+/** What the product editor writes — a catalogue product or a breed. */
+export interface CatalogueWrite {
+  code?: string;
+  name?: string;
+  name_hi?: string;
+  animal_type?: 'COW' | 'BUFF';
+  category?: 'consumable' | 'asset';
+  unit?: string;
+  rate?: string | number;
+  /** A breed's second price: what a non-member pays in cash. */
+  non_member_rate?: string | number;
+  display_order?: number;
+  is_active?: boolean;
+}
+
+/** A catalogue product with its recovery rate (GET /admin/products/). */
+export interface ProductAdmin {
+  id: number;
+  code: string;
+  name: string;
+  category: 'consumable' | 'asset';
+  unit: string;
+  /** Rupees per unit, as a decimal string. Zero means not priced. */
+  rate: string;
+  display_order: number;
+  is_active: boolean;
+}
+
+/** The payout scheme (GET /reports/mait-payment/scheme/). */
+export interface PayoutScheme {
+  commission_per_ai: string;
+  monthly_fixed_amount: string;
+  fixed_min_ai: number;
+  straw_rate?: string;
+}
+
+/** One Mait's line on the payout preview (masked). */
+export interface MaitPaymentRow {
+  serial: number;
+  mait_id: number;
+  mcc_name: string;
+  mait_name: string;
+  vendor_code: string;
+  ai_performed: number;
+  commission: string;
+  fixed_amount: string;
+  gross: string;
+  /** Straws and consumables issued in the month, by material — counts, never money. */
+  quantities: Record<string, number>;
+  /** What each material recovers, in rupees. */
+  recoveries?: Record<string, string>;
+  /** Stock the office credited by hand: shown beside the issued, never folded into it. */
+  admin_quantities?: Record<string, number>;
+  deduction: string;
+  after_deduction: string;
+  tagging: string;
+  net_payable: string;
+  /** Masked to the last four digits; the workbook carries it whole. */
+  bank_account_no: string;
+  ifsc_code: string;
+  pan_no: string;
+  has_bank_details: boolean;
+  overdrawn: boolean;
+}
+
+export interface MaitPaymentReport {
+  month: string;
+  in_progress: boolean;
+  scheme: { commission_per_ai: string; monthly_fixed_amount: string; fixed_min_ai: number };
+  rates: Record<string, string>;
+  rows: MaitPaymentRow[];
+  totals: {
+    maits: number;
+    ai_performed: number;
+    commission?: string;
+    fixed_amount?: string;
+    gross: string;
+    quantities?: Record<string, number>;
+    deduction: string;
+    after_deduction?: string;
+    tagging?: string;
+    net_payable: string;
+    overdrawn: number;
+  };
+}
+
+/** One Mait on the leaderboard (GET /dashboard/mait-performance/). Money as decimal strings. */
+export interface LeaderboardRow {
+  mait_id: number;
+  name: string;
+  sahayak_vendor_code: string;
+  ai_count: number;
+  amount_collected: string;
+  /** The cash part of it — collected by the Mait on the spot. */
+  cod_amount: string;
+  online_amount: string;
+}
+
+export interface Leaderboard {
+  /** The range actually counted — the server clamps a future date or a span over a year. */
+  date_from: string;
+  date_to: string;
+  /** Calendar days in the range, Sundays included. */
+  days: number;
+  /** Everyone who worked in the range; `results` is capped, so this can be larger. */
+  count: number;
+  totals: {
+    ai_count: number;
+    amount_collected: string;
+    cod_amount: string;
+    online_amount?: string;
+  };
+  results: LeaderboardRow[];
+}
+
+/** One Mait's pregnancy standing (GET /admin/pregnancy/). */
+export interface PregnancyRow {
+  mait_id: number;
+  name: string;
+  sahayak_vendor_code: string;
+  open: number;
+  overdue: number;
+  due_this_week: number;
+  recorded: number;
+  pregnant: number;
+  not_pregnant: number;
+  unsure: number;
+  declined: number;
+  /** The villages the round spans. */
+  mpp_codes: string[];
+  /** Conceived of settled inseminations, as a percentage; null until one has settled. */
+  conception_rate: number | null;
+  conceived: number;
+  decided: number;
+}
+
+export interface PregnancyOversight {
+  summary: {
+    maits: number;
+    open: number;
+    overdue: number;
+    due_this_week: number;
+    recorded: number;
+    pregnant: number;
+    not_pregnant: number;
+    unsure: number;
+    declined: number;
+    alert_window_days?: number;
+    conception_rate: number | null;
+    conceived: number;
+    decided: number;
+  };
+  results: PregnancyRow[];
+}
+
+/** `due` is open checks oldest first, `done` what was recorded, `all` both. */
+export type PregnancyWindow = 'due' | 'done' | 'all';
+
+/** One Mait's round (GET /admin/pregnancy/{mait_id}/). */
+export interface MaitPregnancyChecks extends Paginated<PregnancyCheck> {
+  mait: { mait_id: number; name: string; sahayak_vendor_code: string; mpp_codes: string[] };
+  summary: {
+    open: number;
+    overdue: number;
+    due_this_week: number;
+    recorded: number;
+    pregnant: number;
+    not_pregnant: number;
+    unsure: number;
+    declined: number;
+    conception_rate: number | null;
+    conceived: number;
+    decided: number;
+    alert_window_days?: number;
+  };
+}
+
+/** One sampled row inside an exception queue. */
+export interface ExceptionRow {
+  label: string;
+  meta: string;
+  severity: string;
+}
+
+export interface ExceptionGroup {
+  count: number;
+  rows: ExceptionRow[];
+  more: number;
+}
+
+/** The tone a queue gives a cause or a state; null is neutral. */
+export type QueueTone = 'bad' | 'warn' | 'info' | 'good' | null;
+
+/** One line of an expanded queue row. An empty value is the answer, not a missing field. */
+export interface QueueFact {
+  label: string;
+  value: string;
+  href: string | null;
+}
+
+/**
+ * One row of any exception queue (GET /admin/exceptions/{queue}/, /admin/otp-failures/).
+ * Every queue answers in this shape, so one screen reads all six.
+ */
+export interface QueueRow {
+  id: string | number;
+  /** The cause it sits under — what the filter chips narrow by. */
+  bucket?: string;
+  title: string;
+  subtitle: string;
+  detail: string;
+  state: { label: string; tone: QueueTone };
+  metric: string;
+  /** ISO instant, or blank. */
+  when: string;
+  /** Who to ring and why: the cause decides the call. */
+  guidance: string;
+  facts: QueueFact[];
+  /** Where it is worked, as a portal page (`ai-event.html?id=12`). */
+  link: { href: string; label: string } | null;
+  /** Failed OTPs only: the number the code went to. */
+  mobile_no?: string;
+}
+
+export interface QueueBucket {
+  key: string;
+  label: string;
+  tone: QueueTone;
+  count: number;
+}
+
+export type QueueName =
+  | 'pending-payments'
+  | 'failed-otps'
+  | 'low-stock'
+  | 'stale-indents'
+  | 'overdue-checks'
+  | 'declined-checks';
+
+export interface ExceptionQueue {
+  queue: QueueName;
+  title: string;
+  subtitle: string;
+  count: number;
+  shown: number;
+  filter: string;
+  truncated: boolean;
+  windowed: boolean;
+  window_days: number;
+  buckets: QueueBucket[];
+  results: QueueRow[];
+  /** Failed OTPs only: distinct numbers, because one person failing eleven times is one call. */
+  people?: number;
+}
+
+export interface DashboardExceptions {
+  pending_payments: ExceptionGroup;
+  failed_otps: ExceptionGroup;
+  low_stock: ExceptionGroup;
+  stale_indents?: ExceptionGroup;
+  overdue_checks?: ExceptionGroup;
+  declined_checks?: ExceptionGroup;
+}
+
+export interface DashboardSummary {
+  today: number;
+  today_delta_percent: number | null;
+  this_week: number;
+  this_month: number;
+  last_month_to_same_day: number;
+  lifetime: number;
+  since: string | null;
+  /** The busiest day and month on record, as the portal shows them under the tiles. */
+  highest_day?: { value: number; label: string } | null;
+  highest_month?: { value: number; label: string } | null;
+  exceptions: DashboardExceptions;
+  /**
+   * The outcome of the checks. `conception_rate` is what the server sends — the app read
+   * `rate`, which never arrived, so the dashboard's conception tile was always blank.
+   */
+  pregnancy: {
+    conception_rate: number | null;
+    conceived: number;
+    decided: number;
+    overdue: number;
+    declined_30d: number;
+  };
+}
+
+/** One day of AI events (GET /dashboard/trends/): finished, and still open. */
+export interface DashboardTrendDay {
+  date: string;
+  label: string;
+  short_label: string;
+  completed: number;
+  pending: number;
+}
+
+export interface DashboardTrends {
+  days: number;
+  results: DashboardTrendDay[];
+}
+
+/** One zone's share of the AI events over a window (GET /dashboard/zones/). */
+export interface ZonePerformanceRow {
+  code: string;
+  name: string;
+  plants: number;
+  events: number;
+  share_percent: number;
+}
+
+export interface ZonePerformance {
+  days: number;
+  results: ZonePerformanceRow[];
+}
+
+/** One audit-trail entry (GET /admin/audit/). */
+export interface AuditEntry {
+  id: number;
+  when: string;
+  action: string;
+  action_label: string;
+  tone: string | null;
+  entity_type: string;
+  entity_label: string;
+  entity_id: string;
+  summary: string;
+  actor: { name: string; role?: string; initials?: string; username?: string; system?: boolean };
+  ip_address: string;
+  /** A real before/after, where the call site recorded one. Most entries have none. */
+  changes?: { field: string; from: string; to: string }[];
+  /** The rest of the metadata, labelled. */
+  facts?: { label: string; value: string }[];
+  /** Ties one request's rows together — a state change and the payment behind it. */
+  request_id?: string;
+}
+
+/** A filter chip or option, with the count it would show (`facets` on GET /admin/audit/). */
+export interface AuditFacet {
+  key: string;
+  label: string;
+  tone?: string | null;
+  count: number;
+}
+
+/** The audit trail, one page of it, with the last-30-days figures and its filters' counts. */
+export interface AuditTrail {
+  count: number;
+  limit: number;
+  offset: number;
+  results: AuditEntry[];
+  summary: {
+    window_days: number;
+    total: number;
+    today: number;
+    people: number;
+    pii_access: number;
+  };
+  facets: { actions: AuditFacet[]; entity_types: AuditFacet[] };
+}
+
+/** What the trail is narrowed by — the same on screen and in the workbook. */
+export interface AuditQuery {
+  search?: string;
+  action?: string;
+  entity_type?: string;
+  date_from?: string;
+  date_to?: string;
+}
+
+/** A portal account on the admin roster (GET /admin/users/). */
+export interface AdminUser {
+  id: number;
+  username: string;
+  full_name: string;
+  email: string;
+  mobile_no: string;
+  role: string;
+  role_display: string;
+  is_active: boolean;
+  fixed_otp_enabled: boolean;
+  last_login_at: string | null;
+  mait_name: string | null;
+  sahayak_vendor_code: string | null;
+  assigned_mpp_count: number;
+  portal_sections: string[];
+  portal_section_total: number;
+  /** Zone codes held. Empty is the whole network. */
+  zones: string[];
+  zone_names: string[];
+  created_at?: string;
+}
+
+/** The fields Users & roles can change on an account (PATCH /admin/users/{id}/). */
+export interface AdminUserPatch {
+  username?: string;
+  full_name?: string;
+  email?: string;
+  mobile_no?: string;
+  is_active?: boolean;
+  fixed_otp_enabled?: boolean;
+  role?: string;
+  password?: string;
+  portal_sections?: string[];
+  zones?: string[];
+}
+
+/** A new office account (POST /admin/users/). */
+export interface AdminUserCreate {
+  username: string;
+  full_name: string;
+  email: string;
+  mobile_no: string;
+  role: 'admin' | 'super_admin' | 'normal_user';
+  password: string;
+  portal_sections?: string[];
+}
+
+/** One section an Admin can be given (GET /admin/users/portal-sections/). */
+export interface PortalSectionEntry {
+  key: string;
+  label: string;
+}
+
+/** A zone on the admin roster (GET /admin/zones/). */
+export interface Zone {
+  id: number;
+  code: string;
+  name: string;
+  description: string;
+  is_active: boolean;
+  /** The BMC/MCC codes it holds — the whole set, on read and on write. */
+  plants?: string[];
+  plant_names: string[];
+  mpp_count: number;
+  member_count: number;
+  /** Active accounts narrowed to it: the number that makes deleting it consequential. */
+  user_count: number;
+  created_at?: string;
+}
+
+/** A zone as written (POST/PATCH /admin/zones/). `code` only on create; it never changes. */
+export interface ZoneWrite {
+  code?: string;
+  name?: string;
+  description?: string;
+  is_active?: boolean;
+  plants?: string[];
+}
+
+/** One BMC/MCC the master data knows about, and the zone holding it (GET /admin/zones/plants/). */
+export interface ZonePlantRow {
+  plant_code: string;
+  plant_name: string;
+  mpp_count: number;
+  member_count: number;
+  /** Empty when it is in no zone yet. */
+  zone_code: string;
+  zone_name: string;
+}
+
+/** An account narrowed to a zone, as the Zones screen reads it (GET /admin/zones/managers/). */
+export interface ZoneManager {
+  id: number;
+  full_name: string;
+  username: string;
+  email: string;
+  mobile_no: string;
+  is_active: boolean;
+  zone_codes: string[];
+  /** Live zones only; a switched-off one is in `inactive_zones`. */
+  zone_names: string[];
+  inactive_zones: string[];
+  sections: string[];
+  last_login_at: string | null;
+  /** A live zone and a number to send the code to — whether the handset app opens at all. */
+  app_access: boolean;
+  /** Active Maits under their live zones. */
+  maits: number;
+  activity: {
+    actions: number;
+    approved: number;
+    rejected: number;
+    last_action_at: string | null;
+  };
+}
+
+export interface ZoneManagers {
+  days: number;
+  count: number;
+  without_mobile: number;
+  idle: number;
+  results: ZoneManager[];
+}
+
+/** What the zone's managers have done (GET /admin/zones/activity/) — audit rows, as sentences. */
+export interface ZoneActivity {
+  days: number;
+  count: number;
+  results: AuditEntry[];
+}
+
+/** A store/depot for the admin roster (GET /admin/stores/). */
+export interface StoreAdmin {
+  id: number;
+  code: string;
+  name: string;
+  /** The zone it is grouped under, for grouping only. Null when none. */
+  zone?: number | null;
+  zone_name: string;
+  description: string;
+  is_active: boolean;
+  /** The BMC/MCC codes it serves — the whole set, on read and on write. */
+  plants?: string[];
+  plant_names: string[];
+  mpp_count: number;
+  keepers: StoreKeeper[];
+  /** The shelf, one line per item, as the roster shows it. */
+  stock?: { item_name: string; on_hand: number; category: 'straw' | 'consumable' | 'asset' }[];
+  open_indents: number;
+  created_at: string;
+}
+
+/** Somebody who stands at a store's counter and signs in to the app with their number. */
+export interface StoreKeeper {
+  id?: number;
+  full_name: string;
+  mobile_no: string;
+  is_active: boolean;
+  last_login_at?: string | null;
+}
+
+/** One BMC/MCC and the store serving it (GET /admin/stores/plants/). */
+export interface StorePlantRow {
+  plant_code: string;
+  plant_name: string;
+  mpp_count: number;
+  member_count?: number;
+  zone_code?: string;
+  zone_name?: string;
+  store_id: number | null;
+  store_name: string;
+}
+
+/** What the store editor writes. `plants` is the whole set it serves. */
+export interface StoreWrite {
+  code?: string;
+  name?: string;
+  zone?: number | null;
+  is_active?: boolean;
+  plants?: string[];
 }
 
 export interface MPP {
@@ -66,8 +842,49 @@ export interface MPP {
   is_active: boolean;
   mait: number | null;
   mait_name: string | null;
+  /** The holding Mait's vendor code, or empty when nobody covers it. */
+  mait_code?: string | null;
   /** Annotated by the list endpoint. Members registered at this collection point. */
   member_count: number;
+}
+
+/**
+ * A member's milk procurement and the insemination-code eligibility it decides.
+ *
+ * An AI charge is recovered from a member's milk payout, so she can only be sent an insemination
+ * code once she has poured enough to cover it. The server decides this one way
+ * (`masterdata.procurement`) and ships the same block to the portal and the app.
+ *
+ * `gated` is the switch: it is `false` until the dairy has uploaded any procurement, and while it
+ * is `false` nothing about eligibility should be shown — every member is eligible by default.
+ *
+ * The app is sent the **verdict only** (`eligible` + `gated`). A member's milk — the bar, what she
+ * poured, her latest period — is the dairy's private record and is never sent to a Mait's handset;
+ * the server omits those fields entirely for a field login, so they are optional here and present
+ * only in the portal's (admin) responses. Amounts, where present, are decimal strings (never
+ * floats). `amount` is `null` for a gated member with no milk on record, and `period` is absent.
+ */
+export interface MemberProcurement {
+  /** Does she clear the bar? Always `true` when the gate is off. */
+  eligible: boolean;
+  /** Is the gate live (any procurement uploaded)? Show the figures only when this is `true`. */
+  gated: boolean;
+  /** Office only (absent on a Mait's handset): the bar she must clear, as a decimal string. */
+  threshold?: string;
+  /** Office only (absent on a Mait's handset): what she poured, or `null` if none on record. */
+  amount?: string | null;
+  /** Office only (absent on a Mait's handset): her latest procurement period. */
+  period?: {
+    from_date: string;
+    to_date: string;
+    /** Litres, as a decimal string. */
+    qty: string;
+    avg_fat: string;
+    avg_snf: string;
+    amount: string;
+    no_of_pouring_days: number;
+    no_of_pouring_shift: number;
+  };
 }
 
 export interface Member {
@@ -78,6 +895,93 @@ export interface Member {
   mobile_no: string;
   mpp_code: string;
   activation_status: string;
+  /**
+   * Whether she has poured enough milk this period to be sent for an insemination — the AI
+   * charge is recovered from her milk payout, so a member below the bar is flagged in the
+   * picker. The server computes it (`masterdata.procurement`) and ships it on the list and in
+   * the offline pack. True when the gate is off (no procurement uploaded yet) or absent on an
+   * older payload, so a member is never *wrongly* flagged — the pill only ever appears on a
+   * genuine `false`.
+   */
+  procurement_eligible?: boolean;
+  /** The same verdict against the sex-sorted member rate (₹500). Absent on older servers. */
+  procurement_eligible_sexed?: boolean;
+  /**
+   * Her milk procurement and the eligibility it decides, in the same shape the portal's AI-events
+   * row and Super OTP panel read — so the picker can draw the identical "poured vs bar" line.
+   * Returned for every member when the server is recent enough; `undefined` on an older payload.
+   * Read `gated` to decide whether to show anything (see {@link MemberProcurement}).
+   */
+  procurement?: MemberProcurement;
+  /**
+   * The Aadhaar masked to its last four — on an Admin's list only; the server leaves it off for
+   * anybody else, which is how the screen knows whether to draw it.
+   */
+  aadhar_masked?: string;
+  /** `office` once the office has set the number: no member-master upload replaces it. */
+  mobile_source?: 'sap' | 'office' | string;
+  mobile_updated_at?: string | null;
+  mobile_updated_by_name?: string;
+}
+
+/**
+ * An AI (artificial insemination) service request — a notification raised by the CRM desk
+ * for the Mait who covers a member's MPP (SRS §6.3, phase 2). The Mait sees only their own.
+ *
+ * `note` carries the desk's remark, in Hindi and English, plus the recommended semen type —
+ * exactly the message the field user reads before visiting the MPP.
+ */
+export type ServiceRequestStatus =
+  'pending' | 'acknowledged' | 'in_progress' | 'completed' | 'cancelled' | 'expired';
+
+export interface ServiceRequest {
+  id: number;
+  member_code: string;
+  member_name: string;
+  member_mobile: string;
+  mpp_code: string;
+  mpp_name: string;
+  /** The Mait this request is mapped to (null only in a back-office listing). */
+  mait: number | null;
+  mait_name: string | null;
+  mait_code: string | null;
+  mait_mobile: string | null;
+  reason: string;
+  reason_display: string;
+  priority: 'low' | 'normal' | 'high' | 'urgent' | string;
+  status: ServiceRequestStatus | string;
+  status_display: string;
+  /** The desk's remark (Hindi + English) and the recommended semen type. */
+  note: string;
+  caller_name: string;
+  caller_mobile: string;
+  source: string;
+  external_ref: string;
+  created_by_name: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Answer from registering this handset for push (POST /push/register/). */
+export interface PushRegisterResult {
+  ok: boolean;
+  detail?: string;
+}
+
+/** One change the office made to a member's number (GET /members/{code}/mobile-history/). */
+export interface MemberMobileChange {
+  when: string;
+  by: string;
+  before: string;
+  after: string;
+  reason: string;
+}
+
+/** What saving a member's new number answered (POST /members/{code}/mobile/). */
+export interface MemberMobileSaved {
+  member: Member;
+  /** Others already on this number — a warning, since a household often shares one phone. */
+  shared_with: { member_code: string; member_name: string }[];
 }
 
 export interface MemberDetail extends Member {
@@ -87,7 +991,11 @@ export interface MemberDetail extends Member {
   /** Aadhaar arrives masked (XXXXXXXX1234) and is never available in full here. */
   aadhar_no: string;
   bank_name: string;
+  ifsc_code?: string;
   folio_no: string;
+  category?: string;
+  education?: string;
+  activation_date?: string | null;
   mpp_name: string;
   /**
    * Whether a payment can be authorised for this member.
@@ -265,6 +1173,14 @@ export interface BreedConfig {
   rate: string | null;
   non_member_rate: string | null;
   display_order: number;
+  /**
+   * Whether this breed is sex-sorted (sexed) semen rather than conventional.
+   *
+   * Sexed is a kind of semen that can apply to any breed, so it is a flag on the breed rather
+   * than a breed of its own — the picker tags these so a Mait sees at a glance which straws
+   * are sexed. Absent on older payloads, so treat a missing value as conventional.
+   */
+  is_sex_sorted?: boolean;
 }
 
 export interface Animal {
@@ -291,6 +1207,15 @@ export interface Animal {
   ai_event_count: number;
   /** When this animal was last served. Null until she has been. */
   last_ai_at: string | null;
+  /**
+   * Whether she may be served today — one semen, then 21 days, never while pregnant
+   * (`ai_events/rules.py`). '' when she may; `open` while an AI on her is unfinished;
+   * `too_soon` inside 21 days of her last; `pregnant` until she calves. Absent from servers
+   * and packs older than the rule.
+   */
+  next_ai_block?: '' | 'open' | 'too_soon' | 'pregnant';
+  /** `YYYY-MM-DD`: the first day she may be served, where something holds her back till then. */
+  next_ai_on?: string | null;
   created_at: string;
 }
 
@@ -436,6 +1361,13 @@ export interface AIEvent {
   mpp: number;
   mpp_code: string;
   mpp_name: string;
+  /**
+   * The Mait who recorded it, for the admin roster — the field app never reads these, and a
+   * provisional event built on the handset has no Mait name yet, so they are optional.
+   */
+  mait_name?: string;
+  mait_code?: string;
+  mait_mobile?: string;
   owner_type: 'member' | 'non_member';
   member: number | null;
   /**
@@ -506,6 +1438,12 @@ export interface AIEvent {
   performed_at: string | null;
   completed_at: string | null;
   cancelled_reason: string;
+  /**
+   * Where the farmer was checked on the phone with no signal: `office_call` when the office's
+   * record matched the code, `office_call_unmatched` when the office has no record of giving it.
+   * Blank for a check the server did itself. Absent from servers older than the field.
+   */
+  farmer_check?: '' | 'office_call' | 'office_call_unmatched';
   created_at: string;
 }
 
@@ -570,6 +1508,13 @@ export interface AIEventDraft {
   doses?: number;
   /** What else the visit took, by catalogue code — sheaths, gloves. Never charged to her. */
   consumables?: { code: string; qty: number }[];
+  /**
+   * The office's code the farmer read out, where the phone checked her with no signal
+   * (`api/fieldCode`), and the day of the key it was checked with. The server matches it
+   * against what the office issued; the capture is recorded either way.
+   */
+  office_code?: string;
+  office_code_day?: string;
 }
 
 /** RFC 7807 problem details — the shape of every API error (SRS §9.11). */
@@ -589,10 +1534,15 @@ export interface Indent {
   id: number;
   breed: string;
   item: string;
+  /** `straw` by breed, or `consumable` for anything from the catalogue. */
+  product_type?: 'straw' | 'consumable';
   qty_requested: number;
   qty_issued: number;
   status: IndentStatus;
   status_display: string;
+  /** Who raised it — on the admin roster; a Mait reading their own never needs it. */
+  mait_name?: string;
+  mait_code?: string;
   requested_at: string;
   issued_at: string | null;
   /** Set when the Mait confirms they collected it. This is when the stock becomes theirs. */
@@ -773,6 +1723,8 @@ export interface PregnancyCheck {
   ai_event_id: number;
   owner_name: string;
   owner_type: 'member' | 'non_member';
+  /** Blank, not null, when there is none: a member's number is optional in the SAP master. */
+  owner_mobile?: string;
   mpp_id: number;
   mpp_code: string;
   mpp_name: string;
@@ -783,6 +1735,10 @@ export interface PregnancyCheck {
   animal_type: string;
   ear_tag_no: string | null;
   breed: string;
+  /** The event's own pin, as decimal strings; null where none was recorded. */
+  gps_lat?: string | null;
+  gps_lng?: string | null;
+  gps_source?: 'device' | 'photo' | '';
   /** The day of the insemination, `YYYY-MM-DD`. */
   served_on: string | null;
   due_on: string;
@@ -861,6 +1817,61 @@ export interface ZonalHome {
   maits: number;
   stores: number;
   scope: { scoped: boolean; zones: string[]; plant_codes: string[] | null };
+}
+
+/** One collection point, named by its TR code and its name. */
+export interface ZonalMppRef {
+  mpp_code: string;
+  mpp_name: string;
+}
+
+/** A Mait as the assign and search screens list them: who they are, and what they cover. */
+export interface ZonalMait {
+  id: number;
+  name: string;
+  sahayak_vendor_code: string;
+  mobile_no: string;
+  /** Each point they hold, TR code and name — what the search screen reads back. */
+  mpps: ZonalMppRef[];
+  mpp_codes: string[];
+  mpp_count: number;
+}
+
+/** A collection point as the search screen draws it: its name, where it sits, and who holds it. */
+export interface ZonalMppHit {
+  mpp_code: string;
+  mpp_name: string;
+  plant_name: string;
+  /** The Mait it is assigned to, or null where it is held by nobody. */
+  mait: { name: string; sahayak_vendor_code: string; mobile_no: string } | null;
+}
+
+/** Both halves of a lookup off one query: the Maits that matched, and the points that matched. */
+export interface ZonalLookup {
+  maits: ZonalMait[];
+  mpps: ZonalMppHit[];
+  scope: { scoped: boolean; zones: string[]; plant_codes: string[] | null };
+}
+
+/** One holder of a collection point, named by the codes a manager reads off a screen. */
+export interface AssignHolder {
+  sahayak_vendor_code: string;
+  name: string;
+}
+
+/**
+ * What a hand-over answered.
+ *
+ * `moved_from` is whoever held the point before, so the screen can say whose round just
+ * changed; it is `null` when the point was unassigned. `already_assigned` means the Mait
+ * asked for already covered it — a tap that changed nothing, which the screen reports as the
+ * state the manager wanted rather than as an error.
+ */
+export interface AssignResult {
+  mait: ZonalMait;
+  mpp: { mpp_code: string; mpp_name: string };
+  moved_from: AssignHolder | null;
+  already_assigned: boolean;
 }
 
 /** One day of the trend, already bucketed by the server so the chart does no arithmetic. */
@@ -1124,4 +2135,430 @@ export interface ZonalEvent extends AIEvent {
   /** Whether it took. An insemination is finished ninety days later, not at the straw. */
   pregnancy_checks: PregnancyCheck[];
   timeline: AIEventTimelineEntry[];
+  /** The farmer in enough detail to settle a dispute — the admin detail carries it. */
+  owner_detail?: EventOwnerDetail | null;
+  /** The animal as she was registered, with the portrait taken in the yard. */
+  animal_detail?: EventAnimalDetail | null;
+}
+
+/** Who the event was for (GET /ai-events/{id}/ `owner_detail`). The Aadhaar comes masked. */
+export interface EventOwnerDetail {
+  type: 'member' | 'non_member';
+  name: string;
+  code: string;
+  mobile_no: string;
+  father_husband_name: string;
+  relation?: string;
+  address?: string;
+  aadhar_masked: string;
+  has_aadhar: boolean;
+  has_aadhar_image?: boolean;
+}
+
+/** The animal's registration record (GET /ai-events/{id}/ `animal_detail`). */
+export interface EventAnimalDetail {
+  id: number;
+  animal_type: AnimalTypeCode;
+  animal_type_display: string;
+  breed: string;
+  ear_tag_no: string | null;
+  photo_url: string;
+  registered_at: string;
+}
+
+/** The admin's AI event detail: the event, its checks, owner and animal — the trail apart. */
+export type AdminAiEventDetail = Omit<ZonalEvent, 'timeline'>;
+
+// ---- admin: Super OTP, SAP upload, Assignment (Round 7) --------------------------------
+
+/**
+ * What the gateway did with a field user's last SMS — the other half of the judgement on an
+ * ask. A code the gateway says it delivered two minutes ago is a reason to tell them to look
+ * at their messages before the office reads one out.
+ */
+export interface SuperOtpSms {
+  delivered: boolean;
+  sent_at: string | null;
+  sent_last_hour: number;
+  verified: boolean;
+}
+
+/**
+ * One ask or live code on the Login codes screen (GET /admin/super-otp/).
+ *
+ * Never carries the code itself — that comes back **once**, on the issue response, as
+ * {@link SuperOtpIssued}. `state` drives the row: `waiting` is somebody to call, `issued` is a
+ * code given and not yet used, and the rest are history.
+ */
+export interface SuperOtpRow {
+  id: number;
+  state: 'waiting' | 'issued' | 'used' | 'expired' | 'locked' | 'declined' | 'revoked' | 'lapsed';
+  purpose: string;
+  /** The step the code is for, in words: Sign-in, Farmer check, Online/Cash payment. */
+  step: string;
+  /** The office phones the farmer, not the Mait who asked — the reveal says so. */
+  for_farmer: boolean;
+  farmer_name: string | null;
+  context: string | null;
+  ai_event_id: number | null;
+  status: string;
+  status_display: string;
+  full_name: string;
+  role: string;
+  role_display: string;
+  /** The line under the name: which Mait, which store, or which zone. */
+  who: string;
+  mobile_no: string;
+  /** The number to call back — the one on the record, never whoever rang the office. */
+  number_on_file: string;
+  reason: string;
+  requested_at: string | null;
+  request_count: number;
+  issued_by_name: string;
+  issued_at: string | null;
+  expires_at: string | null;
+  attempt_count: number;
+  used_at: string | null;
+  decline_reason: string;
+  sms: SuperOtpSms | null;
+}
+
+/** A tone the server picks: good, bad, warn, info, or none. */
+export type ServerTone = 'good' | 'bad' | 'warn' | 'info' | null;
+
+export type PipelineStage =
+  | 'verified'
+  | 'office'
+  | 'sending'
+  | 'not_sent'
+  | 'awaiting'
+  | 'wrong_code'
+  | 'locked'
+  | 'timed_out'
+  | 'superseded'
+  | 'likely_lost';
+
+export type PipelineVerdict = 'justified' | 'early' | 'arrived' | 'not_needed' | 'not_tried';
+
+/** One station a code passes: made, gateway accepted, typed in, used. */
+export interface PipelineStep {
+  key: 'made' | 'gateway' | 'typed' | 'used';
+  label: string;
+  state: 'done' | 'failed' | 'waiting' | 'skipped';
+  at: string | null;
+}
+
+/** One code, read back through its pipeline (GET /admin/otp-pipeline/ `results`). */
+export interface PipelineCode {
+  id: number;
+  purpose: string;
+  step: string;
+  mobile_no: string;
+  who: { kind: string; name: string; detail: string };
+  stage: PipelineStage;
+  stage_display: string;
+  tone: ServerTone;
+  guidance: string;
+  /** Proven by somebody typing into it — never by the gateway, which only says accepted. */
+  arrived: 'yes' | 'no' | 'unknown';
+  steps: PipelineStep[];
+  attempt_count: number;
+  max_attempts: number;
+  sent_at: string;
+  expires_at: string;
+  verified_at: string | null;
+  sent_via: string;
+  gateway_message_id: string;
+  blocking: { ai_event_id: number; amount: string; mode: string; payment_status: string } | null;
+}
+
+/** A Super OTP ask, judged on the SMS before it — for information only. */
+export interface PipelineAsk {
+  id: number;
+  purpose: string;
+  step: string;
+  for_farmer: boolean;
+  full_name: string;
+  farmer_name: string;
+  context: string;
+  mobile_no: string;
+  state: SuperOtpRow['state'];
+  status_display: string;
+  asked_at: string;
+  phoned: boolean;
+  request_count: number;
+  reason: string;
+  verdict: { key: PipelineVerdict; label: string; tone: ServerTone; detail: string; note: string };
+  through_by_sms_after: boolean;
+  sms: {
+    id: number;
+    sent_at: string;
+    accepted: boolean;
+    attempt_count: number;
+    verified: boolean;
+    by_office: boolean;
+    minutes_before: number;
+  } | null;
+}
+
+export interface PipelineFunnel {
+  made: number;
+  accepted: number;
+  arrived: number;
+  verified: number;
+}
+
+export interface OtpPipeline {
+  window_days: number;
+  windows: number[];
+  truncated: boolean;
+  summary: {
+    funnel: PipelineFunnel;
+    arrival_rate: number | null;
+    likely_lost: number;
+    never_left: number;
+    office: number;
+    asks: number;
+    asks_justified: number;
+    asks_waiting: number;
+    people: number;
+  };
+  gateway: {
+    provider: string;
+    checked: number;
+    accepted: number;
+    tone: ServerTone;
+    last_accepted_at: string | null;
+  };
+  by_purpose: (PipelineFunnel & { key: string; label: string; arrival_rate: number | null })[];
+  stages: { key: PipelineStage; label: string; tone: ServerTone; count: number }[];
+  verdicts: { key: PipelineVerdict; label: string; tone: ServerTone; count: number }[];
+  steps: { key: string; label: string }[];
+  count: number;
+  offset: number;
+  limit: number;
+  results: PipelineCode[];
+  asks: PipelineAsk[];
+  asks_count: number;
+}
+
+export interface OtpPipelineQuery {
+  days?: number;
+  purpose?: string;
+  stage?: string;
+  verdict?: string;
+  search?: string;
+  offset?: number;
+}
+
+/** The issue response — the one time the plaintext code travels (POST .../issue/). */
+export interface SuperOtpIssued extends SuperOtpRow {
+  code: string;
+}
+
+/**
+ * One SAP import job (GET /admin/uploads/) — the status an office account checks from the
+ * field to know last night's master landed. Read-only on the handset; the file itself is
+ * uploaded at a desk.
+ */
+export interface UploadJob {
+  id: number;
+  upload_type: string;
+  upload_type_display: string;
+  file_name: string;
+  status: 'queued' | 'processing' | 'completed' | 'completed_with_errors' | 'failed';
+  status_display: string;
+  uploaded_by: number | null;
+  uploaded_by_name: string;
+  total_rows: number;
+  processed_rows: number;
+  success_rows: number;
+  skipped_rows: number;
+  kept_rows: number;
+  failed_rows: number;
+  progress_percent: number;
+  error_count: number;
+  started_at: string | null;
+  finished_at: string | null;
+  created_at: string;
+}
+
+/** What an import refused (GET /admin/uploads/{id}/errors/). */
+export interface UploadErrorReport {
+  failed_rows: number;
+  results: { row: number | null; error: string }[];
+  /** Only the first few thousand are kept. */
+  truncated: boolean;
+}
+
+/** One master's last landed upload, offered back as a download (GET /admin/uploads/snapshots/). */
+export interface MasterSnapshot {
+  upload_type: 'member' | 'mait' | 'mpp';
+  label: string;
+  available: boolean;
+  file_name: string;
+  uploaded_at: string | null;
+  uploaded_by: string;
+  /** Already built, so the download is a file read rather than minutes of rebuilding. */
+  ready: boolean;
+  total_rows: number;
+  success_rows: number;
+  failed_rows: number;
+}
+
+/** One collection point on the Assignment/coverage view (GET /dashboard/mpp-coverage/). */
+export interface MppCoverageRow {
+  mpp_code: string;
+  mpp_name: string;
+  district_code: string;
+  total_members: number;
+  members_served: number;
+  coverage_percent: number;
+  /** The Mait holding this point, or empty — nobody is assigned. */
+  mait_code: string;
+  mait_name: string;
+  /** Assigned but cannot sign in yet, if false while a Mait is named. */
+  mait_activated: boolean;
+}
+
+export interface MppCoverage {
+  days: number;
+  summary: {
+    mpps: number;
+    members: number;
+    members_served: number;
+    coverage_percent: number;
+    mpps_above_40: number;
+    mpps_at_zero: number;
+  };
+  rows_shown: number;
+  scope: string;
+  results: MppCoverageRow[];
+}
+
+// ---- the admin app's SUGAM / SAP / CRM / verification sections -------------------------
+export interface SapMemberMaster {
+  available?: boolean;
+  file_name?: string;
+  uploaded_at?: string;
+  rows?: number;
+  [key: string]: unknown;
+}
+
+export interface SapMapping {
+  id: number;
+  indent_product_name: string;
+  indent_product_code: string;
+  category: 'CATTLE_FEED' | 'GHEE' | 'AI' | string;
+  sap_material_code: string;
+  sap_material_desc: string;
+  notes: string;
+  is_active: boolean;
+}
+
+export interface SapCategory {
+  id: number;
+  category: string;
+  category_display?: string;
+  order_type: string;
+  vkorg: string;
+  vtweg: string;
+  spart: string;
+  sheet_name: string;
+  filename: string;
+  material_columns: string;
+  columns?: string[];
+}
+
+export interface AdminServiceRequest {
+  id: number;
+  member_name: string;
+  member_code: string;
+  member_mobile?: string;
+  mpp_name: string;
+  mpp_code: string;
+  mait_name?: string | null;
+  mait_code?: string | null;
+  mait_mobile?: string | null;
+  priority: string;
+  status: string;
+  status_display?: string;
+  reason?: string;
+  reason_display?: string;
+  message?: string;
+  caller_name?: string;
+  caller_mobile?: string;
+  created_by_name?: string;
+  source?: string;
+  external_ref?: string;
+  created_at: string;
+  acknowledged_at?: string | null;
+  completed_at?: string | null;
+}
+
+export interface VerificationSummary {
+  total: number;
+  by_risk: Record<'low' | 'medium' | 'high' | 'critical', number>;
+  by_status: Record<'pending' | 'processed' | 'error', number>;
+  flagged: number;
+  pending_review: number;
+  duplicate_events: number;
+  exact_duplicate_events: number;
+  gallery_photos: number;
+  exposure: Record<string, string | number>;
+}
+
+export interface VerificationRow {
+  event_id: number;
+  risk_level: string;
+  risk_score?: number | null;
+  thumbnail_url?: string;
+  performed_at?: string | null;
+  created_at?: string;
+  mait_name?: string;
+  mpp_name?: string;
+  mpp_code?: string;
+  owner_name?: string;
+  duplicate_count?: number;
+  reasons?: string[];
+  reviewed?: boolean;
+  review_decision?: string;
+}
+
+export interface VerificationDetail {
+  event_id: number;
+  status: string;
+  risk_level: string;
+  risk_score: number | null;
+  reasons: string[];
+  checks: Record<string, unknown>;
+  computed_at: string | null;
+  review: { decision: string; note: string; reviewed_by?: string; reviewed_at?: string | null };
+  event: {
+    straw_unique_no: string;
+    performed_at: string | null;
+    created_at: string;
+    photo_source: string;
+    gps_source: string;
+    gps_lat: string | null;
+    gps_lng: string | null;
+    mait_name: string;
+    mpp_code: string;
+    mpp_name: string;
+    owner_name: string;
+    owner_type: string;
+    proof_photo_url: string;
+    proof_thumbnail_url: string;
+    animal_photo_url: string;
+  };
+  duplicates: {
+    matched_event_id: number;
+    kind: string;
+    distance: number | null;
+    mait_name: string;
+    performed_at: string | null;
+    thumbnail_url: string;
+    photo_url: string;
+  }[];
+  reviews: { decision: string; note: string; actor: string; created_at: string }[];
 }

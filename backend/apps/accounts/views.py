@@ -46,6 +46,8 @@ from .serializers import (
     OTPSendSerializer,
     OTPVerifySerializer,
     PasswordLoginSerializer,
+    PasswordResetRequestSerializer,
+    PasswordResetVerifySerializer,
     SuperOTPRequestSerializer,
     TokenPairSerializer,
 )
@@ -140,15 +142,15 @@ class OTPSendView(APIView):
         A keeper whose store has been closed is not found at all. There is nothing for them to
         sign in to, and a session that opened onto an empty screen would be a fault report.
 
-        **A zonal manager is the third, and the narrowest.** They are an office Admin, and an
-        office Admin has a password — so admitting the role wholesale would put every
-        back-office account, including the ones that run the SAP imports and edit the rate
-        card, behind a six-digit code sent to whatever number happened to be on the row. Two
-        things are required instead, and both are decisions somebody made on purpose: a live
-        zone on the account (``User.is_zonal_manager``), which is what the app's every screen
-        is scoped by, and a mobile number typed into the Zones or Users screen. An admin with
-        no zone has no app and is not found here; neither is a Super Admin, who is never
-        scoped at all.
+        **A zonal manager is the third, and the narrowest.** They are an office account
+        (Admin or Normal User), and an office account has a password — so admitting the role
+        wholesale would put every back-office account, including the ones that run the SAP
+        imports and edit the rate card, behind a six-digit code sent to whatever number
+        happened to be on the row. Two things are required instead, and both are decisions
+        somebody made on purpose: a live zone on the account (``User.is_zonal_manager``), which
+        is what the app's every screen is scoped by, and a mobile number typed into the Zones
+        or Users screen. An office account with no zone has no app and is not found here;
+        neither is a Super Admin, who is never scoped at all.
         """
         mobile_no = (mobile_no or "").strip()
         if not mobile_no:
@@ -164,6 +166,7 @@ class OTPSendView(APIView):
         )
         if mait and mait.user and mait.user.is_active:
             return mait.user
+        office_roles = (Role.ADMIN, Role.NORMAL_USER)
         candidate = (
             User.objects.filter(mobile_no=mobile_no, is_active=True)
             .filter(
@@ -171,15 +174,46 @@ class OTPSendView(APIView):
                 | Q(role=Role.STORE, store__isnull=False, store__is_active=True)
                 # Narrowed again below by `is_zonal_manager`, which is the authority. The
                 # filter here only keeps the query from dragging back every office account
-                # that shares a number with nobody.
-                | Q(role=Role.ADMIN, zones__is_active=True)
+                # that shares a number with nobody. Both office roles are candidates: the
+                # dairy creates its zone managers as Normal Users, not Admins.
+                | Q(role__in=office_roles, zones__is_active=True)
             )
             .distinct()
             .first()
         )
-        if candidate is not None and candidate.role == Role.ADMIN:
+        if candidate is not None and candidate.role in office_roles:
             return candidate if candidate.is_zonal_manager else None
         return candidate
+
+
+@extend_schema(tags=["auth"])
+class MobileCheckView(APIView):
+    """
+    Is this mobile number one that can sign in to the app?
+
+    Asked by the sign-in screen the moment the tenth digit is typed, so a Mait who mistyped, or
+    whose number the office never set, is told at once ("number not registered") instead of
+    waiting for an SMS that will never arrive. Uses exactly the lookup the OTP send does.
+
+    This does tell a caller whether a number is registered — the trade the dairy chose for the
+    field. It is throttled (``mobile_check``) so the workforce cannot be walked number by number,
+    and it sends nothing and reveals nothing beyond the yes/no.
+    """
+
+    permission_classes = [AllowAny]
+    authentication_classes: list = []
+    throttle_scope = "mobile_check"
+
+    @extend_schema(
+        summary="Check whether a mobile number is registered for app sign-in",
+        request=OTPSendSerializer,
+        responses={200: dict},
+    )
+    def post(self, request):
+        serializer = OTPSendSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user = OTPSendView._resolve_field_user(serializer.validated_data["mobile_no"])
+        return Response({"registered": user is not None})
 
 
 @extend_schema(tags=["auth"])
@@ -277,6 +311,121 @@ class SuperOTPRequestView(APIView):
         )
 
 
+def _resolve_reset_user(username: str) -> User | None:
+    """
+    The password-holding account behind a username, or ``None``.
+
+    Narrow on purpose, and for the same reasons the OTP login is: only an **office** account
+    resets a password here. A Mait has no usable password at all (they sign in by OTP), so there
+    is nothing to reset and admitting them would invent a password door onto a field account. A
+    deactivated account is not found — there is nothing to sign back in to — and neither is one
+    with no number on file, because the code has nowhere to go.
+    """
+    username = (username or "").strip()
+    if not username:
+        return None
+    user = User.objects.filter(username__iexact=username, is_active=True).first()
+    if user is None or user.role not in (Role.ADMIN, Role.SUPER_ADMIN, Role.NORMAL_USER):
+        return None
+    if not user.has_usable_password() or not user.mobile_no:
+        return None
+    return user
+
+
+@extend_schema(tags=["auth"])
+class PasswordResetRequestView(APIView):
+    """Send a password-reset OTP to the number on an Admin account (SRS §6.8.1)."""
+
+    permission_classes = [AllowAny]
+    authentication_classes: list = []
+    throttle_scope = "password_reset_request"
+
+    @extend_schema(
+        summary="Request a password-reset OTP",
+        description=(
+            "For an Admin who has forgotten their portal password. The code goes to the mobile "
+            "number already on the account, never to one the caller supplies.\n\n"
+            "Always returns 200 with the same body, whether or not the username exists or has a "
+            "number on file — confirming either would let anyone enumerate office accounts. "
+            "Maits have no password and are never eligible. Throttled `password_reset_request`."
+        ),
+        request=PasswordResetRequestSerializer,
+        responses={200: dict},
+        examples=[OpenApiExample("Request", value={"username": "admin"})],
+    )
+    def post(self, request):
+        serializer = PasswordResetRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        username = serializer.validated_data["username"]
+
+        user = _resolve_reset_user(username)
+        if user is not None:
+            issue_otp(mobile_no=user.mobile_no, purpose=OTPLog.Purpose.PASSWORD_RESET)
+        else:
+            # Logged, not returned. The caller gets the same response either way.
+            logger.info("Password reset requested for an account that cannot reset here")
+
+        return Response(
+            {
+                "detail": "If that account exists and has a mobile number on file, an OTP has "
+                "been sent to it.",
+                "expires_in_seconds": settings.OTP_EXPIRY_SECONDS,
+            }
+        )
+
+
+@extend_schema(tags=["auth"])
+class PasswordResetVerifyView(APIView):
+    """Verify the reset OTP and set a new password (SRS §6.8.1)."""
+
+    permission_classes = [AllowAny]
+    authentication_classes: list = []
+    throttle_scope = "password_reset_verify"
+
+    @extend_schema(
+        summary="Verify a reset OTP and set a new password",
+        description=(
+            "Checks the OTP sent by `/auth/password/reset/request/` and, if it holds, sets the "
+            "new password. The same OTP rules apply — five-minute expiry, three attempts. A "
+            "wrong username, a wrong code and an expired code are deliberately indistinguishable "
+            "so neither the account nor the code can be probed. Throttled `password_reset_verify`."
+        ),
+        request=PasswordResetVerifySerializer,
+        responses={200: dict},
+    )
+    def post(self, request):
+        serializer = PasswordResetVerifySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        username = serializer.validated_data["username"]
+
+        user = _resolve_reset_user(username)
+        if user is None:
+            # No account to reset. Answered as a bad code rather than "no such user", so this
+            # endpoint cannot be used to tell a real username from an invented one.
+            raise OTPInvalid("That code is not valid. Request a new one.")
+
+        # Raises OTPInvalid / OTPExpired / OTPAttemptsExceeded on failure — the same problem
+        # types the login OTP raises, so the page can tell the user what to do next.
+        verify_otp(
+            mobile_no=user.mobile_no,
+            purpose=OTPLog.Purpose.PASSWORD_RESET,
+            code=serializer.validated_data["otp"],
+        )
+
+        user.set_password(serializer.validated_data["new_password"])
+        user.save(update_fields=["password", "updated_at"])
+
+        record_audit(
+            action=AuditLog.Action.UPDATE,
+            entity_type="user",
+            entity_id=user.id,
+            actor=user,
+            request=request,
+            meta={"event": "password_reset", "via": "otp"},
+        )
+        return Response({"detail": "Your password has been reset. You can now sign in."})
+
+
 @extend_schema(tags=["auth"])
 class LogoutView(APIView):
     """Blacklist the current refresh token (SRS §16)."""
@@ -344,3 +493,33 @@ class ServerTimeView(APIView):
     @extend_schema(summary="Server time", responses={200: dict})
     def get(self, request):
         return Response({"server_time": timezone.now().isoformat()})
+
+
+@extend_schema(tags=["auth"])
+class AppVersionView(APIView):
+    """
+    The mobile app version the server expects, and a bilingual nudge to update.
+
+    Checked at startup. The app compares its own version to ``min`` and ``latest`` and, when it
+    is behind, shows the ``message`` — in English and Hindi both — with a button to install the
+    new build from ``update_url``. Public and unauthenticated, because an app too old to sign in
+    still has to be able to learn that it is too old.
+    """
+
+    permission_classes = [AllowAny]
+    authentication_classes: list = []
+
+    @extend_schema(summary="Required mobile app version", responses={200: dict})
+    def get(self, request):
+        return Response(
+            {
+                "latest": settings.MOBILE_LATEST_VERSION,
+                "min": settings.MOBILE_MIN_VERSION,
+                "update_url": settings.MOBILE_UPDATE_URL,
+                # Both languages always, so the app shows the pair without a round trip for each.
+                "message": {
+                    "en": "A new version is available. Please install the new version.",
+                    "hi": "नया संस्करण उपलब्ध है। कृपया नया संस्करण इंस्टॉल करें।",
+                },
+            }
+        )

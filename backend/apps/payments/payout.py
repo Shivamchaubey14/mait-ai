@@ -39,10 +39,12 @@ from decimal import Decimal
 from django.db.models import Count, Q, Sum
 
 from apps.ai_events.models import AIEvent
+from apps.animals.models import BreedConfig
 from apps.core.timeframe import start_of_day
-from apps.inventory.models import Consumable, MaitInventoryLedger, ProductType
+from apps.inventory.models import Consumable, MaitInventoryLedger, ProductType, SemenBatch
 from apps.masterdata.models import MPP, Mait
 from apps.payments.models import MaitPayoutScheme, Payment
+from apps.payments.pricing import sex_sorted_member_rate
 
 #: The consumables this report recovers, in the order the office's own sheet lists them, and
 #: the catalogue code each one is. A code that is not in the catalogue simply contributes
@@ -58,10 +60,38 @@ CONSUMABLE_COLUMNS = [
     ("tagging", "EAR_TAG"),
 ]
 
-#: Every material column, straws first — the order the sheet reads left to right.
-MATERIAL_KEYS = ["semen"] + [key for key, _code in CONSUMABLE_COLUMNS]
+#: Every material column, straws first — the order the sheet reads left to right. Sexed-sorted
+#: straws sit beside ordinary ones as their own column: they are the same consumable to a Mait but
+#: cost the dairy a multiple of a conventional straw (₹500 against ₹35), and recovering them at the
+#: flat straw rate under-recovers the premium — the gap the office asked to close.
+MATERIAL_KEYS = ["semen", "sexed_semen"] + [key for key, _code in CONSUMABLE_COLUMNS]
 
 ZERO = Decimal("0")
+
+
+def _sexed_straw_ids(ref_ids) -> set[int]:
+    """
+    Which of these ``SemenBatch`` ids are sex-sorted straws.
+
+    A straw is sexed when a ``BreedConfig`` for its breed is flagged ``is_sex_sorted`` — the same
+    fact that prices a member's sexed insemination at the flat premium (``pricing.price_for``). So
+    the recovery and the member charge agree on what counts as sexed. Bred-code match is
+    case-folded, as everywhere this code is compared.
+    """
+    ref_ids = {rid for rid in ref_ids if rid is not None}
+    if not ref_ids:
+        return set()
+    sexed_codes = {
+        (code or "").strip().upper()
+        for code in BreedConfig.objects.filter(is_sex_sorted=True).values_list("code", flat=True)
+    }
+    if not sexed_codes:
+        return set()
+    return {
+        batch["id"]
+        for batch in SemenBatch.objects.filter(id__in=ref_ids).values("id", "breed")
+        if (batch["breed"] or "").strip().upper() in sexed_codes
+    }
 
 
 def month_bounds(year: int, month: int) -> tuple[date, date]:
@@ -80,6 +110,8 @@ class PayoutRow:
     mait_name: str
     vendor_code: str
     ai_performed: int = 0
+    #: Of ``ai_performed``, how many used a sex-sorted straw — paid at the scheme's sexed rate.
+    sexed_ai_performed: int = 0
 
     commission: Decimal = ZERO
     fixed_amount: Decimal = ZERO
@@ -88,6 +120,14 @@ class PayoutRow:
     quantities: dict = field(default_factory=dict)
     #: The rupee value of each of those, same keys.
     recoveries: dict = field(default_factory=dict)
+    #: Quantities the office credited by hand in the month — a manual adjustment, not an indent
+    #: (``add_mait_stock``). Keyed as `MATERIAL_KEYS`. Shown on the sheet labelled "added by
+    #: admin", and recovered in the deduction exactly as issued stock is: stock a Mait holds is
+    #: charged to them however it reached them.
+    admin_quantities: dict = field(default_factory=dict)
+    #: The rupee value of the hand-added quantities, same keys. Reaches the deduction the same way
+    #: `recoveries` does (tagging aside).
+    admin_recoveries: dict = field(default_factory=dict)
 
     bank_account_no: str = ""
     ifsc_code: str = ""
@@ -98,9 +138,19 @@ class PayoutRow:
         return self.commission + self.fixed_amount
 
     @property
+    def admin_recovery(self) -> Decimal:
+        """Everything the office added by hand, recovered — tagging aside, as for issued stock."""
+        return sum(
+            (value for key, value in self.admin_recoveries.items() if key != "tagging"), ZERO
+        )
+
+    @property
     def deduction(self) -> Decimal:
-        """Everything recovered except tagging, which the sheet subtracts a column later."""
-        return sum((value for key, value in self.recoveries.items() if key != "tagging"), ZERO)
+        """Everything recovered except tagging (which the sheet subtracts a column later) — the
+        stock issued against an indent *and* the stock the office added by hand. The office charges
+        a Mait for what they hold however it reached them."""
+        issued = sum((value for key, value in self.recoveries.items() if key != "tagging"), ZERO)
+        return issued + self.admin_recovery
 
     @property
     def after_deduction(self) -> Decimal:
@@ -170,6 +220,36 @@ def _ai_counts(first: date, last: date) -> dict[int, int]:
     return {row["mait_id"]: row["n"] for row in rows}
 
 
+def _sexed_ai_counts(first: date, last: date) -> dict[int, int]:
+    """
+    Of the completed inseminations in the window, how many per Mait used a sex-sorted straw.
+
+    Sexed is read the same way the recovery reads it — the straw's breed is flagged
+    ``is_sex_sorted`` on ``BreedConfig`` — so the ₹725 commission and the ₹500 member charge agree
+    on which inseminations were sexed.
+    """
+    sexed_codes = {
+        (code or "").strip().upper()
+        for code in BreedConfig.objects.filter(is_sex_sorted=True).values_list("code", flat=True)
+    }
+    if not sexed_codes:
+        return {}
+    rows = (
+        AIEvent.objects.filter(
+            status=AIEvent.Status.COMPLETED,
+            completed_at__gte=start_of_day(first),
+            completed_at__lt=start_of_day(last),
+        )
+        .values("mait_id", "semen_batch__breed")
+        .annotate(n=Count("id"))
+    )
+    counts: dict[int, int] = defaultdict(int)
+    for row in rows:
+        if (row["semen_batch__breed"] or "").strip().upper() in sexed_codes:
+            counts[row["mait_id"]] += row["n"]
+    return dict(counts)
+
+
 def _issued_quantities(first: date, last: date) -> dict[int, dict[str, int]]:
     """
     What each Mait was issued in the window, by report column.
@@ -189,7 +269,7 @@ def _issued_quantities(first: date, last: date) -> dict[int, dict[str, int]]:
     }
 
     quantities: dict[int, dict[str, int]] = defaultdict(lambda: defaultdict(int))
-    rows = (
+    rows = list(
         MaitInventoryLedger.objects.filter(
             txn_type__in=(
                 MaitInventoryLedger.TxnType.ISSUE,
@@ -201,9 +281,14 @@ def _issued_quantities(first: date, last: date) -> dict[int, dict[str, int]]:
         .values("inventory__mait_id", "inventory__product_type", "inventory__product_ref_id")
         .annotate(qty=Sum("qty"))
     )
+    sexed = _sexed_straw_ids(
+        row["inventory__product_ref_id"]
+        for row in rows
+        if row["inventory__product_type"] == ProductType.STRAW
+    )
     for row in rows:
         if row["inventory__product_type"] == ProductType.STRAW:
-            key = "semen"
+            key = "sexed_semen" if row["inventory__product_ref_id"] in sexed else "semen"
         else:
             key = consumable_key.get(row["inventory__product_ref_id"])
             if key is None:
@@ -213,6 +298,57 @@ def _issued_quantities(first: date, last: date) -> dict[int, dict[str, int]]:
     # A return is a negative movement, so the net is floored at zero — a Mait who handed back
     # more than they took this month is carrying stock from the last one, and a negative
     # recovery would pay them for returning it.
+    return {
+        mait_id: {key: max(0, qty) for key, qty in columns.items()}
+        for mait_id, columns in quantities.items()
+    }
+
+
+def _admin_added_quantities(first: date, last: date) -> dict[int, dict[str, int]]:
+    """
+    What each Mait was credited **by hand** in the window — the office's own adjustments, by
+    report column.
+
+    The same shape and keys as :func:`_issued_quantities`, and deliberately a separate query:
+    these are ``adjustment`` movements (``add_mait_stock`` / ``remove_mait_stock``), the stock
+    that never walked the indent path — an opening balance, a count the desk put right, straws
+    carried over by hand. The payout recovers indent issues only, so this is reported beside
+    the recovered columns and never folded into them.
+
+    A removal adjustment is a negative movement, so the net is floored at zero for the same
+    reason the issued figure is: a desk that corrected more off than it had put on this month
+    is unwinding an earlier one, not crediting the Mait a negative quantity.
+    """
+    codes = {code: key for key, code in CONSUMABLE_COLUMNS}
+    consumable_key = {
+        row["id"]: codes[row["code"]]
+        for row in Consumable.objects.filter(code__in=list(codes)).values("id", "code")
+    }
+
+    quantities: dict[int, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    rows = list(
+        MaitInventoryLedger.objects.filter(
+            txn_type=MaitInventoryLedger.TxnType.ADJUSTMENT,
+            created_at__gte=start_of_day(first),
+            created_at__lt=start_of_day(last),
+        )
+        .values("inventory__mait_id", "inventory__product_type", "inventory__product_ref_id")
+        .annotate(qty=Sum("qty"))
+    )
+    sexed = _sexed_straw_ids(
+        row["inventory__product_ref_id"]
+        for row in rows
+        if row["inventory__product_type"] == ProductType.STRAW
+    )
+    for row in rows:
+        if row["inventory__product_type"] == ProductType.STRAW:
+            key = "sexed_semen" if row["inventory__product_ref_id"] in sexed else "semen"
+        else:
+            key = consumable_key.get(row["inventory__product_ref_id"])
+            if key is None:
+                continue
+        quantities[row["inventory__mait_id"]][key] += row["qty"] or 0
+
     return {
         mait_id: {key: max(0, qty) for key, qty in columns.items()}
         for mait_id, columns in quantities.items()
@@ -234,22 +370,26 @@ def material_rates() -> dict[str, Decimal]:
         ).values("code", "rate")
     }
     rates = {"semen": MaitPayoutScheme.current().straw_rate or ZERO}
+    # A sexed-sorted straw is recovered at the sexed premium — the same rate the member is charged
+    # for a sexed insemination (``pricing.sex_sorted_member_rate``, ₹500 by default). One figure for
+    # "what a sexed straw is worth", so the recovery and the member charge never drift apart.
+    rates["sexed_semen"] = sex_sorted_member_rate() or ZERO
     for key, code in CONSUMABLE_COLUMNS:
         rates[key] = catalogue.get(code) or ZERO
     return rates
 
 
-def _roster(ai_counts: dict, issued: dict) -> dict[int, Mait]:
+def _roster(ai_counts: dict, issued: dict, admin_added: dict | None = None) -> dict[int, Mait]:
     """
     Which Maits the report has a row for.
 
-    Everybody who worked or was issued anything in the month, plus every activated Mait — the
-    ones holding a login, which is what makes somebody a working technician rather than one of
-    the several thousand Sahayaks the SAP master carries. That last group is why the sheet has
-    rows reading zero all the way across: a Mait who did nothing in March is a fact the office
-    needs on the page, not an absence it has to notice.
+    Everybody who worked, was issued anything, or was credited stock by hand in the month, plus
+    every activated Mait — the ones holding a login, which is what makes somebody a working
+    technician rather than one of the several thousand Sahayaks the SAP master carries. That
+    last group is why the sheet has rows reading zero all the way across: a Mait who did nothing
+    in March is a fact the office needs on the page, not an absence it has to notice.
     """
-    active = set(ai_counts) | set(issued)
+    active = set(ai_counts) | set(issued) | set(admin_added or {})
     return {
         mait.id: mait
         for mait in Mait.objects.filter(
@@ -268,14 +408,18 @@ def build_payout(year: int, month: int) -> dict:
     rates = material_rates()
 
     ai_counts = _ai_counts(first, last)
+    sexed_counts = _sexed_ai_counts(first, last)
     issued = _issued_quantities(first, last)
+    admin_added = _admin_added_quantities(first, last)
     mcc = _mcc_by_mait()
-    roster = _roster(ai_counts, issued)
+    roster = _roster(ai_counts, issued, admin_added)
 
     rows: list[PayoutRow] = []
     for mait in roster.values():
         count = ai_counts.get(mait.id, 0)
+        sexed_count = min(sexed_counts.get(mait.id, 0), count)
         given = issued.get(mait.id, {})
+        added = admin_added.get(mait.id, {})
         quantities = {key: given.get(key, 0) for key in MATERIAL_KEYS}
         # "At least this many", so a Mait sitting exactly on the threshold earns it. A
         # threshold of zero means the dairy is not running a retainer at all, which is not the
@@ -288,10 +432,18 @@ def build_payout(year: int, month: int) -> dict:
                 mait_name=mait.name,
                 vendor_code=mait.sahayak_vendor_code,
                 ai_performed=count,
-                commission=(scheme.commission_per_ai or ZERO) * count,
+                sexed_ai_performed=sexed_count,
+                # A sexed insemination is paid at its own rate (₹725 by default) instead of the
+                # conventional commission, never both.
+                commission=(scheme.commission_per_ai or ZERO) * (count - sexed_count)
+                + (scheme.sex_sorted_commission_per_ai or ZERO) * sexed_count,
                 fixed_amount=scheme.monthly_fixed_amount if earned_fixed else ZERO,
                 quantities=quantities,
                 recoveries={key: rates[key] * quantity for key, quantity in quantities.items()},
+                admin_quantities={key: added.get(key, 0) for key in MATERIAL_KEYS},
+                admin_recoveries={
+                    key: rates[key] * added.get(key, 0) for key in MATERIAL_KEYS
+                },
                 bank_account_no=mait.bank_account_no or "",
                 ifsc_code=mait.ifsc_code or "",
                 pan_no=mait.pan_no or "",
@@ -320,11 +472,15 @@ def totals_for(rows: list[PayoutRow]) -> dict:
     return {
         "maits": len(rows),
         "ai_performed": sum(row.ai_performed for row in rows),
+        "sexed_ai_performed": sum(row.sexed_ai_performed for row in rows),
         "commission": sum((row.commission for row in rows), ZERO),
         "fixed_amount": sum((row.fixed_amount for row in rows), ZERO),
         "gross": sum((row.gross for row in rows), ZERO),
         "quantities": {
             key: sum(row.quantities.get(key, 0) for row in rows) for key in MATERIAL_KEYS
+        },
+        "admin_quantities": {
+            key: sum(row.admin_quantities.get(key, 0) for row in rows) for key in MATERIAL_KEYS
         },
         "recoveries": {
             key: sum((row.recoveries.get(key, ZERO) for row in rows), ZERO) for key in MATERIAL_KEYS

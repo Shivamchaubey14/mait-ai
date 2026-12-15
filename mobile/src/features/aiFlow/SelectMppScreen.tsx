@@ -10,7 +10,8 @@
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import AppText from '@/components/AppText';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useTranslation } from 'react-i18next';
 
@@ -30,9 +31,19 @@ import {
 interface Props {
   onSelect: (mpp: MPP) => void;
   onBack?: () => void;
+  /**
+   * Jump straight past a single village. Only when arriving *forward* — coming back to this
+   * step it must stay, or back from the member list bounces straight forward again and the
+   * Mait is stuck there with only Home as a way out.
+   */
+  autoSkip?: boolean;
 }
 
-export default function SelectMppScreen({ onSelect, onBack }: Props): React.JSX.Element {
+export default function SelectMppScreen({
+  onSelect,
+  onBack,
+  autoSkip = true,
+}: Props): React.JSX.Element {
   const { t } = useTranslation();
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<string | null>(null);
@@ -54,10 +65,10 @@ export default function SelectMppScreen({ onSelect, onBack }: Props): React.JSX.
 
   // Skip the picker when there is nothing to pick between.
   useEffect(() => {
-    if (!search && data && data.count === 1 && results[0]) {
+    if (autoSkip && !search && data && data.count === 1 && results[0]) {
       onSelect(results[0]);
     }
-  }, [data, onSelect, results, search]);
+  }, [autoSkip, data, onSelect, results, search]);
 
   const chosen = results.find(mpp => mpp.mpp_code === selected) ?? null;
 
@@ -69,7 +80,7 @@ export default function SelectMppScreen({ onSelect, onBack }: Props): React.JSX.
 
   return (
     <FlowScreen
-      step={1}
+      step={2}
       title={t('aiFlow.whichMpp')}
       subtitle={t('aiFlow.whichMppSubtitle')}
       onBack={onBack}
@@ -94,9 +105,9 @@ export default function SelectMppScreen({ onSelect, onBack }: Props): React.JSX.
         chosen ? (
           <View style={styles.chosen} testID="mpp-chosen">
             <Ionicons name="checkmark-circle" size={18} color={colors.primaryDark} />
-            <Text style={styles.chosenLabel} numberOfLines={1}>
+            <AppText style={styles.chosenLabel} numberOfLines={1}>
               {t('aiFlow.mppChosen', { name: chosen.mpp_name })}
-            </Text>
+            </AppText>
           </View>
         ) : undefined
       }
@@ -133,9 +144,20 @@ export default function SelectMppScreen({ onSelect, onBack }: Props): React.JSX.
           // later. Square, not round: a village is a place, and the circles in this flow are
           // people.
           swatchLabel={initials(mpp.mpp_name)}
-          tone="neutral"
+          tone="info"
           size="roomy"
-          pill={mpp.mpp_code === lastUsed ? t('aiFlow.lastUsed') : undefined}
+          // A point the SAP master has marked retired is shown and still recordable — the master
+          // lags the ground, and a Mait who still visits it must be able to serve it — but it is
+          // tagged so the Mait knows the sheet calls it closed. That takes the pill ahead of the
+          // "last used" note, since which point was used last matters less than one being retired.
+          pill={
+            mpp.is_active === false
+              ? t('aiFlow.mppRetired')
+              : mpp.mpp_code === lastUsed
+                ? t('aiFlow.lastUsed')
+                : undefined
+          }
+          pillTone={mpp.is_active === false ? 'muted' : 'primary'}
           selected={selected === mpp.mpp_code}
           // A tick on the chosen row and nothing on the others, as on every other choice in
           // the flow. An empty ring on each unchosen row is four controls asking to be read.

@@ -91,6 +91,27 @@ class TestMaitScoping:
         assert codes == [mpp.mpp_code]
         assert "MPP999999" not in codes
 
+    def test_mait_sees_a_retired_mpp_marked_not_hidden(self, api_client, mait_user, mait, mpp):
+        """
+        A collection point the SAP master has retired (``is_active=False``) is still shown to the
+        Mait, carrying its ``is_active`` flag so the app can mark it — it is not dropped. In a
+        young deployment the master lags the ground, and a Mait who still visits a point the sheet
+        calls retired must be able to find and serve it.
+        """
+        from apps.masterdata.models import MPP
+
+        MPP.objects.create(
+            mpp_code="MPP777777", mpp_name="Retired", mait=mait, is_active=False
+        )
+
+        response = auth(api_client, mait_user).get(f"{BASE}/mpp/")
+        rows = {row["mpp_code"]: row for row in response.json()["results"]}
+
+        assert response.status_code == 200
+        assert "MPP777777" in rows, "a retired MPP is shown, not hidden"
+        assert rows["MPP777777"]["is_active"] is False
+        assert rows[mpp.mpp_code]["is_active"] is True
+
     def test_mait_cannot_see_another_maits_members(self, api_client, mait_user, member):
         from apps.masterdata.models import MPP, Mait
 
@@ -175,6 +196,248 @@ class TestOTPReachability:
     def test_flags_a_member_with_a_mobile(self, api_client, admin_user, member):
         body = auth(api_client, admin_user).get(f"{BASE}/members/{member.member_code}/").json()
         assert body["can_receive_otp"] is True
+
+
+class TestMemberProcurement:
+    """
+    The member list and detail carry the same procurement block the AI-events row and Super OTP
+    panel read, so the mobile picker can draw the identical poured-vs-bar line (`procurement.py`).
+    """
+
+    def _poured(self, member, amount, qty="1.00"):
+        # qty is small (1 L) so the share EMI (₹1.60/L, taken before the AI) is a clean, minor
+        # deduction and these tests stay about the amount-vs-bar gate, not the share arithmetic.
+        from datetime import date
+
+        from apps.masterdata.models import MemberProcurement
+
+        return MemberProcurement.objects.create(
+            member=member,
+            from_date=date(2026, 10, 1),
+            to_date=date(2026, 10, 15),
+            qty=qty,
+            amount=amount,
+        )
+
+    def _price_the_bar(self):
+        from apps.animals.models import AnimalType, BreedConfig
+
+        BreedConfig.objects.create(animal_type=AnimalType.COW, code="GIR", name="Gir", rate=100)
+
+    def test_a_member_below_the_bar_carries_the_figures(self, api_client, admin_user, member):
+        self._price_the_bar()
+        self._poured(member, amount="40.00")
+
+        body = auth(api_client, admin_user).get(f"{BASE}/members/").json()
+        proc = next(r for r in body["results"] if r["member_code"] == member.member_code)[
+            "procurement"
+        ]
+
+        assert proc["gated"] is True
+        assert proc["eligible"] is False
+        assert proc["amount"] == "38.40"  # ₹40 poured − ₹1.60 share (1 L); still under the ₹100 bar
+        assert proc["threshold"] == "100.00"
+        assert proc["period"]["qty"] == "1.00"
+
+    def test_a_mait_is_sent_the_verdict_but_never_the_figures(
+        self, api_client, mait_user, member
+    ):
+        """A Mait's handset gets the eligibility verdict and nothing else.
+
+        The milk behind it — poured, bar, period, history — is the dairy's private record, so it
+        is not sent from the server at all (not merely hidden in the app). The office still reads
+        the full block on the portal (every other test in this class, which auths as an admin).
+        """
+        self._price_the_bar()
+        self._poured(member, amount="40.00")
+
+        client = auth(api_client, mait_user)
+        row = next(
+            r
+            for r in client.get(f"{BASE}/members/").json()["results"]
+            if r["member_code"] == member.member_code
+        )
+        assert row["procurement"] == {"eligible": False, "gated": True}
+        # The boolean the picker's pill reads is still there.
+        assert row["procurement_eligible"] is False
+
+        detail = client.get(f"{BASE}/members/{member.member_code}/").json()
+        assert detail["procurement"] == {"eligible": False, "gated": True}
+        # Her pouring history is withheld from the handset too.
+        assert detail["procurement_history"] == []
+
+    def test_sums_partial_windows_in_one_cycle(self, api_client, admin_user, member):
+        """
+        A month uploaded in pieces counts together (SRS §6 procurement cycles).
+
+        ₹40 (1st–2nd) + ₹70 (3rd–10th) = ₹110 clears the ₹100 bar, though the latest window
+        alone (₹70) does not — which is the whole point: eligibility reads the cycle, not a
+        fragment of it.
+        """
+        from datetime import date
+
+        from apps.masterdata.models import MemberProcurement
+
+        self._price_the_bar()
+        MemberProcurement.objects.create(
+            member=member, from_date=date(2026, 10, 1), to_date=date(2026, 10, 2),
+            qty="1.00", amount="40.00",
+        )
+        MemberProcurement.objects.create(
+            member=member, from_date=date(2026, 10, 3), to_date=date(2026, 10, 10),
+            qty="1.00", amount="70.00",
+        )
+
+        body = auth(api_client, admin_user).get(f"{BASE}/members/{member.member_code}/").json()
+        proc = body["procurement"]
+
+        assert proc["eligible"] is True
+        # ₹40 + ₹70 = ₹110, minus ₹3.20 share (2 L) = ₹106.80 — still clears the ₹100 bar, though
+        # the latest window alone (₹70) does not: proof the cycle was summed, not read off one.
+        assert proc["amount"] == "106.80"
+        assert proc["period"]["amount"] == "70.00"
+
+    def test_a_different_month_is_a_different_cycle(self, api_client, admin_user, member):
+        """September's pour does not prop up October: only the latest window's month is summed."""
+        from datetime import date
+
+        from apps.masterdata.models import MemberProcurement
+
+        self._price_the_bar()
+        MemberProcurement.objects.create(
+            member=member, from_date=date(2026, 9, 1), to_date=date(2026, 9, 30),
+            qty="200.00", amount="500.00",
+        )
+        MemberProcurement.objects.create(
+            member=member, from_date=date(2026, 10, 1), to_date=date(2026, 10, 10),
+            qty="1.00", amount="40.00",
+        )
+
+        body = auth(api_client, admin_user).get(f"{BASE}/members/{member.member_code}/").json()
+        proc = body["procurement"]
+
+        assert proc["amount"] == "38.40"  # Oct's ₹40 − ₹1.60 share; September does not prop it up
+        assert proc["eligible"] is False
+
+    def test_a_gated_member_with_no_milk_still_names_the_bar(self, api_client, admin_user, member):
+        """She has no period, so eligibility is false and there is no `period` — but the bar is
+        still on the block, which is what lets the picker say "no milk on record · bar ₹100"."""
+        self._price_the_bar()
+        self._poured(Member.objects.create(member_code="MEM000042", mpp=member.mpp), "250.00")
+
+        body = auth(api_client, admin_user).get(f"{BASE}/members/{member.member_code}/").json()
+        proc = body["procurement"]
+
+        assert proc["gated"] is True
+        assert proc["eligible"] is False
+        assert proc["amount"] is None
+        assert proc["threshold"] == "100.00"
+        assert "period" not in proc
+
+    def test_the_gate_stays_shut_until_procurement_is_uploaded(
+        self, api_client, admin_user, member
+    ):
+        """No procurement anywhere: the gate is off, so everyone is eligible and the picker shows
+        nothing new."""
+        self._price_the_bar()
+
+        body = auth(api_client, admin_user).get(f"{BASE}/members/{member.member_code}/").json()
+        proc = body["procurement"]
+
+        assert proc["gated"] is False
+        assert proc["eligible"] is True
+
+    def test_detail_carries_her_procurement_history_newest_first(
+        self, api_client, admin_user, member
+    ):
+        """The member page reads her pouring cycle by cycle: a settled Oct cycle (final payment,
+        net paid) and an open Nov one still accruing."""
+        from datetime import date
+
+        from apps.masterdata.models import MemberProcurement
+
+        MemberProcurement.objects.create(
+            member=member, from_date=date(2026, 10, 21), to_date=date(2026, 10, 31),
+            qty="90.00", amount="200.00", net_value="100.00", is_final=True,
+        )
+        MemberProcurement.objects.create(
+            member=member, from_date=date(2026, 11, 1), to_date=date(2026, 11, 10),
+            qty="50.00", amount="120.00", is_final=False,
+        )
+
+        body = auth(api_client, admin_user).get(f"{BASE}/members/{member.member_code}/").json()
+        history = body["procurement_history"]
+
+        assert [row["to_date"] for row in history] == ["2026-11-10", "2026-10-31"]
+        open_cycle, settled = history[0], history[1]
+        assert open_cycle["is_final"] is False
+        assert open_cycle["amount"] == "120.00"
+        # The settled cycle carries the paid-out figure, so the page can show the ₹100 recovery.
+        assert settled["is_final"] is True
+        assert settled["amount"] == "200.00"
+        assert settled["net_value"] == "100.00"
+
+
+class TestProcurementCyclesEndpoint:
+    """`/members/<code>/procurement/` groups the raw overlapping windows into clean decadal
+    cycles (1st–10th, 11th–20th, 21st–end), de-duplicated, newest first."""
+
+    def test_overlapping_windows_group_into_decadal_cycles(self, api_client, admin_user, member):
+        from datetime import date
+
+        from apps.masterdata.models import MemberProcurement
+
+        # Cycle 1 (1–10) arrived as cumulative snapshots 1–5 then 1–10; the running cycle 2 as
+        # 11–13; and a settled cycle 3 from October with its final payment.
+        MemberProcurement.objects.create(
+            member=member, from_date=date(2026, 11, 1), to_date=date(2026, 11, 10),
+            qty="100.00", amount="1000.00",
+        )
+        MemberProcurement.objects.create(
+            member=member, from_date=date(2026, 11, 1), to_date=date(2026, 11, 5),
+            qty="40.00", amount="400.00",
+        )
+        MemberProcurement.objects.create(
+            member=member, from_date=date(2026, 11, 11), to_date=date(2026, 11, 13),
+            qty="30.00", amount="300.00",
+        )
+        MemberProcurement.objects.create(
+            member=member, from_date=date(2026, 10, 21), to_date=date(2026, 10, 31),
+            qty="90.00", amount="900.00", net_value="500.00", is_final=True,
+        )
+
+        body = auth(api_client, admin_user).get(
+            f"{BASE}/members/{member.member_code}/procurement/"
+        ).json()
+        cycles = body["cycles"]
+
+        # Three cycles, newest first, not five raw windows.
+        assert [(c["from_date"], c["to_date"]) for c in cycles] == [
+            ("2026-11-11", "2026-11-20"),
+            ("2026-11-01", "2026-11-10"),
+            ("2026-10-21", "2026-10-31"),
+        ]
+        current, cycle1, settled = cycles
+        assert current["is_current"] is True
+        assert current["status"] == "open"
+        assert current["amount"] == "300.00"  # just cycle 2, not the month
+        assert current["share"] == "48.00"  # 30 L × ₹1.60
+        assert current["available"] == "252.00"  # 300 − 48 share, no AI drawn
+        # Cycle 1's cumulative snapshots collapse to the widest, not summed.
+        assert cycle1["amount"] == "1000.00"
+        assert cycle1["status"] == "open"
+        # The settled cycle reports what was paid and what was recovered.
+        assert settled["status"] == "settled"
+        assert settled["net_value"] == "500.00"
+        assert settled["deduction"] == "400.00"
+        assert settled["available"] is None
+
+    def test_a_member_with_no_procurement_has_no_cycles(self, api_client, admin_user, member):
+        body = auth(api_client, admin_user).get(
+            f"{BASE}/members/{member.member_code}/procurement/"
+        ).json()
+        assert body["cycles"] == []
+        assert body["member_code"] == member.member_code
 
 
 class TestSearchAndFilter:

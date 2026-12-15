@@ -236,7 +236,9 @@
     // while they type into the row behind the panel.
     $('#fact-qty').text(ui.number(indent.qty_requested));
     $('#fact-unit').text(isStraw ? 'straws' : 'units');
-    $('#fact-item').text(indent.breed || indent.item);
+    // A straw indent names a breed by code; show its name. A consumable/equipment indent has
+    // no breed and carries the product name in `item`.
+    $('#fact-item').text(indent.breed ? MaitAI.api.breedName(indent.breed) : indent.item);
     $('#fact-kind').text(
       (isStraw ? 'Semen straws' : 'Consumable or equipment') +
         ' · ' +
@@ -431,6 +433,8 @@
       $('#filter-status').val(status);
     }
 
+    // Warm the breed-name cache so a straw indent's breed reads as a name, not a code.
+    MaitAI.api.loadBreedNames();
     load();
 
     let debounce = null;

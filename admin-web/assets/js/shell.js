@@ -24,6 +24,14 @@ window.MaitAI = window.MaitAI || {};
     dashboard: 'M3 3h7v7H3zM14 3h7v4h-7zM14 11h7v10h-7zM3 14h7v7H3z',
     uploads: 'M12 16V4m0 0L7 9m5-5 5 5M4 20h16',
     'ai-events': 'M8 3h8v4H8zM5 7h14v14H5zM9 12h6M9 16h4',
+    /* A photo under a magnifier: the proof-photo evidence being inspected. Not the AI-events
+       form-card above it and not the Audit log's shield — this is the one screen about looking
+       hard at a picture to decide whether to trust it. */
+    verification: 'M4 5h11v9H4zM4 11l3-3 2.5 2.5L13 7M8 8h.01M15.5 15a3 3 0 1 0 .01 0M21 21l-3-3',
+    /* A bell: these are the calls the CRM desk raises for a Mait — a notification waiting to
+       be acted on, not a record of an insemination, so it reads apart from the AI-events book
+       above it. */
+    'ai-service-requests': 'M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.5 21a2 2 0 0 0 3 0',
     maits: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M5 21a7 7 0 0 1 14 0',
     mpps: 'M4 21V9l8-5 8 5v12M9 21v-6h6v6',
     assignments: 'M12 21s7-5.3 7-11a7 7 0 1 0-14 0c0 5.7 7 11 7 11M12 10h.01',
@@ -52,6 +60,10 @@ window.MaitAI = window.MaitAI || {};
     pregnancy: 'M4 5h16v16H4zM4 9h16M8 3v4M16 3v4M9.5 14.5l2 2 3.5-4',
     exceptions: 'M12 3 2 20h20zM12 9v5M12 17.5v.5',
     reports: 'M6 3h9l5 5v13H6zM14 3v6h6M9 14h7M9 18h7',
+    /* A spreadsheet grid. The SUGAM export is a fixed-column workbook the dairy's own system
+       reads back, so its glyph is a table of cells rather than Reports' sheet of paper — the
+       two sit together in the sidebar and must not read as the same thing. */
+    sugam: 'M4 4h16v16H4zM4 10h16M4 16h16M10 4v16M15 4v16',
     /* A banknote with a rupee on it. Reports is a document glyph and this is not another
        document: it is the one screen in the portal where the output is money leaving the
        dairy, and it has to be impossible to confuse with the export beside it. */
@@ -61,6 +73,10 @@ window.MaitAI = window.MaitAI || {};
        sidebar that is about getting into an account rather than about what is in one. */
     'super-otp':
       'M15 3a6 6 0 1 1-5.6 8.2L3 17.6V21h3.4l.8-.8V18h2.2l.8-.8v-2.2h2.2l1-1A6 6 0 0 1 15 3zM16.5 7.5h.01',
+    /* A message passing down a line of stations to a phone. Not the key above it: this is not
+       a way in, it is the road a code travels and where on it the code was lost. */
+    'otp-pipeline':
+      'M3 12h4M10 12h4M17 12h4M5 12a2 2 0 1 0 0 .01M12 12a2 2 0 1 0 0 .01M19 12a2 2 0 1 0 0 .01M8 6h8l-2-2M16 18H8l2 2',
     /* A map divided into areas. Not the MPP pin and not the Assignment pin — both of those
        say "a place", and a zone is the line drawn around several of them. */
     zones: 'M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15',
@@ -68,6 +84,22 @@ window.MaitAI = window.MaitAI || {};
        that shape, and this is not another thing to read: it is the record that says what
        everybody did, including who opened a farmer's identity card. */
     logs: 'M12 3l8 4v5c0 5-3.4 8.3-8 9.5-4.6-1.2-8-4.5-8-9.5V7zM9 12l2 2 4-4',
+
+    /* A database cylinder with a download arrow dropping from it: a whole-system copy taken off
+       the server and kept. It is the one sidebar section that is a thing to *do* rather than a
+       place to read, so the glyph carries the arrow the reading sections do not. */
+    backup:
+      'M20 7c0 1.4-3.6 2.5-8 2.5S4 8.4 4 7s3.6-2.5 8-2.5S20 5.6 20 7M4 7v5c0 1.3 3.2 2.3 7.3 2.5M20 7v3.5M12 14v7M12 21l-3-3M12 21l3-3',
+
+    /* A balance/scales: the SUGAM Compiler weighs each member's demand against the milk money
+       the dairy can deduct. Distinct from the SUGAM export's grid and Reports' sheet. */
+    'sugam-compile': 'M12 3v18M6 21h12M7 7h10M7 7l-3.5 6a3 3 0 0 0 7 0zM17 7l-3.5 6a3 3 0 0 0 7 0z',
+    /* An invoice/receipt with lines and a torn foot: the SAP Sale Generator turns the demand
+       into the sales-order files SAP reads back. Not Reports' plain sheet, not Indents' doc. */
+    'sap-sale': 'M6 3h12v18l-2.5-1.5L13 21l-2.5-1.5L8 21l-2.5-1.5L6 21zM9 7h6M9 11h6M9 15h4',
+    /* Two columns joined by links: the mapping that ties each demand product to its SAP
+       material code. Distinct from the invoice beside it and the SUGAM grid. */
+    'sap-mappings': 'M4 6h5v4H4zM15 6h5v4h-5zM4 14h5v4H4zM15 14h5v4h-5zM9 8h6M9 16h6M17 10v4',
 
     /* Not sidebar sections: the filter bar's magnifier and the four notice tones. */
     search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14M20 20l-4.3-4.3',
@@ -88,7 +120,35 @@ window.MaitAI = window.MaitAI || {};
   const SECTIONS = [
     { key: 'dashboard', label: 'Dashboard', href: 'index.html' },
     { key: 'uploads', label: 'SAP upload', href: 'uploads.html' },
+    // Values a SUGAM demand against the rate master and each member's milk money, flags who is
+    // over budget and recommends what to drop. Rides the SAP-upload grant (same `uploads`
+    // section the compile endpoint gates on) rather than needing a portal section of its own.
+    {
+      key: 'sugam-compile',
+      label: 'SUGAM Compiler',
+      href: 'sugam-compile.html',
+      section: 'uploads',
+    },
+    // Turns the SUGAM demand + member master into the SAP sales-order upload files (Cattle Feed
+    // / Ghee / AI), the way the shwetdhara project does. Rides the SAP-upload grant.
+    { key: 'sap-sale', label: 'SAP Sale Generator', href: 'sap-sale.html', section: 'uploads' },
+    // The product -> SAP material mappings the generator reads. Lives beside it, same grant.
+    { key: 'sap-mappings', label: 'SAP Mappings', href: 'sap-mappings.html', section: 'uploads' },
     { key: 'ai-events', label: 'AI events', href: 'ai-events.html' },
+    // The CRM desk's AI service requests. Read through the AI-events grant rather than a portal
+    // section of its own (the same ride SUGAM takes on Reports), so an admin who can see
+    // inseminations can see the calls that ask for them — no new section to provision.
+    {
+      key: 'ai-service-requests',
+      label: 'AI service requests',
+      href: 'ai-service-requests.html',
+      section: 'ai-events',
+    },
+    // Directly under AI events: the fraud-monitoring desk that reviews the proof photos those
+    // events carry — duplicates, suspicious captures, GPS anomalies — and records a verdict. Its
+    // own `verification` grant, not a ride on the AI-events section: reading inseminations and
+    // judging a Mait's evidence are different jobs, and the verdict can feed a pay decision.
+    { key: 'verification', label: 'AI verification', href: 'verification.html' },
     { key: 'maits', label: 'Maits', href: 'maits.html' },
     { key: 'mpps', label: 'MPPs', href: 'mpps.html' },
     { key: 'assignments', label: 'Assignment', href: 'assignments.html' },
@@ -111,6 +171,11 @@ window.MaitAI = window.MaitAI || {};
     { key: 'pregnancy', label: 'Pregnancy', href: 'pregnancy.html' },
     { key: 'exceptions', label: 'Exceptions', href: 'exceptions.html', badge: true },
     { key: 'reports', label: 'Reports', href: 'reports.html' },
+    // Directly under Reports, and gated by the same section: it is another `/reports/` export,
+    // the dairy's SUGAM demand workbook, so an account that may pull the AI-event report may
+    // pull this one. `section` points the sidebar's permission check at Reports rather than at a
+    // `sugam` grant that does not exist — the page is new, the right to reach it is not.
+    { key: 'sugam', label: 'Download SUGAM Format', href: 'sugam.html', section: 'reports' },
     // Directly under Reports, because it is one: the month's payout, previewed and taken
     // away as the workbook the office already reads. Its own section rather than a corner
     // of that one, because the file leaves the building with bank account numbers on it
@@ -121,6 +186,9 @@ window.MaitAI = window.MaitAI || {};
     // Directly under Users & roles: a code that signs somebody in without their SMS is
     // account administration, and it sits with the desk that already does that.
     { key: 'super-otp', label: 'Super OTP', href: 'super-otp.html' },
+    // Directly under Super OTP, because it is the evidence that desk decides on: whether the
+    // code ever reached the phone, and so whether the office was right to be asked for one.
+    { key: 'otp-pipeline', label: 'OTP pipeline', href: 'otp-pipeline.html' },
     // Directly under Users & roles, because it is the other half of the same job. That screen
     // says which pages an account opens; this one says how much of the network it sees
     // through them — and an account that can edit zones can widen its own view.
@@ -129,6 +197,12 @@ window.MaitAI = window.MaitAI || {};
     // Aadhaar card and who took a workbook of bank details away, and the desk that
     // administers accounts is the one that answers for it.
     { key: 'logs', label: 'Audit log', href: 'logs.html' },
+    // Directly under the Audit log, and the foot of the sidebar: taking a cold copy of the whole
+    // database is the one entry here that is an action rather than a screen to read, and the
+    // trail above it is where that action is recorded. `superAdminOnly` keeps it out of every
+    // other account's sidebar — it is not a portal section an admin can be granted, it is the
+    // keys to the building, and the endpoint behind it refuses anyone else regardless.
+    { key: 'backup', label: 'Backup', href: 'backup.html', superAdminOnly: true },
   ];
 
   /* `className` is optional — a notice's glyph is sized by its container, not by a class. */
@@ -166,17 +240,47 @@ window.MaitAI = window.MaitAI || {};
 
   function visibleSections() {
     const keys = assigned();
-    if (!keys) {
-      return SECTIONS;
-    }
     return SECTIONS.filter(function (section) {
-      return keys.indexOf(section.key) >= 0;
+      // A Super-Admin-only entry (the backup) is never in `portal_sections` — it is not a
+      // grantable section — so it would be filtered straight out below. It is decided by role
+      // on its own, and shown to no one else even while the profile is still loading.
+      if (section.superAdminOnly) {
+        return isSuperAdmin();
+      }
+      // `null` means the profile has not loaded yet: draw the whole menu and correct it when it
+      // arrives, the same bet renderSidebar documents. A `section` override lets a page ride an
+      // existing grant (SUGAM under Reports) rather than need a portal section of its own.
+      return !keys || keys.indexOf(section.section || section.key) >= 0;
     });
   }
 
   function isAssigned(key) {
+    const section = SECTIONS.filter(function (s) {
+      return s.key === key;
+    })[0];
+    // The backup page is reached by role, not by an assigned section — checking it against
+    // `portal_sections` would refuse the Super Admin it is drawn for.
+    if (section && section.superAdminOnly) {
+      return isSuperAdmin();
+    }
     const keys = assigned();
-    return !keys || !key || keys.indexOf(key) >= 0;
+    // Honour a `section` override (SUGAM is reached through the Reports grant), falling back to
+    // the page's own key for every ordinary section.
+    const grant = (section && section.section) || key;
+    return !keys || !key || keys.indexOf(grant) >= 0;
+  }
+
+  /**
+   * Whether this account is a Super Admin.
+   *
+   * The Backup section is drawn for them alone, because taking a cold copy of the whole database
+   * is not a portal *section* an admin can be given — it is the keys to the building, and the
+   * endpoint behind the page refuses anyone else regardless. Hiding it here is the courtesy;
+   * the server is the control.
+   */
+  function isSuperAdmin() {
+    const stored = MaitAI.api.profile.get();
+    return !!(stored && stored.role === 'super_admin');
   }
 
   function renderSidebar(active) {
@@ -380,6 +484,9 @@ window.MaitAI = window.MaitAI || {};
     /** Which sections this account may open — the access editor reads it. */
     assigned: assigned,
 
+    /** Whether the signed-in account is a Super Admin — the Backup page gates its action on it. */
+    isSuperAdmin: isSuperAdmin,
+
     /**
      * Where this account should land after signing in.
      *
@@ -405,6 +512,15 @@ window.MaitAI = window.MaitAI || {};
      * Every screen already calls this before it loads anything, which is why the section
      * check lives here rather than in `mount` — a screen that has been refused must not go
      * on to fire the requests it was written to fire.
+     *
+     * The access list it checks is the profile cached at sign-in, and access is assigned while
+     * people are logged in — that is the whole point of assigning it. So a refusal is verified
+     * against the server before it stands: an operator an administrator has just given a section
+     * (a zonal manager handed Stores, say) would otherwise be locked out of it until they signed
+     * out and back in, because this returns before `mount` — the only other thing that refreshes
+     * the profile — ever runs. If the fresh profile grants the page, it is loaded for real; only
+     * a refusal the server confirms is left standing. Nothing is risked by checking, because the
+     * endpoints behind the page refuse anything the account truly may not reach.
      */
     requireSession: function () {
       if (!MaitAI.api.tokens.get().access) {
@@ -412,11 +528,20 @@ window.MaitAI = window.MaitAI || {};
         return false;
       }
       const active = $('.shell').data('page');
-      if (!isAssigned(active)) {
-        refuse(active);
-        return false;
+      if (isAssigned(active)) {
+        return true;
       }
-      return true;
+      refuse(active);
+      MaitAI.api.me().done(function () {
+        if (isAssigned(active)) {
+          // Access confirmed since sign-in — load the page as if it had been allowed all along.
+          window.location.reload();
+        } else {
+          // Still refused, now with a freshly drawn sidebar of what they do hold.
+          refuse(active);
+        }
+      });
+      return false;
     },
 
     /**

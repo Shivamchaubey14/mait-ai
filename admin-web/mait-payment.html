@@ -170,6 +170,7 @@
                       <th class="table__num" scope="col">Fixed</th>
                       <th class="table__num payout__rule" scope="col">Total</th>
                       <th class="table__num" scope="col">Semen</th>
+                      <th class="table__num" scope="col">Sexed</th>
                       <th class="table__num" scope="col">LN2</th>
                       <th class="table__num" scope="col">Sheath</th>
                       <th class="table__num" scope="col">Gloves</th>
@@ -247,6 +248,21 @@
                     <input
                       class="input field__control"
                       id="commission"
+                      type="number"
+                      min="0"
+                      step="1"
+                      inputmode="numeric"
+                    />
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label class="field__label" for="commission-sexed">Commission per sex-sorted AI</label>
+                  <div class="money-input">
+                    <span class="money-input__mark" aria-hidden="true">₹</span>
+                    <input
+                      class="input field__control"
+                      id="commission-sexed"
                       type="number"
                       min="0"
                       step="1"

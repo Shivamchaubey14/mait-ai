@@ -224,10 +224,15 @@ def photo_already_attached(event: AIEvent) -> bool:
     return bool(event.ai_photo_url) and not event.can_transition_to(AIEvent.Status.PHOTO_CAPTURED)
 
 
+@transaction.atomic
 def attach_photo(
     event: AIEvent,
     *,
     photo_url: str,
+    thumbnail_url: str = "",
+    checksum: str = "",
+    ahash: str = "",
+    dhash: str = "",
     gps_lat=None,
     gps_lng=None,
     performed_at=None,
@@ -249,12 +254,38 @@ def attach_photo(
     and time, and a chosen photograph is a photograph. The platform still accepts it — a Mait
     whose camera will not open has to be able to finish the round — but nobody reading the
     record later should have to guess which of the two they are holding.
+
+    **Locked and re-read before it decides anything.** The view uploads the photo first —
+    outside any transaction, over a connection that can take many seconds — working from the
+    event as it was when the request began. By the time control reaches here the capture may
+    have moved on: a duplicated or replayed upload, or simply one slower than the payment and
+    completion that raced it. The decision has to be made against the row as it is *now*, under
+    a lock, not against the stale instance the view loaded. Without this an old upload writes
+    ``photo_captured`` over whatever the event has since become — and over ``completed`` that
+    silently reopens a finished insemination, which is exactly how the stuck records that
+    needed the office repair were made.
     """
-    if photo_already_attached(event):
-        # A retry whose first response was lost. The photograph is on file, the event has
-        # moved on, and nothing further should be written — see `photo_already_attached`.
+    event = AIEvent.objects.select_for_update().get(pk=event.pk)
+
+    # The authoritative replay check, against the freshly locked status. A photo already on
+    # file, or an event that has reached or passed `photo_captured` (and so on to
+    # payment_pending, completed, cancelled), is a no-op: there is nothing to write and, above
+    # all, nothing to overwrite. This absorbs a lost-response retry and a duplicate or delayed
+    # upload that began a step or more behind where the event now is — including one that lands
+    # after completion, which is what used to reopen a finished insemination.
+    moved_on = (
+        AIEvent.Status.PHOTO_CAPTURED,
+        AIEvent.Status.PAYMENT_PENDING,
+        AIEvent.Status.COMPLETED,
+        AIEvent.Status.CANCELLED,
+    )
+    if event.ai_photo_url or event.status in moved_on:
         return event
 
+    # Anything still earlier than `straw_verified` — a draft with no checked straw — is a
+    # genuine error rather than a replay, and `_transition` refuses it with the 409 the capture
+    # flow expects: a photo without a verified straw is a photograph of an animal, not evidence
+    # of an insemination.
     chosen = photo_source == AIEvent.PhotoSource.GALLERY
     _transition(
         event,
@@ -263,6 +294,10 @@ def attach_photo(
         note=("AI proof photo chosen from the gallery" if chosen else "AI proof photo captured"),
     )
     event.ai_photo_url = photo_url
+    # Empty when generation failed or an older caller did not pass them: written anyway, which is
+    # the same as leaving them blank, and keeps the save field-list stable rather than conditional.
+    event.ai_photo_thumbnail_url = thumbnail_url
+    event.ai_photo_checksum = checksum
     event.photo_source = photo_source
     event.gps_lat = gps_lat
     event.gps_lng = gps_lng
@@ -271,6 +306,8 @@ def attach_photo(
     event.save(
         update_fields=[
             "ai_photo_url",
+            "ai_photo_thumbnail_url",
+            "ai_photo_checksum",
             "photo_source",
             "gps_lat",
             "gps_lng",
@@ -280,12 +317,42 @@ def attach_photo(
             "updated_at",
         ]
     )
+
+    # Persist the photo's fingerprints beside the event, in the same committed transaction, so the
+    # record that answers "has this picture been sent before?" is durable the moment the capture
+    # is. Written even when blank (an image Pillow could not decode): the row's presence marks an
+    # event that has been through fingerprinting, and the duplicate scan simply skips empty hashes.
+    # The actual cross-event comparison and risk scoring run later, off-request (see tasks.py).
+    upsert_fingerprint(event, checksum=checksum, ahash=ahash, dhash=dhash)
     return event
+
+
+def upsert_fingerprint(event: AIEvent, *, checksum: str, ahash: str, dhash: str) -> None:
+    """Create or refresh the event's :class:`EvidenceFingerprint`. Separate so a backfill can
+    reuse it. Imported lazily to keep the module's import graph flat."""
+    from .models import EvidenceFingerprint
+
+    EvidenceFingerprint.objects.update_or_create(
+        event=event,
+        defaults={"sha256": checksum, "ahash": ahash, "dhash": dhash},
+    )
 
 
 @transaction.atomic
 def mark_payment_pending(event: AIEvent, *, actor=None) -> AIEvent:
-    """Advance to ``payment_pending`` when payment is initiated (SRS §6.5)."""
+    """
+    Advance to ``payment_pending`` when payment is initiated (SRS §6.5).
+
+    Locked and re-read like ``attach_photo``, and for the same reason: a payment-initiate that
+    was duplicated or arrived late must decide against the row as it is now. If the event has
+    already moved past this step — most of all if it has ``completed`` — this is a no-op rather
+    than a write, because transitioning it here would reopen a finished insemination. Already at
+    ``payment_pending`` is the ordinary replay, and also a no-op.
+    """
+    event = AIEvent.objects.select_for_update().get(pk=event.pk)
+    if not event.can_transition_to(AIEvent.Status.PAYMENT_PENDING):
+        # Already here or further along — nothing to do, and nothing to overwrite.
+        return event
     _transition(
         event,
         AIEvent.Status.PAYMENT_PENDING,
@@ -393,6 +460,12 @@ def complete_ai_event(event: AIEvent, *, actor=None, without_stock: bool = False
     Deliberately kept small and free of I/O. No S3 upload, no SMS, no outbound HTTP —
     anything slow inside this block would hold the row lock while it waited.
     """
+    # Re-read the event under its own lock, not just the inventory row. The status is decided
+    # against the row as it is now, so a completion racing a duplicate capture step reads the
+    # committed truth rather than the instance its caller happened to load — the same stale-read
+    # guard `attach_photo` and `mark_payment_pending` now carry.
+    event = AIEvent.objects.select_for_update().get(pk=event.pk)
+
     if event.status == AIEvent.Status.COMPLETED:
         # Not an error. A retry whose original response was lost lands here, and the
         # honest answer is that the event is already complete.
@@ -446,6 +519,14 @@ def complete_ai_event(event: AIEvent, *, actor=None, without_stock: bool = False
 
     schedule_check(event, actor=actor)
 
+    # The CRM request this insemination answered is now fulfilled, so it is closed here — the same
+    # reasoning as the pregnancy check: booked the moment the event exists rather than by a later
+    # sweep. This is what clears the Mait's home bell, which counts *open* requests; acknowledging
+    # one never cleared it, and doing the AI is what should. Local import for the same reason.
+    from apps.service_requests.services import close_request_for_event
+
+    close_request_for_event(event, actor=actor)
+
     logger.info(
         "AI event completed",
         extra={"ai_event_id": event.id, "doses": event.doses},
@@ -454,12 +535,95 @@ def complete_ai_event(event: AIEvent, *, actor=None, without_stock: bool = False
 
 
 @transaction.atomic
+def finalize_member_capture(event: AIEvent, *, amount, actor=None) -> AIEvent:
+    """
+    Record a member's verified deduction and complete the event, in one transaction.
+
+    The back half of the one-step finish (``finalize``). Its front half — attaching the proof
+    photo — has already run by the time this is called, so here the event is at
+    ``photo_captured`` with its photo on file, and all that is left is the payment row and the
+    completion the step-by-step close would have made as two more round trips.
+
+    A member pays nothing in the yard: the ₹``amount`` (the administrator's breed rate) is a
+    deduction against her milk payout, settled by finance in their own software. So the row is
+    written ``VERIFIED`` on creation, exactly as ``payments.PaymentInitiateView`` does for the
+    member case — there is no authorisation to wait on, and a pending status would hold the
+    capture open forever. ``get_or_create`` keyed on the event makes a replay reuse the row
+    rather than add a second.
+
+    Then the ordinary completion runs: it re-reads the event under a lock, deducts exactly one
+    straw, closes the event and books the pregnancy check — so the one-straw-per-completion and
+    replay-is-a-no-op guarantees the completion suite defends hold here unchanged.
+    """
+    from apps.payments.models import Payment
+
+    payment, created = Payment.objects.get_or_create(
+        ai_event=event,
+        defaults={
+            "mode": Payment.Mode.DEDUCTION,
+            "amount": amount,
+            "status": Payment.Status.VERIFIED,
+        },
+    )
+    if not created and not payment.is_verified:
+        payment.mode = Payment.Mode.DEDUCTION
+        payment.amount = amount
+        payment.status = Payment.Status.VERIFIED
+        payment.save(update_fields=["mode", "amount", "status", "updated_at"])
+
+    # photo_captured → payment_pending, the step `complete_ai_event` requires. A no-op if the
+    # event is already there (a replay, or a photo that raced ahead).
+    if event.can_transition_to(AIEvent.Status.PAYMENT_PENDING):
+        mark_payment_pending(event, actor=actor)
+
+    return complete_ai_event(event, actor=actor)
+
+
+@transaction.atomic
+def office_force_complete(event: AIEvent, *, amount, actor=None, reason: str = "") -> AIEvent:
+    """
+    Close a member capture the office has decided to finish *without* its proof photo.
+
+    The deliberate exception to the rule that an insemination needs its photo to complete. A
+    capture the Mait left at ``straw_verified`` whose photo never reached the server — the
+    handset lost it, or it was never taken — and that the office nonetheless accepts as done.
+    It records the same verified deduction and deducts the same one straw the ordinary close
+    does; it simply attaches no photo, so the record carries no proof, which the audit and the
+    timeline both say plainly.
+
+    ``straw_verified`` has nowhere to go but ``photo_captured``, so the event is stepped through
+    that state with no photo and a note that says why — the proof is being waived on purpose and
+    on the record, not skipped quietly. From there the ordinary member back-half runs: the
+    verified deduction and the one-straw completion, with every guarantee ``complete_ai_event``
+    makes intact. Member only, like ``office_complete`` (a non-member authorises her own payment
+    with a code the office cannot enter); a replay of an already-completed event is a no-op.
+    """
+    event = AIEvent.objects.select_for_update().get(pk=event.pk)
+    if event.status == AIEvent.Status.COMPLETED:
+        return event
+    if event.status == AIEvent.Status.STRAW_VERIFIED:
+        _transition(
+            event,
+            AIEvent.Status.PHOTO_CAPTURED,
+            actor=actor,
+            note=reason or "Completed by the office without a proof photo",
+        )
+        event.save(update_fields=["status", "updated_at"])
+    return finalize_member_capture(event, amount=amount, actor=actor)
+
+
+@transaction.atomic
 def cancel_ai_event(event: AIEvent, *, reason: str = "", actor=None) -> AIEvent:
     """
     Abort a draft (SRS §11 `cancelled`).
 
     Terminal, and no straw is deducted — a cancelled event must never touch stock.
+
+    Locked and re-read like the other transitions, so a cancel that loaded the event early can
+    never overwrite a status that has since advanced — least of all cancel a capture that has
+    already completed.
     """
+    event = AIEvent.objects.select_for_update().get(pk=event.pk)
     if event.status == AIEvent.Status.COMPLETED:
         raise InvalidStateTransition("A completed AI event cannot be cancelled.")
     if event.status == AIEvent.Status.CANCELLED:

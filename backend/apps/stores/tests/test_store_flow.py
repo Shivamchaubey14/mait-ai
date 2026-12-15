@@ -825,18 +825,16 @@ class TestCatalogue:
         assert len(after) == len(before) + 1
         assert "SAHIWAL" in [b["code"] for b in after]
 
-    def test_the_same_code_under_both_animals_keeps_both(self, keeper):
+    def test_one_code_cannot_name_two_breeds(self, keeper):
         """
-        The bug this replaced: the list was deduped by code alone, so the second one never
-        reached the keeper. They are one line on the shelf — which keys on the code — but two
-        rows in the office's list, and the keeper picks from the office's list.
+        A code is one breed across both animals (animals 0009): straws, indents and the shelf
+        all key on the bare code, so a cow and a buffalo sharing one would pool their stock.
         """
+        from django.db import IntegrityError, transaction
+
         BreedConfig.objects.create(animal_type="COW", code="CROSS", name="Cross (cow)")
-        BreedConfig.objects.create(animal_type="BUFF", code="CROSS", name="Cross (buffalo)")
-
-        breeds = auth(keeper).get("/api/v1/store/catalogue/").json()["breeds"]
-
-        assert sorted(b["animal_type"] for b in breeds if b["code"] == "CROSS") == ["BUFF", "COW"]
+        with pytest.raises(IntegrityError), transaction.atomic():
+            BreedConfig.objects.create(animal_type="BUFF", code="CROSS", name="Cross (buffalo)")
 
     def test_an_inactive_breed_is_left_out(self, keeper):
         BreedConfig.objects.create(

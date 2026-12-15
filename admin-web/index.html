@@ -6,6 +6,7 @@
     <title>Dashboard · Mait AI Admin</title>
     <meta name="robots" content="noindex, nofollow" />
     <link rel="icon" href="assets/favicon.png" />
+    <link rel="stylesheet" href="assets/vendor/leaflet/leaflet.css" />
     <link rel="stylesheet" href="assets/css/dashboard.css" />
   </head>
 
@@ -28,13 +29,14 @@
             </p>
           </div>
           <div class="topbar__actions">
-            <!-- Seven days first, and so the one the screen opens on: the JS reads whatever
-                 is selected when the page loads, and the shortest window is the one an
-                 operator checking on the day's work actually wants. Thirty is a month's
-                 review, which is a thing somebody chooses rather than lands on. -->
+            <!-- The screen opens on whatever is `selected` here — the JS reads the control's
+                 value on load — and that is the last 30 days: a month's run of events is the
+                 shape worth landing on, enough history for the trend to read as a trend rather
+                 than a single busy day. The options stay in span order (week, month, quarter)
+                 so the list still reads naturally; "This week" runs back to the same weekday. -->
             <select class="select" id="range" aria-label="Date range">
-              <option value="7">Last 7 days</option>
-              <option value="30">Last 30 days</option>
+              <option value="8">This week</option>
+              <option value="30" selected>Last 30 days</option>
               <option value="90">Last 90 days</option>
             </select>
             <button class="btn btn--primary" id="export" type="button">
@@ -102,7 +104,7 @@
             <p class="tile__value" data-kpi="week">—</p>
             <p class="tile__foot" data-kpi="week-foot"></p>
           </article>
-          <article class="tile tile--info">
+          <article class="tile tile--good">
             <p class="tile__label">
               <span class="tile__icon" aria-hidden="true">
                 <svg
@@ -179,6 +181,36 @@
           <div class="chart" id="chart"></div>
         </section>
 
+        <!-- Where the work happened, on the map — the UP districts shaded by how many
+             inseminations fall in each (from the real GPS of every completed capture) with the
+             points themselves overlaid, so the belts read at a glance. Directly under the trend
+             chart: how many, then where. The shading is computed in the browser from the same
+             points the dots draw, against the bundled district outlines. -->
+        <section class="panel" aria-labelledby="map-title">
+          <div class="panel__head">
+            <h2 class="panel__title" id="map-title">
+              <span class="panel__icon" aria-hidden="true">
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M9 3 3 6v15l6-3 6 3 6-3V3l-6 3zM9 3v15M15 6v15" />
+                </svg>
+              </span>
+              Where AI is happening · Uttar Pradesh
+            </h2>
+            <p class="legend">
+              <span class="is-completed">Each dot is one insemination · darker district, more</span>
+            </p>
+          </div>
+          <div class="ai-map" id="ai-map"></div>
+          <p class="field__hint" id="ai-map-note" hidden></p>
+        </section>
+
         <!-- Where the work happened. Between the trend and the queues because that is the
              order the questions come in: how many, then where, then what needs doing.
 
@@ -209,6 +241,84 @@
                placed the rows above do not add up to the tile at the top of this page, and a
                panel that quietly loses events is one nobody can reconcile. -->
           <p class="field__hint" id="zone-unplaced" hidden></p>
+        </section>
+
+        <!-- Members whose AI the milk has not yet covered — a carry-forward balance. Tinted in
+             the info wash, not the warning or error one, and kept out of the "Needs attention"
+             grid below: a carry-forward is normal operation, the dairy recovering an AI charge
+             from a cycle whose milk ran short, not something broken. The panel exists so a
+             balance that keeps building is seen here rather than from the next SUGAM demand. Its
+             Open button raises the same dialog the exception cards use. -->
+        <section
+          class="panel panel--tinted panel--info panel--linked"
+          id="carry-panel"
+          aria-labelledby="carry-title"
+        >
+          <div class="panel__head">
+            <h2 class="panel__title" id="carry-title">
+              <span class="panel__icon" aria-hidden="true">
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path
+                  d="M3 6h18v12H3zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M6 9.5h.01M18 14.5h.01"
+                />
+                </svg>
+              </span>
+              Unsettled AI
+            </h2>
+            <span class="panel__count" data-count="carry-forward">—</span>
+            <!-- The whole carry-forward list as a workbook, behind the three sample lines. Next to
+                 Open because an operator who wants more than the sample wants either the dialog or
+                 the file, and both belong on this card's head. -->
+            <button
+              class="panel__link panel__link--action"
+              type="button"
+              id="carry-export"
+              aria-label="Download the unsettled AI balances as Excel"
+            >
+              <span id="carry-export-label">Export Excel</span>
+            </button>
+            <button
+              class="panel__link"
+              type="button"
+              data-queue="carry-forward"
+              data-link="carry-forward"
+              aria-haspopup="dialog"
+              aria-label="Open the unsettled AI balances"
+            >
+              Open
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M9 6l6 6-6 6" />
+              </svg>
+            </button>
+          </div>
+          <!-- Members and the rupees outstanding, on one line — the two figures the office reads
+               first, like the zone panel's total above it. -->
+          <p class="legend"><span id="carry-total">—</span></p>
+          <!-- The export's progress, hidden until the button is pressed. Indeterminate while the
+               server builds the workbook (no length to show yet), a filling bar once bytes arrive,
+               green when saved and red if it failed — the same pattern the Backup screen uses. -->
+          <div class="carry__progress" id="carry-progress" hidden>
+            <div class="carry__bar is-indeterminate" id="carry-bar">
+              <div class="carry__fill" id="carry-fill"></div>
+            </div>
+            <p class="carry__status" id="carry-status">Preparing the file…</p>
+          </div>
+          <div data-rows="carry-forward"></div>
         </section>
 
         <!-- SRS §6.7.6. Yellow is waiting, red is blocked work — the same rule the app uses,
@@ -494,12 +604,14 @@
       and a third-party script on the page can read everything the page can — see README.md.
     -->
     <script src="assets/vendor/jquery-3.7.1.min.js"></script>
+    <script src="assets/vendor/leaflet/leaflet.js"></script>
     <script src="assets/js/api.js"></script>
     <script src="assets/js/ui.js"></script>
     <script src="assets/js/controls.js"></script>
     <script src="assets/js/queue-modal.js"></script>
     <script src="assets/js/shell.js"></script>
     <script src="assets/js/live.js"></script>
+    <script src="assets/js/map.js"></script>
     <script src="assets/js/dashboard.js"></script>
   </body>
 </html>

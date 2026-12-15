@@ -45,6 +45,170 @@
     return match ? match[1] : null;
   }
 
+  /* The office-side completion is the same back-office correction a delete is, so the same
+     admins get it — super_admin / admin, never a Normal User — and the API gates it to exactly
+     that set. Read once at boot from the profile cached at sign-in; this only decides whether to
+     draw the button, the server decides whether to honour it. Mirrors ai-events.js. */
+  let canComplete = false;
+
+  function readCanComplete() {
+    const profile = MaitAI.api.profile.get();
+    const role = profile && profile.role;
+    return role === 'super_admin' || role === 'admin';
+  }
+
+  /* An event the office may close: a member's capture the Mait left at photo_captured or
+     payment_pending whose deduction is already recorded and verified. A non-member is left out —
+     she authorises her own payment with a code the office cannot enter — as is any event whose
+     payment has not landed, which is finance's to record. The server enforces all of this; the
+     same test here just keeps the panel off a record it could never complete. */
+  function completable(event) {
+    return (
+      canComplete &&
+      event.owner_type === 'member' &&
+      (event.status === 'photo_captured' || event.status === 'payment_pending') &&
+      !!event.payment &&
+      event.payment.is_verified === true
+    );
+  }
+
+  /* A member capture the office can finish only by waiving the proof photo: stuck at
+     straw_verified (no photo ever arrived), or short of a verified payment — the cases the
+     ordinary complete above refuses. The server still enforces every precondition; this only
+     decides whether to draw the graver button. */
+  function forceable(event) {
+    return (
+      canComplete &&
+      event.owner_type === 'member' &&
+      (event.status === 'straw_verified' ||
+        event.status === 'photo_captured' ||
+        event.status === 'payment_pending') &&
+      !completable(event)
+    );
+  }
+
+  /* Draw the office-completion panel in one of two modes, or not at all. A capture with its
+     photo and verified payment gets the ordinary "Complete this event"; one the Mait can never
+     finish from the phone gets "Complete without photo", with a note that says what is being
+     waived. Hidden everywhere else, including the moment after a completion lands — the vanished
+     panel is itself the confirmation. */
+  function renderAction(event) {
+    const normal = completable(event);
+    const force = !normal && forceable(event);
+    $('#office-action').prop('hidden', !(normal || force));
+    $('#office-complete').prop('hidden', !normal);
+    $('#office-force').prop('hidden', !force);
+    if (normal || force) {
+      $('#office-action-note').text(
+        force
+          ? 'This capture never got its proof photo, and cannot be finished from the phone. ' +
+              'Completing it here records the insemination with no photo — do this only when ' +
+              "the Mait genuinely cannot send one. It still deducts the straw from the Mait's " +
+              'stock and books the pregnancy check.'
+          : 'This member capture reached payment but never got its final close. Completing it ' +
+              "here deducts the straw from the Mait's stock, records the insemination as done " +
+              'and books its pregnancy check.'
+      );
+    }
+  }
+
+  /**
+   * Complete a stuck member capture from the office — the same thing the handset would do,
+   * barred to the Mait's own screen on purpose. One deliberate confirm, because it moves
+   * inventory. On success the event is re-read: it now reads Completed, the trail gains its
+   * closing lines, and the panel hides itself.
+   */
+  function runComplete(id) {
+    if (
+      !window.confirm(
+        'Complete event ' +
+          id +
+          "? This deducts the straw from the Mait's stock, records the insemination as done " +
+          'and books its pregnancy check.'
+      )
+    ) {
+      return;
+    }
+
+    const $btn = $('#office-complete');
+    $btn.prop('disabled', true).text('Completing…');
+
+    MaitAI.api
+      .officeCompleteAiEvent(id)
+      .done(function () {
+        load(id, 'Event ' + id + ' completed.');
+      })
+      .fail(function (problem) {
+        $btn.prop('disabled', false).text('Complete this event');
+        MaitAI.shell.alert(problem.detail);
+      });
+  }
+
+  /**
+   * Complete a capture WITHOUT its proof photo — the deliberate no-proof close.
+   *
+   * The graver sibling of runComplete: a stronger confirm that names what is being waived,
+   * because the record will carry no evidence photo. Same success path — the event is re-read
+   * and reads Completed, and the panel hides itself.
+   */
+  function runForce(id) {
+    if (
+      !window.confirm(
+        'Complete event ' +
+          id +
+          ' WITHOUT a proof photo? This records the insemination with no photo evidence, ' +
+          "deducts the straw from the Mait's stock and books the pregnancy check. Do this only " +
+          'when the photo can never come from the phone.'
+      )
+    ) {
+      return;
+    }
+
+    const $btn = $('#office-force');
+    $btn.prop('disabled', true).text('Completing…');
+
+    MaitAI.api
+      .forceCompleteAiEvent(id)
+      .done(function () {
+        load(id, 'Event ' + id + ' completed without a photo.');
+      })
+      .fail(function (problem) {
+        $btn.prop('disabled', false).text('Complete without photo');
+        MaitAI.shell.alert(problem.detail);
+      });
+  }
+
+  /**
+   * Read the event and its trail and render both, with an optional success line.
+   *
+   * The one place the page loads from, so the boot and a completion land in exactly the same
+   * rendered state — `flash` is the only thing a completion adds.
+   */
+  function load(id, flash) {
+    MaitAI.shell.clearAlert();
+    MaitAI.api
+      .aiEvent(id)
+      .done(function (event) {
+        renderSummary(event);
+        if (flash) {
+          MaitAI.shell.alert(flash, 'good');
+        }
+        MaitAI.api
+          .aiEventTimeline(id)
+          .done(function (entries) {
+            renderTrail(entries, event);
+          })
+          .fail(function () {
+            $('#trail').html('<li class="trail__step">The trail could not be loaded.</li>');
+          });
+      })
+      .fail(function (problem) {
+        MaitAI.shell.alert(
+          problem.status === 404 ? 'No such event, or it is outside your scope.' : problem.detail
+        );
+      });
+  }
+
   function renderSummary(event) {
     $('#event-title').text('Event ' + event.id + ' · ' + event.owner_name);
     $('#event-meta').text(
@@ -107,10 +271,119 @@
     tone($('#status-tile'), statusTone);
     $('#status-icon').html(MaitAI.shell.icon(TONE_ICON[statusTone] || 'info'));
 
+    renderOwner(event);
     renderUsed(event);
     renderChain(event);
     renderProof(event);
+    renderAnimal(event);
     renderMap(event);
+    renderAction(event);
+  }
+
+  /**
+   * Who the event was for, and the animal it was on.
+   *
+   * The screen used to name the farmer only in its title, which read as "details missing" for
+   * a non-member — the very farmer with no SAP record to fall back on. So the facts she
+   * registered with are laid out here: her number, her father/husband, her Aadhaar (masked,
+   * the full number stays behind the logged per-record read), and whether a card photo is on
+   * file. The animal's ear tag sits alongside, since a member can own several of one breed and
+   * the tag is the only thing that tells the event's animal from the rest.
+   */
+  function renderOwner(event) {
+    const owner = event.owner_detail || {};
+    const isNonMember = event.owner_type === 'non_member' || owner.type === 'non_member';
+    $('#owner-kind').text(isNonMember ? 'Non-member' : 'Member');
+
+    const animalEarTag = event.ear_tag_no
+      ? ui.escapeHtml(event.ear_tag_no)
+      : '<span class="facts__none">No ear tag recorded</span>';
+
+    // Aadhaar is shown only when there is one: a blank masked value read as "missing" when the
+    // truth was that none was captured, which for a member is normal.
+    const aadhaar = owner.has_aadhar
+      ? ui.escapeHtml(owner.aadhar_masked || '••••') +
+        (isNonMember && owner.has_aadhar_image
+          ? ' <span class="facts__tag">card on file</span>'
+          : '')
+      : '<span class="facts__none">Not recorded</span>';
+
+    const rows = [
+      ['Name', ui.escapeHtml(owner.name || event.owner_name || '—')],
+      isNonMember
+        ? ['Membership', '<span class="facts__none">Non-member — no SAP record</span>']
+        : ['Member code', ui.escapeHtml(owner.code || event.member_code || '—')],
+      [
+        'Mobile',
+        owner.mobile_no
+          ? ui.escapeHtml(owner.mobile_no)
+          : '<span class="facts__none">Not recorded</span>',
+      ],
+    ];
+
+    const parentage = owner.father_husband_name
+      ? ui.escapeHtml(owner.father_husband_name) +
+        (owner.relation
+          ? ' <span class="facts__tag">' + ui.escapeHtml(owner.relation) + '</span>'
+          : '')
+      : '';
+    // Her other member codes — the same SAP vendor at another MPP. Recorded under her old
+    // code, this event names a code nobody uses any more; under the new one, it hides that she
+    // has a history. Either way the other code is named, linked to her record under it.
+    if (!isNonMember && event.sap_vendor_code) {
+      rows.push(['SAP vendor', ui.escapeHtml(event.sap_vendor_code)]);
+    }
+    (event.other_member_codes || []).forEach(function (other) {
+      rows.push([
+        other.current ? 'Current code' : 'Earlier code',
+        '<a href="member.html?code=' +
+          encodeURIComponent(other.member_code) +
+          '">' +
+          ui.escapeHtml(other.member_code) +
+          '</a> <span class="facts__tag">' +
+          ui.escapeHtml(other.mpp_name || other.mpp_code || '') +
+          '</span>',
+      ]);
+    });
+    if (parentage) {
+      rows.push(['Father / husband', parentage]);
+    }
+    if (isNonMember && owner.address) {
+      rows.push(['Address', ui.escapeHtml(owner.address)]);
+    }
+    rows.push(['Aadhaar', aadhaar]);
+    rows.push(['Animal', ui.escapeHtml(animalCell(event))]);
+    rows.push(['Ear tag', animalEarTag]);
+    // When she was first put on record — the registration this insemination was recorded
+    // against. A fact that lives nowhere else on the screen, and the portrait below the proof
+    // photo is the rest of that same record.
+    const animal = event.animal_detail || {};
+    if (animal.registered_at) {
+      rows.push(['Registered', ui.escapeHtml(ui.date(animal.registered_at))]);
+    }
+
+    $('#owner').html(
+      rows
+        .map(function (pair) {
+          return (
+            '<div class="facts__row">' +
+            '<dt class="facts__key">' +
+            pair[0] +
+            '</dt>' +
+            '<dd class="facts__val">' +
+            pair[1] +
+            '</dd>' +
+            '</div>'
+          );
+        })
+        .join('')
+    );
+  }
+
+  /** "Cow · Gir" — the animal's species and breed by name, read off the event. */
+  function animalCell(event) {
+    const type = event.animal_type === 'BUFF' ? 'Buffalo' : 'Cow';
+    return type + ' · ' + (MaitAI.api.breedName(event.breed) || '—');
   }
 
   /**
@@ -196,7 +469,9 @@
    */
   function renderUsed(event) {
     const doses = event.doses || 1;
-    const breed = event.semen_breed || event.breed || 'Semen';
+    // The semen by its name, not the code stored on the event — a sexed breed's code reads
+    // "GAUSORT SEMEN SAHIWAL" where its name is "SAHIWAL SEX SORTED SEMEN".
+    const breed = MaitAI.api.breedName(event.semen_breed || event.breed) || 'Semen';
 
     const rows = [
       {
@@ -273,7 +548,60 @@
       })
       .attr('src', src);
 
-    bindLightbox(src, alt, $('#proof-caption').text());
+    bindLightbox($('#proof-frame'), src, alt, $('#proof-caption').text());
+  }
+
+  /**
+   * The animal's registration portrait, beside the proof photo.
+   *
+   * A different photograph from the proof above it: the proof is evidence that this animal was
+   * served here and now, while this is the picture the Mait took to recognise her by on the
+   * next visit (SRS §6.3 step 3). It carries the registration's own facts in its caption —
+   * species, breed, ear tag and the day she was put on record — because that is the record the
+   * photo belongs to, and the one the summary row can never show.
+   *
+   * `animal_detail` is a detail-only field; an event page reached before the API carried it
+   * simply shows the empty state rather than breaking.
+   */
+  function renderAnimal(event) {
+    const animal = event.animal_detail || {};
+
+    const type = animal.animal_type_display || (event.animal_type === 'BUFF' ? 'Buffalo' : 'Cow');
+    const facts = [type];
+    if (animal.breed || event.breed) {
+      facts.push(MaitAI.api.breedName(animal.breed || event.breed));
+    }
+    if (animal.ear_tag_no) {
+      facts.push('tag ' + animal.ear_tag_no);
+    }
+    if (animal.registered_at) {
+      facts.push('registered ' + ui.date(animal.registered_at));
+    }
+    const caption = facts.join(' · ');
+
+    const src = MaitAI.api.mediaUrl(animal.photo_url);
+    if (!src) {
+      $('#animal-empty-text').text('No photo was taken when she was registered');
+      $('#animal-caption').text(caption || 'Animal registered for this insemination');
+      return;
+    }
+
+    $('#animal-caption').text(caption);
+    const alt = 'Registration photo of the animal for event ' + event.id;
+
+    $('<img>')
+      .addClass('proof__image')
+      .attr('alt', alt)
+      .attr({ role: 'button', tabindex: 0, title: 'Open the full photo' })
+      .on('load', function () {
+        $('#animal-frame').empty().append(this);
+      })
+      .on('error', function () {
+        $('#animal-empty-text').text('The registration photo could not be loaded');
+      })
+      .attr('src', src);
+
+    bindLightbox($('#animal-frame'), src, alt, caption);
   }
 
   /**
@@ -292,12 +620,12 @@
    * Delegated from the frame rather than bound to the image, because the image is replaced
    * whenever the event reloads and a handler bound to the old element would go with it.
    */
-  function bindLightbox(src, alt, caption) {
+  function bindLightbox($frame, src, alt, caption) {
     const open = function () {
       MaitAI.lightbox.open([{ src: src, alt: alt, caption: caption }], 0);
     };
 
-    $('#proof-frame')
+    $frame
       .off('click.lightbox keydown.lightbox')
       .on('click.lightbox', '.proof__image', open)
       .on('keydown.lightbox', '.proof__image', function (e) {
@@ -425,23 +753,20 @@
       return;
     }
 
-    MaitAI.api
-      .aiEvent(id)
-      .done(function (event) {
-        renderSummary(event);
-        MaitAI.api
-          .aiEventTimeline(id)
-          .done(function (entries) {
-            renderTrail(entries, event);
-          })
-          .fail(function () {
-            $('#trail').html('<li class="trail__step">The trail could not be loaded.</li>');
-          });
-      })
-      .fail(function (problem) {
-        MaitAI.shell.alert(
-          problem.status === 404 ? 'No such event, or it is outside your scope.' : problem.detail
-        );
-      });
+    // Whether this operator may complete, decided once. The button lives in the DOM hidden, so
+    // it is bound here and revealed by renderAction only on an event the office could close.
+    canComplete = readCanComplete();
+    $('#office-complete').on('click', function () {
+      runComplete(id);
+    });
+    $('#office-force').on('click', function () {
+      runForce(id);
+    });
+
+    // Warm the breed-name cache first so the semen and the animal's breed render by name, not
+    // by code; `always`, so the event still loads if the breed list cannot be fetched.
+    MaitAI.api.loadBreedNames().always(function () {
+      load(id);
+    });
   });
 })(window.MaitAI, jQuery);

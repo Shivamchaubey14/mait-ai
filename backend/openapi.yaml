@@ -6,6 +6,173 @@ info:
     Producer Company. Serves the Mait mobile app, the store keeper's app and the admin
     web portal.
 paths:
+  /api/v1/admin/ai-verification/:
+    get:
+      operationId: admin_ai_verification_list
+      description: 'The monitoring queue: flagged events, filterable, newest first.'
+      parameters:
+      - in: query
+        name: district_code
+        schema:
+          type: string
+      - in: query
+        name: flagged
+        schema:
+          type: boolean
+      - in: query
+        name: from_date
+        schema:
+          type: string
+          format: date
+      - name: limit
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: mait
+        schema:
+          type: number
+      - in: query
+        name: mpp_code
+        schema:
+          type: string
+      - name: offset
+        required: false
+        in: query
+        description: The initial index from which to return the results.
+        schema:
+          type: integer
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - in: query
+        name: review_decision
+        schema:
+          type: string
+      - in: query
+        name: reviewed
+        schema:
+          type: boolean
+      - in: query
+        name: risk_level
+        schema:
+          type: string
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      - in: query
+        name: status
+        schema:
+          type: string
+      - in: query
+        name: to_date
+        schema:
+          type: string
+          format: date
+      - in: query
+        name: village_code
+        schema:
+          type: string
+      tags:
+      - admin
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedVerificationRowList'
+          description: ''
+  /api/v1/admin/ai-verification/{event_id}/:
+    get:
+      operationId: admin_ai_verification_retrieve
+      description: Both photos, duplicate collisions, GPS, reasons and the review
+        history for one AI event. 404 if the event is outside the account's scope
+        or has no verification yet.
+      summary: One event's verification evidence
+      parameters:
+      - in: path
+        name: event_id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - admin
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/admin/ai-verification/{event_id}/review/:
+    post:
+      operationId: admin_ai_verification_review_create
+      description: Appends a verdict (approve / reject / recapture / escalate / inconclusive)
+        with a required reason, and mirrors the latest verdict onto the result. Audited.
+        Changes no payment and does not reopen the event — the verdict is evidence
+        for a decision, not the action.
+      summary: Record a review verdict on an event's evidence
+      parameters:
+      - in: path
+        name: event_id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - admin
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ReviewRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ReviewRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/admin/ai-verification/summary/:
+    get:
+      operationId: admin_ai_verification_summary_retrieve
+      description: Counts by risk band and review state, duplicate/anomaly totals,
+        and the recorded payment value behind each band. Scoped to the account's plants.
+      summary: AI verification summary tiles
+      tags:
+      - admin
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
   /api/v1/admin/audit/:
     get:
       operationId: admin_audit_retrieve
@@ -117,6 +284,29 @@ paths:
         schema:
           type: string
         description: Record, person, request id or IP
+      tags:
+      - core
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: string
+                format: binary
+          description: ''
+  /api/v1/admin/backup/:
+    get:
+      operationId: admin_backup_retrieve
+      description: |-
+        A cold copy of the entire application database, as a ZIP a Super Admin can keep or restore from. Inside: `data/maitai-data.json` — every row of every application table, in Django's own serialization — plus `manifest.json` (when it was taken, by whom, and a row count per table) and `RESTORE.txt`.
+
+        Restore onto any database with the migrations applied:
+        `python manage.py loaddata data/maitai-data.json`
+
+        **Super Admin only, and the taking of it is itself recorded** in the audit trail before the file is built — this archive carries every farmer's Aadhaar, every Mait's bank details, and every password hash in the system.
+      summary: Download the whole database as a backup ZIP
       tags:
       - core
       security:
@@ -357,7 +547,7 @@ paths:
       description: |-
         One row per thing needing a human, in a shape shared by every queue so the portal has one dialog rather than six: `title`, `subtitle`, `detail`, `state`, `metric`, `when`, `guidance`, `facts` and `link`.
 
-        `queue` is one of `pending-payments`, `low-stock`, `stale-indents`, `overdue-checks`, `declined-checks`. Failed OTPs has its own endpoint — `/admin/otp-failures/` — because deciding *why* a code failed needs the attempt count, the expiry and the clock read together, which is more than a row builder.
+        `queue` is one of `pending-payments`, `low-stock`, `stale-indents`, `overdue-checks`, `declined-checks`, `carry-forward` (members carrying an unrecovered AI balance — informational, not a fault). Failed OTPs has its own endpoint — `/admin/otp-failures/` — because deciding *why* a code failed needs the attempt count, the expiry and the clock read together, which is more than a row builder.
 
         **The predicates are shared with `/dashboard/summary/`**, so a card cannot say four above a dialog showing eleven.
 
@@ -416,7 +606,7 @@ paths:
       description: |-
         The same breakdown the Mait sees in the app — straws by breed, consumables and equipment — for whichever Mait is being looked at.
 
-        The oversight list carries straw counts only, because that is what decides whether someone can work. This is the rest of the answer, for the moment an admin has a Mait on the phone.
+        The oversight list carries straw counts only, because that is what decides whether someone can work. This is the rest of the answer, for the moment an admin has a Mait on the phone. `catalogue` is everything the stock can be added to — the breeds and products the add-stock form draws from.
       summary: One Mait's stock, for the admin
       parameters:
       - in: path
@@ -433,7 +623,45 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/InventorySummary'
+                type: object
+                additionalProperties: {}
+          description: ''
+    post:
+      operationId: admin_inventory_create
+      description: |-
+        A manual office adjustment, not an indent. The ordinary path is a store handing an approved indent over the counter; this is for the stock that never walked it: an opening balance, straws carried by hand, or a count to put right in either direction.
+
+        Straws by `breed`, everything else by `product_ref_id` from the catalogue, chosen exactly as a store delivery is. `qty` is at least one; `direction` is `add` (the default) or `remove`. A removal takes straws off oldest-first and never touches a straw held by an unfinished capture, and it refuses a quantity larger than the Mait holds. Written to the ledger as an `adjustment` against `manual` and audited. Returns the Mait's stock as it now stands, in the same shape as `GET` — `201` on a credit, `200` on a removal.
+      summary: Adjust a Mait's stock (add or remove)
+      parameters:
+      - in: path
+        name: mait_id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - inventory
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MaitStockCreditRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MaitStockCreditRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MaitStockCreditRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
           description: ''
   /api/v1/admin/non-members/:
     get:
@@ -610,6 +838,60 @@ paths:
         schema:
           type: string
         description: OTPLog purpose
+      tags:
+      - dashboard
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/admin/otp-pipeline/:
+    get:
+      operationId: admin_otp_pipeline_retrieve
+      description: |-
+        Every code sent in the window, each read back through the four stations of its pipeline — made, accepted by the gateway, typed in, used — with the Super OTP asks beside them and a verdict on whether each ask was needed.
+
+        **Never says delivered.** The gateway reports acceptance only. A code is `arrived: yes` when somebody typed into it, `no` when it never left or expired untouched without being replaced, and `unknown` otherwise.
+
+        The ask `verdict` is **for information only** — the office can give a code whatever it says.
+
+        `days` is 1, 7 (default) or 30. `purpose` narrows to one step, `stage` to one stage, `verdict` the asks to one verdict, and `search` matches a number (three digits or more) or a name.
+      summary: The OTP pipeline
+      parameters:
+      - in: query
+        name: days
+        schema:
+          type: integer
+        description: 1, 7 or 30
+      - in: query
+        name: limit
+        schema:
+          type: integer
+      - in: query
+        name: offset
+        schema:
+          type: integer
+      - in: query
+        name: purpose
+        schema:
+          type: string
+      - in: query
+        name: search
+        schema:
+          type: string
+      - in: query
+        name: stage
+        schema:
+          type: string
+      - in: query
+        name: verdict
+        schema:
+          type: string
       tags:
       - dashboard
       security:
@@ -931,6 +1213,378 @@ paths:
       - jwtAuth: []
       responses:
         '204':
+          description: No response body
+  /api/v1/admin/sap-order/categories/:
+    get:
+      operationId: admin_sap_order_categories_list
+      description: |-
+        Read + edit the three SAP category files' constants and column layout. No create/delete —
+        the three categories (Cattle Feed / Ghee / AI) are fixed; only their fields are editable.
+      parameters:
+      - name: limit
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - name: offset
+        required: false
+        in: query
+        description: The initial index from which to return the results.
+        schema:
+          type: integer
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      tags:
+      - admin
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedSapCategoryList'
+          description: ''
+  /api/v1/admin/sap-order/categories/{id}/:
+    get:
+      operationId: admin_sap_order_categories_retrieve
+      description: |-
+        Read + edit the three SAP category files' constants and column layout. No create/delete —
+        the three categories (Cattle Feed / Ghee / AI) are fixed; only their fields are editable.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this SAP Category Config.
+        required: true
+      tags:
+      - admin
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SapCategory'
+          description: ''
+    put:
+      operationId: admin_sap_order_categories_update
+      description: |-
+        Read + edit the three SAP category files' constants and column layout. No create/delete —
+        the three categories (Cattle Feed / Ghee / AI) are fixed; only their fields are editable.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this SAP Category Config.
+        required: true
+      tags:
+      - admin
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SapCategoryRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/SapCategoryRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/SapCategoryRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SapCategory'
+          description: ''
+    patch:
+      operationId: admin_sap_order_categories_partial_update
+      description: |-
+        Read + edit the three SAP category files' constants and column layout. No create/delete —
+        the three categories (Cattle Feed / Ghee / AI) are fixed; only their fields are editable.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this SAP Category Config.
+        required: true
+      tags:
+      - admin
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedSapCategoryRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedSapCategoryRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedSapCategoryRequest'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SapCategory'
+          description: ''
+  /api/v1/admin/sap-order/generate/:
+    post:
+      operationId: admin_sap_order_generate_create
+      description: |-
+        Build the SAP sales-order files from the SUGAM demand + member master.
+
+        Ported from the shwetDhara project (main_app/sap_order.py): one or more demand sheets plus
+        the member (vendor) master become up to three .xlsx files (Cattle Feed / Ghee / AI) in a ZIP,
+        laid out from the admin-editable SapCategoryConfig / SapMaterialMapping. Nothing is persisted.
+        The ZIP streams back with a compact JSON summary (URL-encoded) in ``X-Sap-Summary``; a
+        ``dry_run`` request returns that summary as JSON only.
+      summary: Generate the SAP sales-order files from a SUGAM demand
+      tags:
+      - admin
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: {}
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: string
+                format: binary
+          description: ''
+  /api/v1/admin/sap-order/mappings/:
+    get:
+      operationId: admin_sap_order_mappings_list
+      description: |-
+        CRUD for the demand-product -> SAP-material mappings the SAP Sale Generator reads.
+
+        Admin + SAP-upload section, like the generator itself. Seeded with the dairy's known links
+        (one flagged for the admin to confirm — the Ghee pack); fully editable here.
+      parameters:
+      - name: limit
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - name: offset
+        required: false
+        in: query
+        description: The initial index from which to return the results.
+        schema:
+          type: integer
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      tags:
+      - admin
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedSapMappingList'
+          description: ''
+    post:
+      operationId: admin_sap_order_mappings_create
+      description: |-
+        CRUD for the demand-product -> SAP-material mappings the SAP Sale Generator reads.
+
+        Admin + SAP-upload section, like the generator itself. Seeded with the dairy's known links
+        (one flagged for the admin to confirm — the Ghee pack); fully editable here.
+      tags:
+      - admin
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SapMappingRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/SapMappingRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/SapMappingRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SapMapping'
+          description: ''
+  /api/v1/admin/sap-order/mappings/{id}/:
+    get:
+      operationId: admin_sap_order_mappings_retrieve
+      description: |-
+        CRUD for the demand-product -> SAP-material mappings the SAP Sale Generator reads.
+
+        Admin + SAP-upload section, like the generator itself. Seeded with the dairy's known links
+        (one flagged for the admin to confirm — the Ghee pack); fully editable here.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this SAP Material Mapping.
+        required: true
+      tags:
+      - admin
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SapMapping'
+          description: ''
+    put:
+      operationId: admin_sap_order_mappings_update
+      description: |-
+        CRUD for the demand-product -> SAP-material mappings the SAP Sale Generator reads.
+
+        Admin + SAP-upload section, like the generator itself. Seeded with the dairy's known links
+        (one flagged for the admin to confirm — the Ghee pack); fully editable here.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this SAP Material Mapping.
+        required: true
+      tags:
+      - admin
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SapMappingRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/SapMappingRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/SapMappingRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SapMapping'
+          description: ''
+    patch:
+      operationId: admin_sap_order_mappings_partial_update
+      description: |-
+        CRUD for the demand-product -> SAP-material mappings the SAP Sale Generator reads.
+
+        Admin + SAP-upload section, like the generator itself. Seeded with the dairy's known links
+        (one flagged for the admin to confirm — the Ghee pack); fully editable here.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this SAP Material Mapping.
+        required: true
+      tags:
+      - admin
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedSapMappingRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedSapMappingRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedSapMappingRequest'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SapMapping'
+          description: ''
+    delete:
+      operationId: admin_sap_order_mappings_destroy
+      description: |-
+        CRUD for the demand-product -> SAP-material mappings the SAP Sale Generator reads.
+
+        Admin + SAP-upload section, like the generator itself. Seeded with the dairy's known links
+        (one flagged for the admin to confirm — the Ghee pack); fully editable here.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this SAP Material Mapping.
+        required: true
+      tags:
+      - admin
+      security:
+      - jwtAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/admin/sap-order/member-master/:
+    get:
+      operationId: admin_sap_order_member_master_retrieve
+      description: |-
+        What member master the SAP Sale Generator will reuse if none is uploaded — the latest one
+        imported on the SAP upload page. The page shows this so the office need not re-upload it.
+      tags:
+      - admin
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
           description: No response body
   /api/v1/admin/stores/:
     get:
@@ -1267,6 +1921,37 @@ paths:
               schema:
                 $ref: '#/components/schemas/StoreAdmin'
           description: ''
+  /api/v1/admin/sugam/compile/:
+    post:
+      operationId: admin_sugam_compile_create
+      description: |-
+        Compile a SUGAM demand against product rates and each member's milk money.
+
+        Three sheets are uploaded per run — the product rate master, the member money sheet (the SAP
+        MemberWise procurement report) and the SUGAM demand sheet(s). Nothing is persisted. The
+        response is the compiled workbook, with a compact JSON summary (URL-encoded) in the
+        ``X-Sugam-Summary`` header so the portal can render it without reading the file. A
+        ``dry_run`` request returns the summary as JSON only, for an on-page preview before the
+        download. Mirrors the SAP order generator's upload/stream shape.
+      summary: Compile a SUGAM demand and flag members over their milk money
+      tags:
+      - admin
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: {}
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: string
+                format: binary
+          description: ''
   /api/v1/admin/super-otp/:
     get:
       operationId: admin_super_otp_list
@@ -1382,6 +2067,40 @@ paths:
                 type: object
                 additionalProperties: {}
           description: ''
+  /api/v1/admin/super-otp/field-code/:
+    post:
+      operationId: admin_super_otp_field_code_create
+      description: For a Mait who phoned because there is no data where they are standing.
+        The code is checked on their phone, not here, so nothing has to reach the
+        server until the capture does — and the capture is then matched against this
+        row. Read it to **the farmer**, on the number returned as `mobile_no`, never
+        to the Mait. Good until the end of today; asking again for the same farmer
+        returns the same code.
+      summary: Generate a farmer code for a Mait with no signal
+      tags:
+      - super-otp
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FieldCodeRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/FieldCodeRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/FieldCodeRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
   /api/v1/admin/super-otp/issue-for-number/:
     post:
       operationId: admin_super_otp_issue_for_number_create
@@ -1459,11 +2178,13 @@ paths:
           - mait
           - member
           - mpp
+          - procurement
         description: |-
           * `member` - Member Master
           * `mait` - Mait / Vendor Master
           * `mpp` - MPP / Sahayak Master
           * `assignment` - Mait ↔ MPP assignment
+          * `procurement` - Member Procurement
       tags:
       - master-data
       security:
@@ -1554,11 +2275,13 @@ paths:
           - mait
           - member
           - mpp
+          - procurement
         description: |-
           * `member` - Member Master
           * `mait` - Mait / Vendor Master
           * `mpp` - MPP / Sahayak Master
           * `assignment` - Mait ↔ MPP assignment
+          * `procurement` - Member Procurement
       tags:
       - master-data
       security:
@@ -1569,6 +2292,33 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PaginatedUploadErrorRowList'
+          description: ''
+  /api/v1/admin/uploads/{id}/file/:
+    get:
+      operationId: admin_uploads_file_retrieve
+      description: |-
+        The exact file an operator uploaded for this import, streamed back unchanged — not the rebuilt master (`snapshots/`), but the raw SAP export as it was sent, so the office can open what was actually loaded on a given day.
+
+        The file carries names, numbers and codes, so handing it back is a PII read and is audit-logged as one. 404 where the stored file is no longer on disk.
+      summary: Download the original uploaded file
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this Data upload.
+        required: true
+      tags:
+      - master-data
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: string
+                format: binary
           description: ''
   /api/v1/admin/uploads/assignment-template/:
     get:
@@ -1680,6 +2430,64 @@ paths:
         Sahayak (Mait), so it creates or refreshes both, and it is what establishes
         the MPP-to-Mait link. Upload it before the Member master.
       summary: Upload the SAP MPP/Sahayak Master
+      tags:
+      - master-data
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MasterUploadRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MasterUploadRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '202':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DataUploadLog'
+          description: ''
+  /api/v1/admin/uploads/procurement/:
+    post:
+      operationId: admin_uploads_procurement_create
+      description: |-
+        Accepts the SAP MemberWiseProcurementReport — each row is a member's milk for a date window (from_date–to_date): quantity, average fat and SNF, and the amount the dairy owes her for it.
+
+        Unlike the identity masters, this **updates** rather than only inserts: re-uploading a window that is already on file refreshes it, because a corrected report is meant to replace the period, not add a second copy of it. Rows are keyed to a member by `member_tr_code`; a line for a member not on record is reported as a bad row — upload the member master first.
+
+        The latest window decides whether a member can be sent an insemination code: the AI charge is recovered from her milk payout, so she qualifies only once she has poured at least the standard AI rate.
+      summary: Upload the Member-wise Procurement report
+      tags:
+      - master-data
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MasterUploadRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MasterUploadRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '202':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DataUploadLog'
+          description: ''
+  /api/v1/admin/uploads/procurement-final/:
+    post:
+      operationId: admin_uploads_procurement_final_create
+      description: |-
+        The same SAP MemberWiseProcurementReport shape, but sent as a cycle's **final payment** (the ZRPAYTM export). Importing it settles that cycle: its rows are flagged final, so the milk no longer counts toward current AI eligibility — the charges were already recovered when the cycle was paid.
+
+        Eligibility then reads the latest **open** cycle instead: the ongoing daily procurement whose final payment has not been uploaded yet.
+      summary: Upload the cycle's Final Payment (ZRPAYTM) report
       tags:
       - master-data
       requestBody:
@@ -1813,11 +2621,13 @@ paths:
           enum:
           - admin
           - mait
+          - normal_user
           - store
           - super_admin
         description: |-
           * `super_admin` - Super Admin
           * `admin` - Admin / Back-office
+          * `normal_user` - Normal User
           * `mait` - Mait (Field Agent)
           * `store` - Store keeper
       - name: search
@@ -1960,7 +2770,7 @@ paths:
 
         Separate from `/admin/users/` because much of the roster has no login yet, and a user-only list would show the handful already activated and silently omit everyone still waiting.
 
-        Filter with `?needs_mobile=true`, `?activated=false`, `?mpp=<code>` or `?search=<name or code>`.
+        Filter with `?needs_mobile=true`, `?activated=false`, `?account_active=false` (activated but since deactivated), `?mpp=<code>` or `?search=<name or code>`.
 
         Retired records are excluded unless `?include_retired=true`. Those are the pseudo-Maits the MPP master used to mint from its Sahayak column, kept so old AI events still name somebody (SRS §18.2).
       summary: The Mait roster
@@ -2018,9 +2828,10 @@ paths:
   /api/v1/admin/users/pending-maits/:
     get:
       operationId: admin_users_pending_maits_retrieve
-      description: Maits with no login yet, so an admin can work through them. `needs_mobile`
-        flags the ones whose SAP record has no number — those cannot receive an OTP
-        until one is supplied at activation.
+      description: |-
+        Maits with no login yet, so an admin can work through them. `needs_mobile` flags the ones whose SAP record has no number — those cannot receive an OTP until one is supplied at activation.
+
+        Filter the list with `?search=<name or code>` — the queue runs to hundreds, and the activation form searches it so the right person is found without scrolling. The `summary` counts stay on the whole backlog, not the search.
       summary: Maits awaiting activation
       tags:
       - auth
@@ -2402,8 +3213,10 @@ paths:
   /api/v1/ai-events/:
     get:
       operationId: ai_events_list
-      description: 'Scoped to the caller: a Mait sees their own captures, an admin
-        sees all of them. Filter with `status`, `mpp`, `mait`, `date_from` and `date_to`.'
+      description: |-
+        Scoped to the caller: a Mait sees their own captures, an admin sees all of them. Filter with `status`, `mpp`, `mait` (id) or `mait_code`, `date_from` and `date_to`, or `search` — one box that matches the event number, the farmer by name, member code or mobile, the MPP code, the straw number, and the Mait by name or code — so one term and a date range answers 'this event' or 'this person's events for this period'.
+
+        Alongside the page, `summary` carries the status split of the **whole** filtered set, not just the rows on this page: `completed`, `unfinished` (the captures still waiting on a Mait) and `cancelled`. The dashboard counts only the completed ones, so this is what reconciles the two — a day the dashboard calls seven and this list shows eight is seven completed and one still unfinished.
       summary: List AI events
       parameters:
       - in: query
@@ -2416,6 +3229,18 @@ paths:
         schema:
           type: string
           format: date
+      - in: query
+        name: farmer_check
+        schema:
+          type: string
+          enum:
+          - office_call
+          - office_call_unmatched
+        description: |-
+          How the farmer was checked, where the phone did it with no signal: against a code the office phoned her, proved on arrival against what the office issued. Blank for a check the server did itself, by SMS or the office's code.
+
+          * `office_call` - Office code, checked with no signal
+          * `office_call_unmatched` - Code the office never issued
       - name: limit
         required: false
         in: query
@@ -2426,6 +3251,10 @@ paths:
         name: mait
         schema:
           type: number
+      - in: query
+        name: mait_code
+        schema:
+          type: string
       - in: query
         name: mpp
         schema:
@@ -2541,6 +3370,55 @@ paths:
               schema:
                 $ref: '#/components/schemas/AIEventDetail'
           description: ''
+    delete:
+      operationId: ai_events_destroy
+      description: |-
+        Admin only, and the one irreversible action on this endpoint. Removes the event and the records attached to it — straws, consumables, timeline and pregnancy checks — in one transaction, together with its payment row. For a back-office correction: a test capture, a duplicate, or an event recorded against the wrong farmer.
+
+        The inventory ledger is not rewound: a straw a completed event spent stays spent. Every deletion is written to the audit log with the event's key details and any payment it carried.
+      summary: Delete an AI event
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this ai event.
+        required: true
+      tags:
+      - ai-events
+      security:
+      - jwtAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/ai-events/{id}/cancel/:
+    post:
+      operationId: ai_events_cancel_create
+      description: |-
+        The Mait's own way to abandon a capture they will never finish — the farmer walked off, the wrong animal was picked, the photo was never going to be taken. It moves the event to `cancelled`, which is terminal and deducts no stock.
+
+        **It releases the held straw.** A straw is held by an unfinished capture and offered to no other until that capture closes; cancelling closes it, so the straw is free for the next insemination again at once (no stock was ever deducted — that only happens at completion).
+
+        Only the Mait's **own** event, and only while it is still unfinished: a completed capture cannot be discarded (the insemination happened and the straw is spent), and an already-cancelled one comes back unchanged — the same no-op a lost-response retry from the offline queue needs. Send the capture's `client_uuid` as the idempotency key. An optional `reason` is kept on the record and the timeline.
+      summary: Discard an unfinished capture (Mait)
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this ai event.
+        required: true
+      tags:
+      - ai-events
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AIEvent'
+          description: ''
   /api/v1/ai-events/{id}/complete/:
     post:
       operationId: ai_events_complete_create
@@ -2573,6 +3451,99 @@ paths:
           multipart/form-data:
             schema:
               $ref: '#/components/schemas/AIEventCompleteRequest'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AIEvent'
+          description: ''
+  /api/v1/ai-events/{id}/finalize/:
+    post:
+      operationId: ai_events_finalize_create
+      description: |-
+        The Mait's own one-request close of a **member** capture: attach the proof photo, record her verified ₹ deduction, deduct one straw, complete the event and book its pregnancy check — all in a single call.
+
+        It exists for the weak-network case the step-by-step close cannot survive. Those steps are three ordered round trips (photo, payment, complete), and on a village connection they do not always arrive in order: the completion reaches the server ahead of its own photo and is refused against a `straw_verified` event. Carrying both in one request makes that impossible.
+
+        Multipart: `photo`, `gps_lat`, `gps_lng`, and optionally `performed_at`. The photo may be omitted **only** when it is already on file (the other half of the race — the photo landed, the completion was lost); otherwise it is required.
+
+        Member only — a non-member authorises her own payment with a code, which this path cannot stand in for. An unpriced breed is refused (`400`), and nothing is touched. A replay of an already-completed event is a no-op that returns it as it stands. Send `Idempotency-Key` from the offline queue.
+      summary: Finish a member capture in one step (photo + complete)
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this ai event.
+        required: true
+      tags:
+      - ai-events
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AIEventPhotoRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AIEventPhotoRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AIEvent'
+          description: ''
+  /api/v1/ai-events/{id}/force-complete/:
+    post:
+      operationId: ai_events_force_complete_create
+      description: |-
+        The deliberate exception to office completion: close a **member** capture the Mait left stuck whose **proof photo never reached the server** — the handset lost it, or it was never taken. It records the same verified ₹ deduction and deducts the same one straw the ordinary close does, and books the pregnancy check — but attaches no photo, so the record carries **no proof**. The timeline and the audit both say so.
+
+        This waives the evidence an insemination normally cannot complete without, so it is for the records the Mait genuinely cannot finish from the phone, not a shortcut past a photo that is merely on its way. Member only (a non-member authorises her own payment with a code the office cannot enter), and an unpriced breed is refused (`400`). A replay of an already-completed event is a no-op.
+      summary: Complete a member capture WITHOUT its proof photo (office)
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this ai event.
+        required: true
+      tags:
+      - ai-events
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AIEvent'
+          description: ''
+  /api/v1/ai-events/{id}/office-complete/:
+    post:
+      operationId: ai_events_office_complete_create
+      description: |-
+        The office's counterpart to the Mait's own completion, for a capture the Mait left stuck. The Mait's `complete` is barred to an admin on purpose — nobody should close an insemination they were not at — so this is the one narrow door the office gets, and it is deliberately kept narrow.
+
+        Only a **member** capture at `photo_captured` or `payment_pending` whose ₹100 deduction is already **recorded and verified**. A non-member pays on the spot against her own authorisation code, which the office cannot stand in for, so a non-member is refused here. An event with no verified payment is refused too — the money is finance's to record, not this endpoint's to invent.
+
+        Where it applies it does exactly what the handset would: advances `photo_captured → payment_pending` if needed, then deducts the straw and closes the event in one transaction. Already-completed is a no-op. Audited as an office completion with the acting admin on the event's own timeline.
+      summary: Complete a stuck event from the office (admin)
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this ai event.
+        required: true
+      tags:
+      - ai-events
       security:
       - jwtAuth: []
       responses:
@@ -2620,6 +3591,32 @@ paths:
               schema:
                 $ref: '#/components/schemas/AIEvent'
           description: ''
+  /api/v1/ai-events/{id}/photo-status/:
+    get:
+      operationId: ai_events_photo_status_retrieve
+      description: A read-only fallback for the mobile client to confirm a proof photo
+        has landed, for when the upload's own response was lost on a village connection.
+        Returns whether the photo is on file and, once it is, the full URL, the thumbnail
+        URL and the SHA-256 checksum. Writes nothing and is safe to poll.
+      summary: Poll the proof photo's status
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this ai event.
+        required: true
+      tags:
+      - ai-events
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AIEventPhotoStatus'
+          description: ''
   /api/v1/ai-events/{id}/timeline/:
     get:
       operationId: ai_events_timeline_list
@@ -2638,6 +3635,18 @@ paths:
         schema:
           type: string
           format: date
+      - in: query
+        name: farmer_check
+        schema:
+          type: string
+          enum:
+          - office_call
+          - office_call_unmatched
+        description: |-
+          How the farmer was checked, where the phone did it with no signal: against a code the office phoned her, proved on arrival against what the office issued. Blank for a check the server did itself, by SMS or the office's code.
+
+          * `office_call` - Office code, checked with no signal
+          * `office_call_unmatched` - Code the office never issued
       - in: path
         name: id
         schema:
@@ -2654,6 +3663,10 @@ paths:
         name: mait
         schema:
           type: number
+      - in: query
+        name: mait_code
+        schema:
+          type: string
       - in: query
         name: mpp
         schema:
@@ -2708,6 +3721,38 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PaginatedAIEventTimelineList'
+          description: ''
+  /api/v1/ai-events/bulk-delete/:
+    post:
+      operationId: ai_events_bulk_delete_create
+      description: |-
+        Admin only. The same delete as the single route, for a selection of events — the portal's bulk action. Ids outside the caller's scope (a zonal manager's) are silently skipped and returned in `missing`; everything deletable goes in one transaction, so the call either removes them all or, on an error, none.
+
+        Returns `deleted` (the ids removed), `deleted_count`, and `missing` (ids that were not found or not in scope).
+      summary: Delete several AI events at once
+      tags:
+      - ai-events
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AIEventBulkDeleteRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AIEventBulkDeleteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AIEventBulkDeleteRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
           description: ''
   /api/v1/animals/:
     post:
@@ -2829,6 +3874,29 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Animal'
+          description: ''
+  /api/v1/auth/app-version/:
+    get:
+      operationId: auth_app_version_retrieve
+      description: |-
+        The mobile app version the server expects, and a bilingual nudge to update.
+
+        Checked at startup. The app compares its own version to ``min`` and ``latest`` and, when it
+        is behind, shows the ``message`` — in English and Hindi both — with a button to install the
+        new build from ``update_url``. Public and unauthenticated, because an app too old to sign in
+        still has to be able to learn that it is too old.
+      summary: Required mobile app version
+      tags:
+      - auth
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
           description: ''
   /api/v1/auth/login/:
     post:
@@ -3004,6 +4072,79 @@ paths:
               schema:
                 $ref: '#/components/schemas/TokenPair'
           description: ''
+  /api/v1/auth/password/reset/request/:
+    post:
+      operationId: auth_password_reset_request_create
+      description: |-
+        For an Admin who has forgotten their portal password. The code goes to the mobile number already on the account, never to one the caller supplies.
+
+        Always returns 200 with the same body, whether or not the username exists or has a number on file — confirming either would let anyone enumerate office accounts. Maits have no password and are never eligible. Throttled `password_reset_request`.
+      summary: Request a password-reset OTP
+      tags:
+      - auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordResetRequestRequest'
+            examples:
+              Request:
+                value:
+                  username: admin
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PasswordResetRequestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PasswordResetRequestRequest'
+        required: true
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+              examples:
+                Request:
+                  value:
+                    username: admin
+          description: ''
+  /api/v1/auth/password/reset/verify/:
+    post:
+      operationId: auth_password_reset_verify_create
+      description: Checks the OTP sent by `/auth/password/reset/request/` and, if
+        it holds, sets the new password. The same OTP rules apply — five-minute expiry,
+        three attempts. A wrong username, a wrong code and an expired code are deliberately
+        indistinguishable so neither the account nor the code can be probed. Throttled
+        `password_reset_verify`.
+      summary: Verify a reset OTP and set a new password
+      tags:
+      - auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordResetVerifyRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PasswordResetVerifyRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PasswordResetVerifyRequest'
+        required: true
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
   /api/v1/auth/refresh/:
     post:
       operationId: auth_refresh_create
@@ -3121,6 +4262,54 @@ paths:
                 type: object
                 additionalProperties: {}
           description: ''
+  /api/v1/dashboard/ai-geo/:
+    get:
+      operationId: dashboard_ai_geo_retrieve
+      description: |-
+        The location of each completed insemination that carries one, for the dashboard's Uttar Pradesh map (SRS §6.7). The portal shades each district by how many points fall in it and overlays the points themselves, so the belts where the work is happening read at a glance.
+
+        Points only — the district tally is computed in the browser against the bundled UP district outlines, from the same points the overlay draws, so the shading and the dots can never disagree. The newest `MAX_GEO_POINTS` in the window are returned; a capture with no GPS (a photo taken with location off) simply is not on the map.
+      summary: Where AI was made — GPS points for the map
+      parameters:
+      - in: query
+        name: days
+        schema:
+          type: integer
+        description: Window, up to 365. Default 120.
+      tags:
+      - dashboard
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/dashboard/carry-forward/:
+    get:
+      operationId: dashboard_carry_forward_retrieve
+      description: Members whose milk has not yet covered their AI charge — the count,
+        the total owed and the heaviest as sample lines. On its own endpoint rather
+        than in `/dashboard/summary/` because it is a seconds-long computation and
+        must not hold up the headline tiles. It is informational (a carry-forward
+        is normal operation, not a fault), so it is kept out of the red "needs attention"
+        exception badge. Global, not scoped.
+      summary: Unsettled-AI (carry-forward) panel
+      tags:
+      - dashboard
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
   /api/v1/dashboard/mait-performance/:
     get:
       operationId: dashboard_mait_performance_retrieve
@@ -3195,6 +4384,8 @@ paths:
         AI events today, this week, this month and lifetime, the all-time highs, and the exception queues (SRS §6.7.1, §6.7.2, §6.7.6) and conception rate (§9.11).
 
         The month comparison is against the *same day* last month, not the whole of it — a month-to-date total against a completed month always looks like a collapse.
+
+        The unsettled-AI (carry-forward) panel is NOT here — it is a seconds-long computation and lived on its own endpoint (`/dashboard/carry-forward/`) so the headline tiles and chart render instantly rather than waiting on it.
       summary: Headline counts and exceptions
       tags:
       - dashboard
@@ -3761,6 +4952,58 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaginatedMaitInventoryList'
           description: ''
+  /api/v1/mait/offline-pack/:
+    get:
+      operationId: mait_offline_pack_retrieve
+      description: |-
+        Everything the capture flow needs that is not one MPP's farmers: the collection points this Mait covers and the active breed list. The app then fetches `/mait/offline-pack/{mpp_code}/` for each MPP. `server_time` is what to send as `since` next time.
+
+        `field_keys` are this Mait's keys for the next seven days, for checking a farmer with no signal against a code the office phoned her (`accounts.field_codes`); `office_phone` is the number to ring for one.
+      summary: The offline pack's index — the Mait's MPPs and the breeds
+      tags:
+      - mait
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/mait/offline-pack/{mpp_code}/:
+    get:
+      operationId: mait_offline_pack_retrieve_2
+      description: The members and non-members at one of the Mait's MPPs, each with
+        her animals and their AI history. With `since` (the last `server_time`), only
+        farmers changed after it — her record, an animal, or an insemination on one.
+        `member_codes` and `non_member_ids` always list everyone still at the MPP,
+        so the app can drop farmers who left. `404` for an MPP the Mait does not cover.
+      summary: One MPP's farmers for the offline pack
+      parameters:
+      - in: path
+        name: mpp_code
+        schema:
+          type: string
+        required: true
+      - in: query
+        name: since
+        schema:
+          type: string
+        description: The `server_time` of the last answer. Omit for everything.
+      tags:
+      - mait
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
   /api/v1/members/:
     get:
       operationId: members_list
@@ -3800,6 +5043,11 @@ paths:
         schema:
           type: string
         description: Restrict to one MPP. The mobile app always sends this.
+      - in: query
+        name: no_mobile
+        schema:
+          type: boolean
+        description: '`true` for only the members with no usable number on file.'
       - name: offset
         required: false
         in: query
@@ -3816,7 +5064,7 @@ paths:
         name: search
         schema:
           type: string
-        description: Matches member name, member code or mobile number.
+        description: Matches member name, member code, SAP vendor code or mobile number.
       tags:
       - master-data
       security:
@@ -3863,6 +5111,36 @@ paths:
         and rate-limited — a reveal is a deliberate act about one person, not a way
         to read the roll.
       summary: A member's full Aadhaar, for an Admin to check it (audited)
+      parameters:
+      - in: path
+        name: member_code
+        schema:
+          type: string
+        required: true
+      tags:
+      - master-data
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/members/{member_code}/history/:
+    get:
+      operationId: members_history_retrieve
+      description: 'A member who moves to another MPP is given a new member code there;
+        her SAP vendor code stays the same. So the member master holds her twice —
+        the old code and the new — and her inseminations are split between them. This
+        puts them back together by the vendor code: `codes` is every member code that
+        vendor has had (`current` marks the one asked about), and `events` is every
+        AI event under any of them, newest first, each saying which code it was recorded
+        against. A member with no vendor code on file has only her own code. Capped
+        at the latest 500 events.'
+      summary: Every member code she has had, and the inseminations under each
       parameters:
       - in: path
         name: member_code
@@ -3928,6 +5206,35 @@ paths:
         Backed by the ``member_mpp_name_idx`` composite index — the table holds 105k+ rows, so an
         unindexed search here would be the slowest thing a Mait does all day.
       summary: Every change the office made to a member's number
+      parameters:
+      - in: path
+        name: member_code
+        schema:
+          type: string
+        required: true
+      tags:
+      - master-data
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/members/{member_code}/procurement/:
+    get:
+      operationId: members_procurement_retrieve
+      description: 'Her stored procurement is SAP''s overlapping cumulative snapshots;
+        this returns them grouped into the dairy''s three decadal payment cycles (1st–10th,
+        11th–20th, 21st–end), each de-duplicated so the overlapping windows are not
+        summed. Newest first: the first cycle (`is_current`) is the open, running
+        one — `available` is its milk net of the AI already drawn from it — and a
+        `settled` cycle carries a final ZRPAYTM payment, so it reports `net_value`
+        and the `deduction` recovered. The procurement-history screen reads this.'
+      summary: A member's milk procurement, as clean decadal cycles
       parameters:
       - in: path
         name: member_code
@@ -4645,14 +5952,46 @@ paths:
                 type: object
                 additionalProperties: {}
           description: ''
+  /api/v1/push/register/:
+    post:
+      operationId: push_register_create
+      description: |-
+        Upsert the caller's Expo push token (POST /push/register/).
+
+        Any signed-in account may register; a Mait's device is the one that matters, but gating by
+        role here would only make the client guess who is allowed. Idempotent: the token is the
+        key, so a device that moves to a new user is re-pointed rather than duplicated, and a
+        re-registered token is simply reactivated. New, additive endpoint — nothing depends on it.
+      summary: Register this handset for push notifications
+      tags:
+      - push
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PushDeviceRegisterRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PushDeviceRegisterRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PushDeviceRegisterRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          description: No response body
   /api/v1/reports/export/:
     get:
       operationId: reports_export_retrieve
       description: |-
-        Filter with `date_from`, `date_to`, `mpp`, `mait` and `status`.
+        Filter with `date_from`, `date_to`, `mpp`, `mait`, `status` and `search` (which matches a member's SAP vendor too).
+
+        Codes are text cells, so a member code keeps its leading zero.
 
         Personal data is excluded: the file leaves this system, so it carries no Aadhaar, no bank details and no full mobile number. Every export is audit-logged against the admin who ran it, including the filters used.
-      summary: Export AI events as CSV
+      summary: Export AI events as an Excel workbook
       parameters:
       - in: query
         name: date_from
@@ -4805,12 +6144,12 @@ paths:
       description: |-
         Who agreed to a check and who did not, one row per check.
 
-        `owner_consent` is the column this report exists for: **Accepted** where somebody examined the animal, **Declined** where the owner refused, and **Not visited yet** where the check is still owed. `outcome` carries the raw value beside it for filtering.
+        `Owner consent` is the column this report exists for: **Accepted** where somebody examined the animal, **Declined** where the owner refused, and **Not visited yet** where the check is still owed. `Outcome` carries the raw value beside it for filtering.
 
         Filter with `date_from` / `date_to` (on the due date), `mait`, `mpp`, `outcome` and `consent`. `search` matches a Mait's name or vendor code, so a file taken from the oversight screen matches what was on it.
 
         Mobile numbers are masked and Aadhaar is absent, as in every export: the file leaves this system. Every export is audit-logged against the admin who ran it.
-      summary: Export pregnancy diagnosis as CSV
+      summary: Export pregnancy diagnosis as an Excel workbook
       parameters:
       - in: query
         name: consent
@@ -4859,6 +6198,66 @@ paths:
                 type: string
                 format: binary
           description: ''
+  /api/v1/reports/sugam/:
+    get:
+      operationId: reports_sugam_retrieve
+      description: |-
+        One row per finalised AI event in the window, in SUGAM's fixed column order.
+
+        **Demand date.** Every row carries the window's last day (`date_to`, or today when it is omitted) — a demand is raised on a date, not spread across the days its events happened.
+
+        **Eligible first.** Members the milk gate counts as eligible sort to the top (their charge is settled against milk the dairy already owes them); members below the bar and non-members follow. Within each group the rows read by BMC, MPP and member.
+
+        **Eligibility column.** The last column says it in words: **Eligible** where the milk gate clears the member, **Not eligible** where she is below the bar, and **Non-member (cash)** where the gate does not apply. So eligible and non-eligible AI can be filtered apart, not just read from the order.
+
+        **Carry-forward & Balance.** A member's AI is recovered from her milk, but only after her share EMI (≈₹1.60/L). When a cycle's milk cannot cover both, the unrecovered AI rolls into the next cycle's demand: such members appear at the very top as **CARRY FORWARDED** rows. The final **Balance (₹)** column carries the AI each member still owes as of this demand.
+
+        A completed event is **Approved**; a cancelled one is **Rejected**, with its reason in the last column. Codes are text cells, so a member code keeps its leading zero. Every export is audit-logged against the admin who ran it.
+      summary: Export the SUGAM demand format as an Excel workbook
+      parameters:
+      - in: query
+        name: date_from
+        schema:
+          type: string
+        description: Event day on or after, YYYY-MM-DD
+      - in: query
+        name: date_to
+        schema:
+          type: string
+        description: Event day on or before, YYYY-MM-DD; also the demand date on every
+          row
+      tags:
+      - reports
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: string
+                format: binary
+          description: ''
+  /api/v1/reports/unsettled/:
+    get:
+      operationId: reports_unsettled_retrieve
+      description: |-
+        Every member whose milk has not yet covered her AI charge, with the run of cycles still carrying it and the balance owed — the download behind the dashboard's Unsettled AI panel.
+
+        Global, like the panel itself: a carry-forward balance is somebody's to settle whoever is looking, so the figure matches the panel's count rather than a zone's slice. No personal data beyond the member's name and the codes a balance is reconciled against. Audit-logged against the admin who ran it.
+      summary: Export unsettled AI (carry-forward) balances as an Excel workbook
+      tags:
+      - reports
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: string
+                format: binary
+          description: ''
   /api/v1/semen-batches/{unique_no}/validate/:
     get:
       operationId: semen_batches_validate_retrieve
@@ -4886,6 +6285,133 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/StrawValidation'
+          description: ''
+  /api/v1/service-requests/:
+    get:
+      operationId: service_requests_list
+      description: Back-office accounts see every request (filterable by `status`,
+        `mpp_code`, `mait`, `member_code`). A Mait sees only the requests mapped to
+        them. `open=true` narrows either view to unfulfilled requests (pending / acknowledged
+        / in progress) — what the handset's home bell counts, so acknowledging does
+        not clear it.
+      summary: List AI service requests
+      parameters:
+      - name: limit
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - name: offset
+        required: false
+        in: query
+        description: The initial index from which to return the results.
+        schema:
+          type: integer
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      tags:
+      - service-requests
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedAIServiceRequestList'
+          description: ''
+    post:
+      operationId: service_requests_create
+      summary: Raise an AI service request (back-office only)
+      tags:
+      - service-requests
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AIServiceRequestCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AIServiceRequestCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AIServiceRequestCreateRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AIServiceRequestCreate'
+          description: ''
+  /api/v1/service-requests/{id}/:
+    get:
+      operationId: service_requests_retrieve
+      summary: Retrieve one AI service request
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this AI service request.
+        required: true
+      tags:
+      - service-requests
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AIServiceRequest'
+          description: ''
+  /api/v1/service-requests/{id}/status/:
+    post:
+      operationId: service_requests_status_create
+      summary: Transition a request's status
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this AI service request.
+        required: true
+      tags:
+      - service-requests
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AIServiceRequestStatusRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AIServiceRequestStatusRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AIServiceRequestStatusRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AIServiceRequest'
           description: ''
   /api/v1/store/:
     get:
@@ -5145,6 +6671,141 @@ paths:
                 type: object
                 additionalProperties: {}
           description: ''
+  /api/v1/sync/maits/:
+    get:
+      operationId: sync_maits_list
+      summary: Sync feed — Maits
+      parameters:
+      - name: limit
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: modified_since
+        schema:
+          type: string
+        description: ISO8601; rows updated at/after this.
+      - name: offset
+        required: false
+        in: query
+        description: The initial index from which to return the results.
+        schema:
+          type: integer
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      tags:
+      - sync
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedMaitFeedList'
+          description: ''
+  /api/v1/sync/members/:
+    get:
+      operationId: sync_members_list
+      summary: Sync feed — Members
+      parameters:
+      - name: limit
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: modified_since
+        schema:
+          type: string
+        description: ISO8601; rows updated at/after this.
+      - name: offset
+        required: false
+        in: query
+        description: The initial index from which to return the results.
+        schema:
+          type: integer
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      tags:
+      - sync
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedMemberFeedList'
+          description: ''
+  /api/v1/sync/mpps/:
+    get:
+      operationId: sync_mpps_list
+      summary: Sync feed — MPPs
+      parameters:
+      - name: limit
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: modified_since
+        schema:
+          type: string
+        description: ISO8601; rows updated at/after this.
+      - name: offset
+        required: false
+        in: query
+        description: The initial index from which to return the results.
+        schema:
+          type: integer
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      tags:
+      - sync
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedMppFeedList'
+          description: ''
   /api/v1/zonal/:
     get:
       operationId: zonal_retrieve
@@ -5169,7 +6830,7 @@ paths:
     get:
       operationId: zonal_approvals_retrieve
       description: |-
-        Oldest first — the Mait who has waited longest is the one to answer. Each row carries what the decision turns on: what that Mait already holds of the item, what the depot serving them can still promise (`in_store`, or `-1` where no depot serves them yet), and how long it has sat.
+        Newest first — the request that has just come in is the one a manager opens the screen to answer; how long the oldest has waited is on the zonal home. Each row carries what the decision turns on: what that Mait already holds of the item, what the depot serving them can still promise (`in_store`, or `-1` where no depot serves them yet), and how long it has sat.
 
         `coverage` is that in one word: `ready`, `short`, `empty`, `no-store`.
 
@@ -5183,6 +6844,40 @@ paths:
         description: Mait name, vendor code, or IND-13
       tags:
       - zonal
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/zonal/assignments/:
+    post:
+      operationId: zonal_assignments_create
+      description: |-
+        Assign one MPP, by its code, to one Mait, by their Sahayak vendor code — the phone-side of the portal's Assignment screen (W19), one point at a time rather than a workbook.
+
+        **Scoped to the MPP, not the Mait.** A manager may only move a collection point that reports into their own zone; a code outside it is a `404`, because whether a point exists in the next zone along is not this account's to learn. The Mait on the other end may be any active Mait — a point is a thing of the zone, a Mait is not.
+
+        The move is absolute: the point leaves whoever held it before and its members go with it (SRS §6.2.2–6.2.3). The previous holder is named back in `moved_from` so the screen can say whose round just changed.
+      summary: Hand a collection point to a Mait
+      tags:
+      - zonal
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssignMppRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AssignMppRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AssignMppRequest'
+        required: true
       security:
       - jwtAuth: []
       responses:
@@ -5331,6 +7026,66 @@ paths:
                 type: object
                 additionalProperties: {}
           description: ''
+  /api/v1/zonal/lookup/:
+    get:
+      operationId: zonal_lookup_retrieve
+      description: |-
+        A read-only lookup for a manager standing at a crate with a code in front of them, answering it both ways at once off one query.
+
+        **Search a Mait** by name or Sahayak vendor code and `maits` carries them with every collection point they hold — its TR code and its name — so a manager can read back the round. **Type an MPP's TR code** (or part of its name) and `mpps` carries the point with the Mait it is assigned to, or `null` where it is held by nobody.
+
+        The point lookup is scoped to the manager's own zones — a code outside them simply does not appear, the same silence the assign screen gives it. The Mait lookup is across every active Mait, because a manager may want to read back the coverage of one who holds nothing here yet. An empty `q` returns two empty lists rather than the whole network.
+      summary: Look up a Mait's points, or a point's Mait
+      parameters:
+      - in: query
+        name: q
+        schema:
+          type: string
+        description: A Mait name or vendor code, or an MPP's TR code or name.
+      tags:
+      - zonal
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/zonal/maits/:
+    get:
+      operationId: zonal_maits_retrieve
+      description: |-
+        Who a manager can give a collection point to.
+
+        Default is the roster of this zone — the Maits a manager already works with, which is who
+        a reassignment moves a point *between*. A search widens to every active Mait by name or
+        code, because the other half of the job is handing a point to a Mait who covers nothing
+        here yet, and that Mait is by definition not in the zone list until they do.
+      summary: The Maits a manager can assign to
+      parameters:
+      - in: query
+        name: q
+        schema:
+          type: string
+        description: Search by name or Sahayak vendor code. Without it the list is
+          the Maits already covering a collection point in this zone; with it the
+          search runs across every active Mait, so a manager can hand a point to one
+          who has none here yet.
+      tags:
+      - zonal
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
   /api/v1/zonal/stock/:
     get:
       operationId: zonal_stock_retrieve
@@ -5396,6 +7151,10 @@ components:
         mait_code:
           type: string
           readOnly: true
+        mait_mobile:
+          type: string
+          readOnly: true
+          default: ''
         payment:
           allOf:
           - $ref: '#/components/schemas/PaymentSummary'
@@ -5413,6 +7172,16 @@ components:
           type: string
           readOnly: true
           default: ''
+        sap_vendor_code:
+          type: string
+          readOnly: true
+          default: ''
+        other_member_codes:
+          type: array
+          items:
+            type: object
+            additionalProperties: {}
+          readOnly: true
         non_member:
           type: integer
           readOnly: true
@@ -5452,6 +7221,11 @@ components:
           type: string
           nullable: true
           readOnly: true
+        procurement:
+          type: object
+          additionalProperties: {}
+          nullable: true
+          readOnly: true
         straw_unique_no:
           type: string
           readOnly: true
@@ -5469,6 +7243,19 @@ components:
         ai_photo_url:
           type: string
           readOnly: true
+        ai_photo_thumbnail_url:
+          type: string
+          readOnly: true
+          description: A small variant of the proof photo, generated server-side on
+            upload, for lists and the portal to show without pulling the full image.
+            Blank where generation failed — the full photo is the record; the thumbnail
+            is only a convenience.
+        ai_photo_checksum:
+          type: string
+          readOnly: true
+          description: SHA-256 of the uploaded photo bytes, so a stored image can
+            be proved to be the one the handset sent. Blank on records uploaded before
+            this was recorded.
         photo_source:
           allOf:
           - $ref: '#/components/schemas/PhotoSourceEnum'
@@ -5514,11 +7301,22 @@ components:
         cancelled_reason:
           type: string
           readOnly: true
+        farmer_check:
+          allOf:
+          - $ref: '#/components/schemas/FarmerCheckEnum'
+          readOnly: true
+          description: |-
+            How the farmer was checked, where the phone did it with no signal: against a code the office phoned her, proved on arrival against what the office issued. Blank for a check the server did itself, by SMS or the office's code.
+
+            * `office_call` - Office code, checked with no signal
+            * `office_call_unmatched` - Code the office never issued
         created_at:
           type: string
           format: date-time
           readOnly: true
       required:
+      - ai_photo_checksum
+      - ai_photo_thumbnail_url
       - ai_photo_url
       - amount_due
       - animal
@@ -5531,12 +7329,14 @@ components:
       - created_at
       - doses
       - ear_tag_no
+      - farmer_check
       - gps_lat
       - gps_lng
       - gps_source
       - id
       - mait
       - mait_code
+      - mait_mobile
       - mait_name
       - member
       - member_code
@@ -5544,16 +7344,31 @@ components:
       - mpp_code
       - mpp_name
       - non_member
+      - other_member_codes
       - owner_name
       - owner_type
       - payment
       - performed_at
       - photo_source
+      - procurement
+      - sap_vendor_code
       - semen_breed
       - status
       - status_display
       - stock_deducted
       - straw_unique_no
+    AIEventBulkDeleteRequest:
+      type: object
+      description: The ids of the events a bulk delete should remove.
+      properties:
+        ids:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+          maxItems: 200
+      required:
+      - ids
     AIEventCompleteRequest:
       type: object
       description: |-
@@ -5632,13 +7447,11 @@ components:
           maxLength: 30
         doses:
           type: integer
-          maximum: 5
+          maximum: 1
           minimum: 1
           default: 1
-          description: How many straws of the breed this insemination used. Two in
-            one visit is ordinary practice on a difficult animal; every one of them
-            comes off the Mait's flask, and the capture is refused if the flask cannot
-            cover them.
+          description: Always 1. The dairy's rule is one semen per animal per AI;
+            the next may be given 21 days later if she has not conceived (`ai_events.rules`).
         consumables:
           type: array
           items:
@@ -5652,6 +7465,17 @@ components:
             a straw: one of that breed is held from the Mait''s stock and deducted
             at completion, with no number read and no goblet lifted out of the nitrogen.'
           maxLength: 30
+        office_code:
+          type: string
+          minLength: 1
+          description: The office's code the farmer read out, where the phone checked
+            her with no signal. Proved here against what the office issued; the event
+            is recorded either way.
+          pattern: ^\d{4,8}$
+        office_code_day:
+          type: string
+          format: date
+          description: The day the phone checked it — the day of the key it used.
       required:
       - animal_id
       - client_uuid
@@ -5703,6 +7527,10 @@ components:
         mait_code:
           type: string
           readOnly: true
+        mait_mobile:
+          type: string
+          readOnly: true
+          default: ''
         payment:
           allOf:
           - $ref: '#/components/schemas/PaymentSummary'
@@ -5720,6 +7548,16 @@ components:
           type: string
           readOnly: true
           default: ''
+        sap_vendor_code:
+          type: string
+          readOnly: true
+          default: ''
+        other_member_codes:
+          type: array
+          items:
+            type: object
+            additionalProperties: {}
+          readOnly: true
         non_member:
           type: integer
           readOnly: true
@@ -5759,6 +7597,11 @@ components:
           type: string
           nullable: true
           readOnly: true
+        procurement:
+          type: object
+          additionalProperties: {}
+          nullable: true
+          readOnly: true
         straw_unique_no:
           type: string
           readOnly: true
@@ -5776,6 +7619,19 @@ components:
         ai_photo_url:
           type: string
           readOnly: true
+        ai_photo_thumbnail_url:
+          type: string
+          readOnly: true
+          description: A small variant of the proof photo, generated server-side on
+            upload, for lists and the portal to show without pulling the full image.
+            Blank where generation failed — the full photo is the record; the thumbnail
+            is only a convenience.
+        ai_photo_checksum:
+          type: string
+          readOnly: true
+          description: SHA-256 of the uploaded photo bytes, so a stored image can
+            be proved to be the one the handset sent. Blank on records uploaded before
+            this was recorded.
         photo_source:
           allOf:
           - $ref: '#/components/schemas/PhotoSourceEnum'
@@ -5821,6 +7677,15 @@ components:
         cancelled_reason:
           type: string
           readOnly: true
+        farmer_check:
+          allOf:
+          - $ref: '#/components/schemas/FarmerCheckEnum'
+          readOnly: true
+          description: |-
+            How the farmer was checked, where the phone did it with no signal: against a code the office phoned her, proved on arrival against what the office issued. Blank for a check the server did itself, by SMS or the office's code.
+
+            * `office_call` - Office code, checked with no signal
+            * `office_call_unmatched` - Code the office never issued
         created_at:
           type: string
           format: date-time
@@ -5829,10 +7694,23 @@ components:
           type: array
           items: {}
           readOnly: true
+        owner_detail:
+          type: object
+          additionalProperties: {}
+          nullable: true
+          readOnly: true
+        animal_detail:
+          type: object
+          additionalProperties: {}
+          nullable: true
+          readOnly: true
       required:
+      - ai_photo_checksum
+      - ai_photo_thumbnail_url
       - ai_photo_url
       - amount_due
       - animal
+      - animal_detail
       - animal_type
       - breed
       - cancelled_reason
@@ -5842,12 +7720,14 @@ components:
       - created_at
       - doses
       - ear_tag_no
+      - farmer_check
       - gps_lat
       - gps_lng
       - gps_source
       - id
       - mait
       - mait_code
+      - mait_mobile
       - mait_name
       - member
       - member_code
@@ -5855,17 +7735,103 @@ components:
       - mpp_code
       - mpp_name
       - non_member
+      - other_member_codes
+      - owner_detail
       - owner_name
       - owner_type
       - payment
       - performed_at
       - photo_source
       - pregnancy_checks
+      - procurement
+      - sap_vendor_code
       - semen_breed
       - status
       - status_display
       - stock_deducted
       - straw_unique_no
+    AIEventPhotoRequest:
+      type: object
+      description: |-
+        The proof photo and where and when it was taken (SRS §6.3 step 5).
+
+        ``performed_at`` comes from the device, not the server clock. An event captured offline
+        may not reach us for hours, and the report has to show when the insemination actually
+        happened — a server timestamp would quietly move every offline event to whenever the
+        Mait next found signal.
+
+        GPS is recorded when the handset has a fix, but it is **optional**: a phone with location
+        denied, an old device, or an insemination done inside a shed still has to be recordable —
+        refusing the proof because there is no pin would strand the very capture the app exists to
+        save (offline-first, SRS §6.9). The photo alone carries the proof; the pin, where present,
+        ties it to the village it was billed to. A capture with no fix stores a null coordinate,
+        which the portal already renders as "No location recorded".
+
+        Null is accepted three ways, because a multipart client cannot send a JSON null: the field
+        omitted, an explicit ``null``, and the literal strings an older field build puts on the wire
+        for "no value" (``"null"``/``""``) — all map to ``None`` (see ``_drop_nullish_gps`` in the
+        view, which strips them before validation). That last case is what let no-GPS captures
+        strand: the offline queue sent ``gps_lat="null"`` and the required DecimalField refused it.
+      properties:
+        photo:
+          type: string
+          format: binary
+        gps_lat:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,3}(?:\.\d{0,7})?$
+          nullable: true
+        gps_lng:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,3}(?:\.\d{0,7})?$
+          nullable: true
+        performed_at:
+          type: string
+          format: date-time
+        photo_source:
+          allOf:
+          - $ref: '#/components/schemas/PhotoSourceEnum'
+          default: camera
+        gps_source:
+          allOf:
+          - $ref: '#/components/schemas/GpsSourceEnum'
+          default: device
+      required:
+      - photo
+    AIEventPhotoStatus:
+      type: object
+      description: |-
+        The proof photo's state, served by ``GET /ai-events/{id}/photo-status/``.
+
+        A read-only poll for the mobile client to confirm an upload landed when the upload's own
+        response was lost on a village connection — the fallback the offline queue falls back to. It
+        answers whether the photo is on file and, once it is, the URLs and the checksum.
+      properties:
+        id:
+          type: integer
+        status:
+          type: string
+        photo_uploaded:
+          type: boolean
+        ai_photo_url:
+          type: string
+        ai_photo_thumbnail_url:
+          type: string
+        ai_photo_checksum:
+          type: string
+        performed_at:
+          type: string
+          format: date-time
+          nullable: true
+      required:
+      - ai_photo_checksum
+      - ai_photo_thumbnail_url
+      - ai_photo_url
+      - id
+      - performed_at
+      - photo_uploaded
+      - status
     AIEventTimeline:
       type: object
       description: One step of the audit trail, served by ``GET /ai-events/{id}/timeline/``.
@@ -5897,6 +7863,237 @@ components:
       - id
       - note
       - to_status
+    AIServiceRequest:
+      type: object
+      description: Read shape — what the desk and (phase 2) the Mait app see.
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        member_code:
+          type: string
+          readOnly: true
+        member_name:
+          type: string
+          readOnly: true
+        member_mobile:
+          type: string
+          readOnly: true
+        mpp_code:
+          type: string
+          readOnly: true
+        mpp_name:
+          type: string
+          readOnly: true
+        mait:
+          type: integer
+          readOnly: true
+          nullable: true
+          description: The Mait mapped to the member's MPP when the request was raised.
+            Null when the MPP had no Mait mapped — the request is unassigned.
+        mait_name:
+          type: string
+          readOnly: true
+        mait_code:
+          type: string
+          readOnly: true
+        mait_mobile:
+          type: string
+          readOnly: true
+        reason:
+          allOf:
+          - $ref: '#/components/schemas/ReasonEnum'
+          readOnly: true
+        reason_display:
+          type: string
+          readOnly: true
+        priority:
+          allOf:
+          - $ref: '#/components/schemas/PriorityEnum'
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/Status7eeEnum'
+          readOnly: true
+        status_display:
+          type: string
+          readOnly: true
+        note:
+          type: string
+          readOnly: true
+          description: Free text from the CRM desk / caller.
+        caller_name:
+          type: string
+          readOnly: true
+        caller_mobile:
+          type: string
+          readOnly: true
+        source:
+          allOf:
+          - $ref: '#/components/schemas/SourceEnum'
+          readOnly: true
+        external_ref:
+          type: string
+          readOnly: true
+          description: The raising system's own id (e.g. the KSTS ticket id).
+        created_by_name:
+          type: string
+          readOnly: true
+          description: The CRM agent who raised it, behind the service account.
+        ai_event:
+          type: integer
+          readOnly: true
+          nullable: true
+        acknowledged_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        completed_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        cancelled_reason:
+          type: string
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - acknowledged_at
+      - ai_event
+      - caller_mobile
+      - caller_name
+      - cancelled_reason
+      - completed_at
+      - created_at
+      - created_by_name
+      - external_ref
+      - id
+      - mait
+      - mait_code
+      - mait_mobile
+      - mait_name
+      - member_code
+      - member_mobile
+      - member_name
+      - mpp_code
+      - mpp_name
+      - note
+      - priority
+      - reason
+      - reason_display
+      - source
+      - status
+      - status_display
+      - updated_at
+    AIServiceRequestCreate:
+      type: object
+      description: |-
+        Write shape — the CRM desk raises a request by member code.
+
+        MPP and Mait are not accepted from the caller: they are resolved from the member so a
+        request can never name a Mait who does not actually cover her MPP.
+      properties:
+        member_code:
+          type: string
+          maxLength: 20
+        reason:
+          allOf:
+          - $ref: '#/components/schemas/ReasonEnum'
+          default: heat
+        priority:
+          allOf:
+          - $ref: '#/components/schemas/PriorityEnum'
+          default: normal
+        note:
+          type: string
+          default: ''
+        caller_name:
+          type: string
+          default: ''
+          maxLength: 150
+        caller_mobile:
+          type: string
+          default: ''
+          maxLength: 15
+        source:
+          allOf:
+          - $ref: '#/components/schemas/SourceEnum'
+          default: crm_ticket
+        external_ref:
+          type: string
+          default: ''
+          maxLength: 50
+        created_by_name:
+          type: string
+          default: ''
+          maxLength: 150
+      required:
+      - member_code
+    AIServiceRequestCreateRequest:
+      type: object
+      description: |-
+        Write shape — the CRM desk raises a request by member code.
+
+        MPP and Mait are not accepted from the caller: they are resolved from the member so a
+        request can never name a Mait who does not actually cover her MPP.
+      properties:
+        member_code:
+          type: string
+          minLength: 1
+          maxLength: 20
+        reason:
+          allOf:
+          - $ref: '#/components/schemas/ReasonEnum'
+          default: heat
+        priority:
+          allOf:
+          - $ref: '#/components/schemas/PriorityEnum'
+          default: normal
+        note:
+          type: string
+          default: ''
+        caller_name:
+          type: string
+          default: ''
+          maxLength: 150
+        caller_mobile:
+          type: string
+          default: ''
+          maxLength: 15
+        source:
+          allOf:
+          - $ref: '#/components/schemas/SourceEnum'
+          default: crm_ticket
+        external_ref:
+          type: string
+          default: ''
+          maxLength: 50
+        created_by_name:
+          type: string
+          default: ''
+          maxLength: 150
+      required:
+      - member_code
+    AIServiceRequestStatusRequest:
+      type: object
+      description: Transition a request's status (acknowledge / cancel / complete).
+      properties:
+        status:
+          $ref: '#/components/schemas/Status7eeEnum'
+        cancelled_reason:
+          type: string
+          default: ''
+          maxLength: 255
+      required:
+      - status
     AddKeeperRequest:
       type: object
       description: |-
@@ -6217,12 +8414,15 @@ components:
           description: Required for Maits — this is where the login OTP is sent.
         role:
           allOf:
-          - $ref: '#/components/schemas/RoleB81Enum'
+          - $ref: '#/components/schemas/Role171Enum'
           readOnly: true
         role_display:
           type: string
           readOnly: true
         is_active:
+          type: boolean
+          readOnly: true
+        fixed_otp_enabled:
           type: boolean
           readOnly: true
         last_login_at:
@@ -6274,6 +8474,7 @@ components:
       - assigned_mpp_count
       - created_at
       - email
+      - fixed_otp_enabled
       - full_name
       - id
       - is_active
@@ -6343,10 +8544,12 @@ components:
       enum:
       - admin
       - super_admin
+      - normal_user
       type: string
       description: |-
         * `admin` - admin
         * `super_admin` - super_admin
+        * `normal_user` - normal_user
     Animal:
       type: object
       description: Read shape for an animal.
@@ -6403,6 +8606,16 @@ components:
           type: string
           format: date-time
           readOnly: true
+        next_ai_block:
+          type: string
+          description: ''''' when she may be served today; else `open`, `too_soon`
+            or `pregnant`.'
+          readOnly: true
+        next_ai_on:
+          type: string
+          format: date
+          nullable: true
+          readOnly: true
         created_at:
           type: string
           format: date-time
@@ -6417,6 +8630,8 @@ components:
       - id
       - last_ai_at
       - member
+      - next_ai_block
+      - next_ai_on
       - non_member
       - owner_name
       - owner_type
@@ -6458,6 +8673,28 @@ components:
       description: |-
         * `COW` - Cow
         * `BUFF` - Buffalo
+    AssignMppRequest:
+      type: object
+      description: |-
+        One collection point handed to one Mait, by the codes a manager reads off a screen.
+
+        The MPP (TR) code and the Sahayak vendor code are what a manager has in front of them — a
+        row in a book, a label on a crate — so the assignment is made by those rather than by
+        database ids nobody out at a depot can see. Both are trimmed of the stray spaces a phone
+        keyboard adds; the view matches them case-insensitively, so casing a manager did not mean
+        is not the difference between a hit and a baffling "no such code".
+      properties:
+        sahayak_vendor_code:
+          type: string
+          minLength: 1
+          maxLength: 20
+        mpp_code:
+          type: string
+          minLength: 1
+          maxLength: 15
+      required:
+      - mpp_code
+      - sahayak_vendor_code
     BlankEnum:
       enum:
       - ''
@@ -6504,10 +8741,18 @@ components:
         display_order:
           type: integer
           readOnly: true
+        is_sex_sorted:
+          type: boolean
+          readOnly: true
+          description: Marks this breed as sex-sorted (sexed) semen rather than conventional.
+            It is a kind of semen that can apply to any breed, so it is a flag here
+            rather than a breed of its own — the app labels and groups these across
+            the list.
       required:
       - animal_type
       - code
       - display_order
+      - is_sex_sorted
       - name
       - name_hi
       - non_member_rate
@@ -6558,6 +8803,12 @@ components:
           minimum: 0
         is_active:
           type: boolean
+        is_sex_sorted:
+          type: boolean
+          description: Marks this breed as sex-sorted (sexed) semen rather than conventional.
+            It is a kind of semen that can apply to any breed, so it is a flag here
+            rather than a breed of its own — the app labels and groups these across
+            the list.
       required:
       - animal_type
       - code
@@ -6608,11 +8859,17 @@ components:
           minimum: 0
         is_active:
           type: boolean
+        is_sex_sorted:
+          type: boolean
+          description: Marks this breed as sex-sorted (sexed) semen rather than conventional.
+            It is a kind of semen that can apply to any breed, so it is a flag here
+            rather than a breed of its own — the app labels and groups these across
+            the list.
       required:
       - animal_type
       - code
       - name
-    CategoryEnum:
+    Category649Enum:
       enum:
       - consumable
       - asset
@@ -6620,6 +8877,16 @@ components:
       description: |-
         * `consumable` - Consumable
         * `asset` - Equipment
+    CategoryFe5Enum:
+      enum:
+      - CATTLE_FEED
+      - GHEE
+      - AI
+      type: string
+      description: |-
+        * `CATTLE_FEED` - Cattle Feed
+        * `GHEE` - Ghee
+        * `AI` - AI Service
     Consumable:
       type: object
       description: One item a Mait can be issued, straws aside.
@@ -6635,7 +8902,7 @@ components:
           readOnly: true
         category:
           allOf:
-          - $ref: '#/components/schemas/CategoryEnum'
+          - $ref: '#/components/schemas/Category649Enum'
           readOnly: true
         category_display:
           type: string
@@ -6697,7 +8964,7 @@ components:
           type: string
           maxLength: 100
         category:
-          $ref: '#/components/schemas/CategoryEnum'
+          $ref: '#/components/schemas/Category649Enum'
         unit:
           type: string
           maxLength: 20
@@ -6736,7 +9003,7 @@ components:
           minLength: 1
           maxLength: 100
         category:
-          $ref: '#/components/schemas/CategoryEnum'
+          $ref: '#/components/schemas/Category649Enum'
         unit:
           type: string
           minLength: 1
@@ -6785,7 +9052,7 @@ components:
           description: Required for Maits — this is where the login OTP is sent.
         role:
           allOf:
-          - $ref: '#/components/schemas/RoleB81Enum'
+          - $ref: '#/components/schemas/Role171Enum'
           readOnly: true
         role_display:
           type: string
@@ -6978,12 +9245,42 @@ components:
         * `completed` - Completed
         * `completed_with_errors` - Completed with errors
         * `failed` - Failed
+    DecisionEnum:
+      enum:
+      - approved
+      - rejected
+      - recapture
+      - escalated
+      - inconclusive
+      type: string
+      description: |-
+        * `approved` - Approved
+        * `rejected` - Rejected
+        * `recapture` - Recapture requested
+        * `escalated` - Escalated
+        * `inconclusive` - Inconclusive
     DeclineRequest:
       type: object
       properties:
         reason:
           type: string
           maxLength: 200
+    DirectionEnum:
+      enum:
+      - add
+      - remove
+      type: string
+      description: |-
+        * `add` - add
+        * `remove` - remove
+    FarmerCheckEnum:
+      enum:
+      - office_call
+      - office_call_unmatched
+      type: string
+      description: |-
+        * `office_call` - Office code, checked with no signal
+        * `office_call_unmatched` - Code the office never issued
     FarmerIdentityCheckRequest:
       type: object
       description: |-
@@ -7061,6 +9358,32 @@ components:
       - kind
       - mobile_no
       - name
+    FieldCodeRequest:
+      type: object
+      description: Which Mait rang, and which farmer is in front of them.
+      properties:
+        mait:
+          type: string
+          minLength: 1
+          description: The Mait's sign-in number, or their Sahayak vendor code.
+          maxLength: 15
+        member_code:
+          type: string
+          maxLength: 20
+        farmer_mobile:
+          description: For a non-member — possibly one the Mait registered with no
+            signal, whom the office cannot see yet.
+          oneOf:
+          - type: string
+            maxLength: 10
+            pattern: ^[6-9]\d{9}$
+          - type: string
+            maxLength: 0
+        farmer_name:
+          type: string
+          maxLength: 150
+      required:
+      - mait
     GpsSourceEnum:
       enum:
       - device
@@ -7297,45 +9620,6 @@ components:
         * `approved` - Approved
         * `issued` - Issued
         * `rejected` - Rejected
-    InventorySummary:
-      type: object
-      description: |-
-        What the app actually gates on (SRS §6.4.1).
-
-        ``total_straws`` is the number that decides whether a Mait can start another AI at all,
-        so it is returned as a single figure rather than left to the client to add up — a client
-        that sums a paginated list will eventually sum the wrong page.
-      properties:
-        total_straws:
-          type: integer
-        is_low_stock:
-          type: boolean
-        by_breed:
-          type: object
-          additionalProperties:
-            type: integer
-        straws:
-          type: array
-          items:
-            type: object
-            additionalProperties: {}
-        consumables:
-          type: array
-          items:
-            type: object
-            additionalProperties: {}
-        assets:
-          type: array
-          items:
-            type: object
-            additionalProperties: {}
-      required:
-      - assets
-      - by_breed
-      - consumables
-      - is_low_stock
-      - straws
-      - total_straws
     IssueForNumberRequest:
       type: object
       properties:
@@ -7683,6 +9967,42 @@ components:
       required:
       - mobile_no
       - sahayak_vendor_code
+    MaitFeed:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        sahayak_vendor_code:
+          type: string
+          description: SAP Sahayak Vendor / Customer ID — the upsert key.
+          maxLength: 15
+        name:
+          type: string
+          maxLength: 150
+        mobile_no:
+          type: string
+          pattern: ^[6-9]\d{9}$
+          maxLength: 15
+        mobile_no_alt:
+          type: string
+          maxLength: 15
+        is_active:
+          type: boolean
+        is_activated:
+          type: boolean
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - id
+      - is_activated
+      - mobile_no
+      - name
+      - sahayak_vendor_code
+      - updated_at
     MaitInventory:
       type: object
       description: One product line in a Mait's stock.
@@ -7725,6 +10045,39 @@ components:
       - qty_available
       - straw_unique_no
       - updated_at
+    MaitStockCreditRequest:
+      type: object
+      description: |-
+        An office adjustment to a Mait's stock — a manual correction, not an indent collection.
+
+        The item is chosen exactly as a store delivery chooses it (``stores.ReceiveSerializer``):
+        straws by ``breed``, everything else by ``product_ref_id`` from the catalogue. ``qty`` is a
+        whole number of at least one; ``direction`` decides whether that many are credited or taken
+        off, because a count got wrong in one direction is got wrong in the other. A balance is still
+        never *set* by hand, only moved — the ledger behind it has to stay summable either way.
+      properties:
+        product_type:
+          $ref: '#/components/schemas/ProductTypeEnum'
+        breed:
+          type: string
+          maxLength: 30
+        product_ref_id:
+          type: integer
+          nullable: true
+        qty:
+          type: integer
+          maximum: 100000
+          minimum: 1
+        direction:
+          allOf:
+          - $ref: '#/components/schemas/DirectionEnum'
+          default: add
+        note:
+          type: string
+          maxLength: 255
+      required:
+      - product_type
+      - qty
     MasterUploadRequest:
       type: object
       description: Validates the uploaded workbook before anything is queued.
@@ -7737,11 +10090,23 @@ components:
       - file
     MemberDetail:
       type: object
+      description: |-
+        A member's milk procurement and the insemination-code eligibility it decides.
+
+        Shared by the picker row (the pill) and the member detail (the milk panel), so both read
+        eligibility the one way the backend defines it (``masterdata.procurement``). The threshold
+        and whether the gate is live are computed once per request and handed in through the
+        serializer context (``procurement_threshold`` / ``procurement_gated``), so a page of members
+        costs no extra query for them. The latest period is read from the prefetched
+        ``procurements`` (ordered newest-first), so there is no per-row query either.
       properties:
         id:
           type: integer
           readOnly: true
         member_code:
+          type: string
+          readOnly: true
+        sap_vendor_code:
           type: string
           readOnly: true
         member_name:
@@ -7806,6 +10171,15 @@ components:
             flow, rather than stranding the Mait at the payment step with a completed
             insemination and no way to close the event (docs/DATA_FINDINGS.md §2).
           readOnly: true
+        procurement_eligible:
+          type: boolean
+          readOnly: true
+        procurement:
+          type: string
+          readOnly: true
+        procurement_history:
+          type: string
+          readOnly: true
         animals:
           type: array
           items:
@@ -7832,6 +10206,66 @@ components:
       - mobile_no
       - mpp_code
       - mpp_name
+      - procurement
+      - procurement_eligible
+      - procurement_history
+      - sap_vendor_code
+    MemberFeed:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        member_code:
+          type: string
+          maxLength: 20
+        sap_vendor_code:
+          type: string
+          maxLength: 20
+        member_name:
+          type: string
+          maxLength: 150
+        father_husband_name:
+          type: string
+          maxLength: 150
+        gender:
+          type: string
+          maxLength: 10
+        age:
+          type: integer
+          maximum: 65535
+          minimum: 0
+          nullable: true
+        mobile_no:
+          type: string
+          description: Payment authorisation OTPs are sent here (SRS §6.5).
+          maxLength: 15
+        mpp_id:
+          type: integer
+          readOnly: true
+        mpp_code:
+          type: string
+          readOnly: true
+          default: ''
+        cattle_holding:
+          type: integer
+          maximum: 65535
+          minimum: 0
+          nullable: true
+        activation_status:
+          type: string
+          maxLength: 20
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - id
+      - member_code
+      - member_name
+      - mpp_code
+      - mpp_id
+      - updated_at
     MemberList:
       type: object
       description: |-
@@ -7844,6 +10278,9 @@ components:
           type: integer
           readOnly: true
         member_code:
+          type: string
+          readOnly: true
+        sap_vendor_code:
           type: string
           readOnly: true
         member_name:
@@ -7877,6 +10314,12 @@ components:
         activation_status:
           type: string
           readOnly: true
+        procurement_eligible:
+          type: boolean
+          readOnly: true
+        procurement:
+          type: string
+          readOnly: true
       required:
       - aadhar_masked
       - activation_status
@@ -7889,6 +10332,9 @@ components:
       - mobile_updated_at
       - mobile_updated_by_name
       - mpp_code
+      - procurement
+      - procurement_eligible
+      - sap_vendor_code
     MemberMobileChangeRequest:
       type: object
       properties:
@@ -7924,6 +10370,89 @@ components:
         * `ONLINE` - Online
         * `COD` - Cash on delivery
         * `DEDUCT` - Deducted from milk payment
+    MppFeed:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        mpp_code:
+          type: string
+          maxLength: 15
+        mpp_name:
+          type: string
+          maxLength: 150
+        mpp_category:
+          type: string
+          maxLength: 20
+        plant_code:
+          type: string
+          maxLength: 10
+        plant_name:
+          type: string
+          maxLength: 100
+        state_code:
+          type: string
+          maxLength: 10
+        district_code:
+          type: string
+          maxLength: 10
+        tehsil_code:
+          type: string
+          maxLength: 10
+        panchayat_code:
+          type: string
+          maxLength: 10
+        village_code:
+          type: string
+          maxLength: 10
+        hamlet_code:
+          type: string
+          maxLength: 10
+        mobile_no:
+          type: string
+          maxLength: 15
+        address_line:
+          type: string
+          maxLength: 255
+        sahayak_vendor_code:
+          type: string
+          maxLength: 20
+        sahayak_name:
+          type: string
+          maxLength: 150
+        sahayak_mobile_no:
+          type: string
+          maxLength: 15
+        mait_id:
+          type: integer
+          nullable: true
+          description: The Mait covering this MPP (SRS §6.2.2). Set from the assignment
+            sheet, never from the SAP master — the master's Sahayak column is a different
+            person.
+          readOnly: true
+        mait_code:
+          type: string
+          readOnly: true
+          default: ''
+        mait_name:
+          type: string
+          readOnly: true
+          default: ''
+        is_active:
+          type: boolean
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - id
+      - mait_code
+      - mait_id
+      - mait_name
+      - mpp_code
+      - mpp_name
+      - updated_at
     NonMember:
       type: object
       description: Quick-capture registration by a Mait in the field (SRS §6.3 step
@@ -8326,6 +10855,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/AIEventTimeline'
+    PaginatedAIServiceRequestList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?offset=400&limit=100
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?offset=200&limit=100
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/AIServiceRequest'
     PaginatedAdminNonMemberListList:
       type: object
       required:
@@ -8510,6 +11062,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/MPPList'
+    PaginatedMaitFeedList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?offset=400&limit=100
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?offset=200&limit=100
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/MaitFeed'
     PaginatedMaitInventoryList:
       type: object
       required:
@@ -8533,6 +11108,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/MaitInventory'
+    PaginatedMemberFeedList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?offset=400&limit=100
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?offset=200&limit=100
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/MemberFeed'
     PaginatedMemberListList:
       type: object
       required:
@@ -8556,6 +11154,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/MemberList'
+    PaginatedMppFeedList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?offset=400&limit=100
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?offset=200&limit=100
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/MppFeed'
     PaginatedNonMemberPickerList:
       type: object
       required:
@@ -8602,6 +11223,52 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PregnancyCheck'
+    PaginatedSapCategoryList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?offset=400&limit=100
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?offset=200&limit=100
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/SapCategory'
+    PaginatedSapMappingList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?offset=400&limit=100
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?offset=200&limit=100
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/SapMapping'
     PaginatedUploadErrorRowList:
       type: object
       required:
@@ -8625,6 +11292,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/UploadErrorRow'
+    PaginatedVerificationRowList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?offset=400&limit=100
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?offset=200&limit=100
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/VerificationRow'
     PasswordLoginRequest:
       type: object
       description: |-
@@ -8644,6 +11334,45 @@ components:
       required:
       - password
       - username
+    PasswordResetRequestRequest:
+      type: object
+      description: |-
+        Ask for a password-reset OTP by username (SRS §6.8.1).
+
+        Only the username is taken: the code is sent to the number already on the account, never
+        to one the caller supplies, so a reset cannot be aimed at a phone the account holder does
+        not hold. Whether the username exists is never revealed — see the view.
+      properties:
+        username:
+          type: string
+          minLength: 1
+          maxLength: 64
+      required:
+      - username
+    PasswordResetVerifyRequest:
+      type: object
+      description: |-
+        Verify the reset OTP and set a new password.
+
+        ``min_length`` matches the account serializers (``admin_serializers.py``) so a password set
+        here is held to the same bar as one an administrator would set.
+      properties:
+        username:
+          type: string
+          minLength: 1
+          maxLength: 64
+        otp:
+          type: string
+          minLength: 4
+          maxLength: 8
+        new_password:
+          type: string
+          writeOnly: true
+          minLength: 10
+      required:
+      - new_password
+      - otp
+      - username
     PatchedAIEventPhotoRequest:
       type: object
       description: |-
@@ -8654,8 +11383,18 @@ components:
         happened — a server timestamp would quietly move every offline event to whenever the
         Mait next found signal.
 
-        GPS is required. The photo alone proves an animal was photographed; the pin is what ties
-        it to the village it was billed to.
+        GPS is recorded when the handset has a fix, but it is **optional**: a phone with location
+        denied, an old device, or an insemination done inside a shed still has to be recordable —
+        refusing the proof because there is no pin would strand the very capture the app exists to
+        save (offline-first, SRS §6.9). The photo alone carries the proof; the pin, where present,
+        ties it to the village it was billed to. A capture with no fix stores a null coordinate,
+        which the portal already renders as "No location recorded".
+
+        Null is accepted three ways, because a multipart client cannot send a JSON null: the field
+        omitted, an explicit ``null``, and the literal strings an older field build puts on the wire
+        for "no value" (``"null"``/``""``) — all map to ``None`` (see ``_drop_nullish_gps`` in the
+        view, which strips them before validation). That last case is what let no-GPS captures
+        strand: the offline queue sent ``gps_lat="null"`` and the required DecimalField refused it.
       properties:
         photo:
           type: string
@@ -8664,10 +11403,12 @@ components:
           type: string
           format: decimal
           pattern: ^-?\d{0,3}(?:\.\d{0,7})?$
+          nullable: true
         gps_lng:
           type: string
           format: decimal
           pattern: ^-?\d{0,3}(?:\.\d{0,7})?$
+          nullable: true
         performed_at:
           type: string
           format: date-time
@@ -8683,6 +11424,10 @@ components:
       type: object
       description: Activate, deactivate or amend an account (SRS §6.8.1).
       properties:
+        username:
+          type: string
+          minLength: 1
+          maxLength: 64
         full_name:
           type: string
           minLength: 1
@@ -8701,8 +11446,10 @@ components:
             maxLength: 0
         is_active:
           type: boolean
+        fixed_otp_enabled:
+          type: boolean
         role:
-          $ref: '#/components/schemas/RoleB81Enum'
+          $ref: '#/components/schemas/Role171Enum'
         password:
           type: string
           writeOnly: true
@@ -8788,6 +11535,12 @@ components:
           minimum: 0
         is_active:
           type: boolean
+        is_sex_sorted:
+          type: boolean
+          description: Marks this breed as sex-sorted (sexed) semen rather than conventional.
+            It is a kind of semen that can apply to any breed, so it is a flag here
+            rather than a breed of its own — the app labels and groups these across
+            the list.
     PatchedConsumableWriteRequest:
       type: object
       description: |-
@@ -8806,7 +11559,7 @@ components:
           minLength: 1
           maxLength: 100
         category:
-          $ref: '#/components/schemas/CategoryEnum'
+          $ref: '#/components/schemas/Category649Enum'
         unit:
           type: string
           minLength: 1
@@ -8941,6 +11694,85 @@ components:
           pattern: ^-?\d{0,8}(?:\.\d{0,2})?$
           description: What a non-member pays the Mait on the spot, in rupees. Zero
             means not priced, never free.
+    PatchedSapCategoryRequest:
+      type: object
+      description: |-
+        One SAP output file's header constants + material-code columns. The category key itself
+        is fixed (the three seeded files), so only the constants and the column list are editable.
+      properties:
+        order_type:
+          type: string
+          minLength: 1
+          description: SAP 'Order Type', e.g. ZO04 (cattle feed), ZO03 (ghee), ZSER
+            (AI).
+          maxLength: 10
+        vkorg:
+          type: string
+          minLength: 1
+          description: VBAK-VKORG (sales org).
+          maxLength: 10
+        vtweg:
+          type: string
+          minLength: 1
+          description: VBAK-VTWEG (distribution channel).
+          maxLength: 10
+        spart:
+          type: string
+          minLength: 1
+          description: VBAK-SPART (division), e.g. 03 / 04 / 06.
+          maxLength: 10
+        sheet_name:
+          type: string
+          minLength: 1
+          description: Worksheet tab name in the generated file, e.g. 'E&I', 'GHEE',
+            'AI Service'.
+          maxLength: 64
+        filename:
+          type: string
+          minLength: 1
+          description: Base file name for this sheet inside the ZIP (without extension).
+          maxLength: 128
+        material_columns:
+          type: string
+          minLength: 1
+          description: Comma/newline separated ordered SAP material codes that form
+            the quantity columns of this sheet, e.g. '3600000, 3600001, 3600004'.
+        is_active:
+          type: boolean
+    PatchedSapMappingRequest:
+      type: object
+      description: |-
+        One demand-product -> SAP-material link. `indent_product_name` is unique (DRF enforces it
+        with a friendly message), and the category must be one of the three configured ones.
+      properties:
+        category:
+          $ref: '#/components/schemas/CategoryFe5Enum'
+        indent_product_name:
+          type: string
+          minLength: 1
+          description: Product Name exactly as in the demand sheet, e.g. 'Cattle feed
+            SAG 50 kg'. Matching ignores case, extra spaces, tabs and punctuation.
+          maxLength: 255
+        indent_product_code:
+          type: string
+          description: Optional demand 'Product Code' (e.g. 402) — matched before
+            the name.
+          maxLength: 50
+        sap_material_code:
+          type: string
+          minLength: 1
+          description: Target SAP material code (must be one of the category's columns),
+            e.g. 3600010.
+          maxLength: 50
+        sap_material_desc:
+          type: string
+          description: SAP material description, for reference.
+          maxLength: 255
+        is_active:
+          type: boolean
+        notes:
+          type: string
+          maxLength: 255
     PatchedStoreAdminRequest:
       type: object
       description: |-
@@ -9202,11 +12034,22 @@ components:
       description: |-
         * `camera` - Taken on the handset
         * `gallery` - Chosen from the gallery
+    PlatformEnum:
+      enum:
+      - android
+      - ios
+      - other
+      type: string
+      description: |-
+        * `android` - Android
+        * `ios` - iOS
+        * `other` - Other
     PortalSectionsEnum:
       enum:
       - dashboard
       - uploads
       - ai-events
+      - verification
       - maits
       - mpps
       - assignments
@@ -9224,6 +12067,7 @@ components:
       - mait-payment
       - users
       - super-otp
+      - otp-pipeline
       - zones
       - logs
       type: string
@@ -9231,6 +12075,7 @@ components:
         * `dashboard` - Dashboard
         * `uploads` - SAP upload
         * `ai-events` - AI events
+        * `verification` - AI verification
         * `maits` - Maits
         * `mpps` - MPPs
         * `assignments` - Assignment
@@ -9248,6 +12093,7 @@ components:
         * `mait-payment` - Mait payment
         * `users` - Users & roles
         * `super-otp` - Super OTP
+        * `otp-pipeline` - OTP pipeline
         * `zones` - Zones
         * `logs` - Audit log
     PregnancyCheck:
@@ -9439,6 +12285,18 @@ components:
       required:
       - service
       - updated_at
+    PriorityEnum:
+      enum:
+      - low
+      - normal
+      - high
+      - urgent
+      type: string
+      description: |-
+        * `low` - Low
+        * `normal` - Normal
+        * `high` - High
+        * `urgent` - Urgent
     ProductTypeEnum:
       enum:
       - straw
@@ -9447,6 +12305,33 @@ components:
       description: |-
         * `straw` - Semen straw
         * `consumable` - Consumable
+    PushDeviceRegisterRequest:
+      type: object
+      description: Register (upsert) this handset's Expo push token for the signed-in
+        user.
+      properties:
+        token:
+          type: string
+          minLength: 1
+          maxLength: 255
+        platform:
+          allOf:
+          - $ref: '#/components/schemas/PlatformEnum'
+          default: android
+      required:
+      - token
+    ReasonEnum:
+      enum:
+      - heat
+      - repeat
+      - follow_up
+      - other
+      type: string
+      description: |-
+        * `heat` - Cattle in heat — AI service
+        * `repeat` - Repeat breeding
+        * `follow_up` - Follow-up visit
+        * `other` - Other
     ReceiveRequest:
       type: object
       description: A delivery landing at the store. Straws by breed, everything else
@@ -9510,18 +12395,223 @@ components:
       description: |-
         * `father` - Father
         * `husband` - Husband
-    RoleB81Enum:
+    ReviewRequest:
+      type: object
+      properties:
+        decision:
+          $ref: '#/components/schemas/DecisionEnum'
+        note:
+          type: string
+          minLength: 1
+          maxLength: 2000
+      required:
+      - decision
+      - note
+    Role171Enum:
       enum:
       - super_admin
       - admin
+      - normal_user
       - mait
       - store
       type: string
       description: |-
         * `super_admin` - Super Admin
         * `admin` - Admin / Back-office
+        * `normal_user` - Normal User
         * `mait` - Mait (Field Agent)
         * `store` - Store keeper
+    SapCategory:
+      type: object
+      description: |-
+        One SAP output file's header constants + material-code columns. The category key itself
+        is fixed (the three seeded files), so only the constants and the column list are editable.
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        category:
+          allOf:
+          - $ref: '#/components/schemas/CategoryFe5Enum'
+          readOnly: true
+        category_display:
+          type: string
+          readOnly: true
+        order_type:
+          type: string
+          description: SAP 'Order Type', e.g. ZO04 (cattle feed), ZO03 (ghee), ZSER
+            (AI).
+          maxLength: 10
+        vkorg:
+          type: string
+          description: VBAK-VKORG (sales org).
+          maxLength: 10
+        vtweg:
+          type: string
+          description: VBAK-VTWEG (distribution channel).
+          maxLength: 10
+        spart:
+          type: string
+          description: VBAK-SPART (division), e.g. 03 / 04 / 06.
+          maxLength: 10
+        sheet_name:
+          type: string
+          description: Worksheet tab name in the generated file, e.g. 'E&I', 'GHEE',
+            'AI Service'.
+          maxLength: 64
+        filename:
+          type: string
+          description: Base file name for this sheet inside the ZIP (without extension).
+          maxLength: 128
+        material_columns:
+          type: string
+          description: Comma/newline separated ordered SAP material codes that form
+            the quantity columns of this sheet, e.g. '3600000, 3600001, 3600004'.
+        columns:
+          type: array
+          items: {}
+          readOnly: true
+        is_active:
+          type: boolean
+      required:
+      - category
+      - category_display
+      - columns
+      - filename
+      - id
+      - material_columns
+      - order_type
+      - sheet_name
+      - spart
+    SapCategoryRequest:
+      type: object
+      description: |-
+        One SAP output file's header constants + material-code columns. The category key itself
+        is fixed (the three seeded files), so only the constants and the column list are editable.
+      properties:
+        order_type:
+          type: string
+          minLength: 1
+          description: SAP 'Order Type', e.g. ZO04 (cattle feed), ZO03 (ghee), ZSER
+            (AI).
+          maxLength: 10
+        vkorg:
+          type: string
+          minLength: 1
+          description: VBAK-VKORG (sales org).
+          maxLength: 10
+        vtweg:
+          type: string
+          minLength: 1
+          description: VBAK-VTWEG (distribution channel).
+          maxLength: 10
+        spart:
+          type: string
+          minLength: 1
+          description: VBAK-SPART (division), e.g. 03 / 04 / 06.
+          maxLength: 10
+        sheet_name:
+          type: string
+          minLength: 1
+          description: Worksheet tab name in the generated file, e.g. 'E&I', 'GHEE',
+            'AI Service'.
+          maxLength: 64
+        filename:
+          type: string
+          minLength: 1
+          description: Base file name for this sheet inside the ZIP (without extension).
+          maxLength: 128
+        material_columns:
+          type: string
+          minLength: 1
+          description: Comma/newline separated ordered SAP material codes that form
+            the quantity columns of this sheet, e.g. '3600000, 3600001, 3600004'.
+        is_active:
+          type: boolean
+      required:
+      - filename
+      - material_columns
+      - order_type
+      - sheet_name
+      - spart
+    SapMapping:
+      type: object
+      description: |-
+        One demand-product -> SAP-material link. `indent_product_name` is unique (DRF enforces it
+        with a friendly message), and the category must be one of the three configured ones.
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        category:
+          $ref: '#/components/schemas/CategoryFe5Enum'
+        indent_product_name:
+          type: string
+          description: Product Name exactly as in the demand sheet, e.g. 'Cattle feed
+            SAG 50 kg'. Matching ignores case, extra spaces, tabs and punctuation.
+          maxLength: 255
+        indent_product_code:
+          type: string
+          description: Optional demand 'Product Code' (e.g. 402) — matched before
+            the name.
+          maxLength: 50
+        sap_material_code:
+          type: string
+          description: Target SAP material code (must be one of the category's columns),
+            e.g. 3600010.
+          maxLength: 50
+        sap_material_desc:
+          type: string
+          description: SAP material description, for reference.
+          maxLength: 255
+        is_active:
+          type: boolean
+        notes:
+          type: string
+          maxLength: 255
+      required:
+      - category
+      - id
+      - indent_product_name
+      - sap_material_code
+    SapMappingRequest:
+      type: object
+      description: |-
+        One demand-product -> SAP-material link. `indent_product_name` is unique (DRF enforces it
+        with a friendly message), and the category must be one of the three configured ones.
+      properties:
+        category:
+          $ref: '#/components/schemas/CategoryFe5Enum'
+        indent_product_name:
+          type: string
+          minLength: 1
+          description: Product Name exactly as in the demand sheet, e.g. 'Cattle feed
+            SAG 50 kg'. Matching ignores case, extra spaces, tabs and punctuation.
+          maxLength: 255
+        indent_product_code:
+          type: string
+          description: Optional demand 'Product Code' (e.g. 402) — matched before
+            the name.
+          maxLength: 50
+        sap_material_code:
+          type: string
+          minLength: 1
+          description: Target SAP material code (must be one of the category's columns),
+            e.g. 3600010.
+          maxLength: 50
+        sap_material_desc:
+          type: string
+          description: SAP material description, for reference.
+          maxLength: 255
+        is_active:
+          type: boolean
+        notes:
+          type: string
+          maxLength: 255
+      required:
+      - category
+      - indent_product_name
+      - sap_material_code
     SemenBatch:
       type: object
       properties:
@@ -9557,6 +12647,32 @@ components:
       - pd
       type: string
       description: '* `pd` - Pregnancy diagnosis'
+    SourceEnum:
+      enum:
+      - crm_ticket
+      - portal
+      - other
+      type: string
+      description: |-
+        * `crm_ticket` - CRM ticket system
+        * `portal` - Admin portal
+        * `other` - Other
+    Status7eeEnum:
+      enum:
+      - pending
+      - acknowledged
+      - in_progress
+      - completed
+      - cancelled
+      - expired
+      type: string
+      description: |-
+        * `pending` - Pending
+        * `acknowledged` - Acknowledged by Mait
+        * `in_progress` - In progress
+        * `completed` - Completed
+        * `cancelled` - Cancelled
+        * `expired` - Expired
     StatusA39Enum:
       enum:
       - pending
@@ -10002,6 +13118,9 @@ components:
           type: integer
           readOnly: true
           nullable: true
+        procurement:
+          type: string
+          readOnly: true
         status:
           allOf:
           - $ref: '#/components/schemas/SuperOTPStatusEnum'
@@ -10089,6 +13208,7 @@ components:
       - issued_by_name
       - mobile_no
       - number_on_file
+      - procurement
       - purpose
       - reason
       - request_count
@@ -10196,12 +13316,66 @@ components:
       - mait
       - mpp
       - assignment
+      - procurement
       type: string
       description: |-
         * `member` - Member Master
         * `mait` - Mait / Vendor Master
         * `mpp` - MPP / Sahayak Master
         * `assignment` - Mait ↔ MPP assignment
+        * `procurement` - Member Procurement
+    VerificationRow:
+      type: object
+      properties:
+        event_id:
+          type: integer
+        risk_level:
+          type: string
+        risk_score:
+          type: integer
+        status:
+          type: string
+        review_decision:
+          type: string
+        reviewed:
+          type: boolean
+          readOnly: true
+        performed_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        mait_name:
+          type: string
+          default: ''
+        mpp_code:
+          type: string
+          default: ''
+        mpp_name:
+          type: string
+          default: ''
+        owner_name:
+          type: string
+          readOnly: true
+        thumbnail_url:
+          type: string
+          default: ''
+        duplicate_count:
+          type: integer
+        reasons: {}
+      required:
+      - created_at
+      - duplicate_count
+      - event_id
+      - owner_name
+      - performed_at
+      - reasons
+      - review_decision
+      - reviewed
+      - risk_level
+      - risk_score
+      - status
     Zone:
       type: object
       description: |-

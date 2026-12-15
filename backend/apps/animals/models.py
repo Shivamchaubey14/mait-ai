@@ -47,14 +47,24 @@ class BreedConfig(TimeStampedModel):
     )
     display_order = models.PositiveSmallIntegerField(default=100)
     is_active = models.BooleanField(default=True, db_index=True)
+    is_sex_sorted = models.BooleanField(
+        default=False,
+        db_index=True,
+        help_text="Marks this breed as sex-sorted (sexed) semen rather than conventional. It is "
+        "a kind of semen that can apply to any breed, so it is a flag here rather than a breed "
+        "of its own — the app labels and groups these across the list.",
+    )
 
     class Meta:
         db_table = "breed_config"
         ordering = ["animal_type", "display_order", "name"]
         constraints = [
-            models.UniqueConstraint(
-                fields=["animal_type", "code"], name="uniq_breed_per_animal_type"
-            ),
+            # The code is the identity every straw, indent and stock row keys on — and none of
+            # them record the animal type alongside it (``semen_batch.breed``, ``by_breed``).
+            # So a code must be unique across the whole list, not merely within one animal type:
+            # a cow breed and a buffalo breed sharing a code (GIR vs MURRAH sexed semen, once)
+            # made every lookup resolve to whichever sorted first, and pooled their stock.
+            models.UniqueConstraint(fields=["code"], name="uniq_breed_code"),
         ]
 
     def __str__(self) -> str:

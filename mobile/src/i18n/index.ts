@@ -14,6 +14,7 @@
 // attempts left" line would simply come out wrong in front of a Mait.
 import 'intl-pluralrules';
 
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
 
@@ -49,3 +50,51 @@ i18n.use(initReactI18next).init({
 });
 
 export default i18n;
+
+const DEVANAGARI = /[ऀ-ॿ]/;
+
+/** True when a string contains Hindi (Devanagari) letters. */
+export function hasDevanagari(text: string): boolean {
+  return DEVANAGARI.test(text);
+}
+
+/**
+ * The language the Mait last chose, kept on the handset.
+ *
+ * Without it every launch started in English: a Mait who picked हिन्दी on the sign-in screen
+ * got English back the next morning, and had to find the switch again in a language they had
+ * already said they do not read.
+ */
+const LANGUAGE_KEY = 'maitai.language.v1';
+
+i18n.on('languageChanged', lng => {
+  AsyncStorage.setItem(LANGUAGE_KEY, lng).catch(() => undefined);
+});
+
+/**
+ * Default language for a handset that has never chosen one. The user base is Hindi-speaking
+ * and semi-literate (SRS §7), so a first launch opens in Hindi; a Mait who switches to
+ * English keeps English (the choice is saved and restored below).
+ */
+const DEFAULT_LANGUAGE: LanguageCode = 'hi';
+
+/** Put back the saved language. Called once at launch, before the first screen is drawn. */
+export async function restoreLanguage(): Promise<void> {
+  try {
+    const saved = await AsyncStorage.getItem(LANGUAGE_KEY);
+    if (saved && SUPPORTED_LANGUAGES.some(lang => lang.code === saved)) {
+      // A real, supported choice the Mait made before — honour it.
+      if (saved !== i18n.language) await i18n.changeLanguage(saved);
+      return;
+    }
+    if (saved) {
+      // Present but not a language we support (e.g. a stale 'fr'): leave the current
+      // language untouched rather than guessing.
+      return;
+    }
+    // Nothing saved — a first launch. Open in the default (Hindi) for the field user base.
+    if (i18n.language !== DEFAULT_LANGUAGE) await i18n.changeLanguage(DEFAULT_LANGUAGE);
+  } catch {
+    // Unreadable storage leaves the init language (English), a safe, readable fallback.
+  }
+}

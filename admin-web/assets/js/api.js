@@ -16,7 +16,7 @@ window.MaitAI = window.MaitAI || {};
    *
    * Deployed, nginx serves the portal and the API from one origin, so a relative path is
    * correct and avoids baking a hostname into the build. On the no-Docker development path
-   * the portal is static-served on 8080 while Django runs on 8000 — a relative path there
+   * the portal is static-served on 9000 while Django runs on 8001 — a relative path there
    * asks the file server for `/api/v1` and gets a 404 that looks like a broken portal.
    *
    * Dev settings enable CORS for exactly this. Set `window.MAITAI_API_BASE` before this
@@ -27,8 +27,16 @@ window.MaitAI = window.MaitAI || {};
       return window.MAITAI_API_BASE;
     }
     const port = window.location.port;
-    if (port && port !== '80' && port !== '443' && port !== '8000') {
+    // Only the two static file servers have the API somewhere else. start_dev.ps1 serves the
+    // portal on 8080 beside Django on 8000; start-lan.ps1 on 9000 beside Django on 8001.
+    // Everywhere else — Django serving the portal itself on 8000 or 8010, Caddy on 8001, nginx
+    // on 80/443 — the page and the API share an origin. This used to send every port it did
+    // not know to 8001, so the portal opened from Django on 8000 could not sign anybody in.
+    if (port === '8080') {
       return window.location.protocol + '//' + window.location.hostname + ':8000/api/v1';
+    }
+    if (port === '9000') {
+      return window.location.protocol + '//' + window.location.hostname + ':8001/api/v1';
     }
     return '/api/v1';
   })();
@@ -288,11 +296,49 @@ window.MaitAI = window.MaitAI || {};
     return pump();
   }
 
+  /* --- breed names, cached -------------------------------------------------------------
+   * Straws, indents, AI events and the oversight table all store a breed by its CODE. The
+   * code is an identity key, not a label: for a sexed breed it can read "GAUSORT SEMEN
+   * SAHIWAL" where the breed's name is "SAHIWAL SEX SORTED SEMEN", so a screen that prints
+   * the code shows a Mait the wrong thing. Every screen that shows a breed resolves the code
+   * to its name through here, falling back to the code — which is never wrong, only ugly.
+   *
+   * Fetched once and cached for the life of the page: the list is small and never changes
+   * under a screen. A page warms the cache with `loadBreedNames()` before its first render
+   * and then reads names synchronously with `breedName(code)`.
+   */
+  let breedNamePromise = null;
+  const breedNameByCode = {};
+
+  function loadBreedNames() {
+    if (!breedNamePromise) {
+      breedNamePromise = request({ path: '/admin/breeds/' }).then(function (data) {
+        const list = (data && (data.results || data)) || [];
+        list.forEach(function (breed) {
+          if (breed && breed.code) {
+            breedNameByCode[breed.code] = breed.name || breed.code;
+          }
+        });
+        return breedNameByCode;
+      });
+    }
+    return breedNamePromise;
+  }
+
+  function breedName(code) {
+    if (!code) {
+      return code;
+    }
+    return breedNameByCode[code] || code;
+  }
+
   /* --- public surface ------------------------------------------------------------------
    * Mirrors docs/API_CONTRACT.md. Keep it in step — the contract is frozen, and a client
    * that drifts from it fails in production rather than in review.
    */
   MaitAI.api = {
+    loadBreedNames: loadBreedNames,
+    breedName: breedName,
     tokens: tokens,
     profile: profile,
     problemToLines: problemToLines,
@@ -363,6 +409,122 @@ window.MaitAI = window.MaitAI || {};
     },
 
     /**
+     * POST a multipart form and get back both a file (blob) AND a JSON summary the server put in
+     * a response header. One call gives a page the figures to render and the file to offer for
+     * download, with no second upload. `fetch`, not the shared `request`, because jQuery AJAX
+     * cannot read a custom response header off a blob.
+     *
+     * Access tokens last ~15 minutes and an operator can sit on an upload page far longer than
+     * that, so a 401 is refreshed and the upload retried once — exactly as `request` does — rather
+     * than surfaced as "authentication required". Shared by the SUGAM Compiler and the SAP Sale
+     * Generator. Resolves to `{ summary, blob, filename }`; rejects with a `{ detail }` problem.
+     */
+    uploadForFile: function (path, formData, summaryHeader, fallbackName) {
+      function send(retried) {
+        return fetch(BASE_URL + path, {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer ' + (tokens.get().access || ''),
+            'ngrok-skip-browser-warning': 'true',
+          },
+          body: formData,
+        }).then(function (response) {
+          if (response.status === 401 && !retried) {
+            return Promise.resolve(refreshAccessToken()).then(
+              function () {
+                return send(true);
+              },
+              function () {
+                tokens.clear();
+                window.location.href = 'login.html';
+                throw { detail: 'Your session has expired. Please sign in again.' };
+              }
+            );
+          }
+          if (!response.ok) {
+            return response.json().then(
+              function (problem) {
+                throw problem && problem.detail ? problem : { detail: 'That did not work.' };
+              },
+              function () {
+                throw { detail: 'Request failed (' + response.status + ').' };
+              }
+            );
+          }
+          const header = response.headers.get(summaryHeader);
+          let summary = null;
+          if (header) {
+            try {
+              summary = JSON.parse(decodeURIComponent(header));
+            } catch (e) {
+              summary = null;
+            }
+          }
+          const disposition = response.headers.get('Content-Disposition') || '';
+          const match = /filename="?([^"]+)"?/.exec(disposition);
+          const filename = match ? match[1] : fallbackName;
+          return response.blob().then(function (blob) {
+            return { summary: summary, blob: blob, filename: filename };
+          });
+        });
+      }
+      return send(false);
+    },
+
+    /** Compile a SUGAM demand against the rate master and each member's milk money. */
+    compileSugam: function (formData) {
+      return this.uploadForFile(
+        '/admin/sugam/compile/',
+        formData,
+        'X-Sugam-Summary',
+        'SUGAM_Compiled.xlsx'
+      );
+    },
+
+    /** Generate the SAP sales-order files (Cattle Feed / Ghee / AI) from a SUGAM demand. */
+    generateSapOrder: function (formData) {
+      return this.uploadForFile(
+        '/admin/sap-order/generate/',
+        formData,
+        'X-Sap-Summary',
+        'SAP_Orders.zip'
+      );
+    },
+
+    /** The member master the generator reuses when none is uploaded (latest from SAP upload). */
+    sapMemberMaster: function () {
+      return request({ path: '/admin/sap-order/member-master/' });
+    },
+
+    // --- SAP Sale Generator config: the product -> material mappings and the category files ---
+    sapMappings: function () {
+      return request({ path: '/admin/sap-order/mappings/' });
+    },
+    createSapMapping: function (body) {
+      return request({ path: '/admin/sap-order/mappings/', method: 'POST', body: body });
+    },
+    updateSapMapping: function (id, body) {
+      return request({
+        path: '/admin/sap-order/mappings/' + id + '/',
+        method: 'PATCH',
+        body: body,
+      });
+    },
+    deleteSapMapping: function (id) {
+      return request({ path: '/admin/sap-order/mappings/' + id + '/', method: 'DELETE' });
+    },
+    sapCategories: function () {
+      return request({ path: '/admin/sap-order/categories/' });
+    },
+    updateSapCategory: function (id, body) {
+      return request({
+        path: '/admin/sap-order/categories/' + id + '/',
+        method: 'PATCH',
+        body: body,
+      });
+    },
+
+    /**
      * Resolve a media path the API returned into a URL the browser can actually fetch.
      *
      * `ai_photo_url` comes back root-relative — `/media/ai-photos/…` — which is correct
@@ -405,6 +567,30 @@ window.MaitAI = window.MaitAI || {};
       }).then(function (data) {
         tokens.set({ access: data.access, refresh: data.refresh });
         return data;
+      });
+    },
+
+    /**
+     * Ask for a password-reset OTP by username (W1a).
+     *
+     * The code is sent to the number already on the account, never one the caller gives. The
+     * server answers the same way whether or not the account exists, so this resolves on a
+     * username that was never real — the page must not read the response as proof it was.
+     */
+    requestPasswordReset: function (username) {
+      return request({
+        path: '/auth/password/reset/request/',
+        method: 'POST',
+        body: { username: username },
+      });
+    },
+
+    /** Verify the reset OTP and set the new password. Rejects on a wrong or expired code. */
+    resetPassword: function (username, otp, newPassword) {
+      return request({
+        path: '/auth/password/reset/verify/',
+        method: 'POST',
+        body: { username: username, otp: otp, new_password: newPassword },
       });
     },
 
@@ -461,8 +647,20 @@ window.MaitAI = window.MaitAI || {};
       return request({ path: '/dashboard/summary/' });
     },
 
+    // The unsettled-AI panel, loaded on its own so the summary tiles render without waiting on
+    // its seconds-long computation. Cached server-side, so it is quick after the first read.
+    dashboardCarryForward: function () {
+      return request({ path: '/dashboard/carry-forward/' });
+    },
+
     dashboardTrends: function (query) {
       return request({ path: '/dashboard/trends/', query: query });
+    },
+
+    // GPS of each completed insemination, for the Uttar Pradesh map below the trend chart. The
+    // browser shades the districts from these points and overlays them as the "belt" layer.
+    aiGeo: function (query) {
+      return request({ path: '/dashboard/ai-geo/', query: query });
     },
 
     maitPerformance: function (query) {
@@ -481,6 +679,19 @@ window.MaitAI = window.MaitAI || {};
       return request({ path: '/ai-events/', query: query });
     },
 
+    /**
+     * The AI service requests the CRM desk has raised (SRS §6.3). A back-office account sees
+     * every one; the server filters by `status`, `mpp_code`, `mait`, `member_code` when asked.
+     * Read-only here — the desk raises them, the Maits act on them in the field app.
+     */
+    serviceRequests: function (query) {
+      return request({ path: '/service-requests/', query: query });
+    },
+
+    serviceRequest: function (id) {
+      return request({ path: '/service-requests/' + id + '/' });
+    },
+
     aiEvent: function (id) {
       return request({ path: '/ai-events/' + id + '/' });
     },
@@ -488,6 +699,38 @@ window.MaitAI = window.MaitAI || {};
     /** The step-by-step trail a dispute is settled from (SRS §9.6). */
     aiEventTimeline: function (id) {
       return request({ path: '/ai-events/' + id + '/timeline/' });
+    },
+
+    /** Delete one event (admin only). Takes the payment and attached records with it. */
+    deleteAiEvent: function (id) {
+      return request({ path: '/ai-events/' + id + '/', method: 'DELETE' });
+    },
+
+    /** Delete several events in one transaction (admin only). */
+    bulkDeleteAiEvents: function (ids) {
+      return request({ path: '/ai-events/bulk-delete/', method: 'POST', body: { ids: ids } });
+    },
+
+    /**
+     * Complete a stuck member capture from the office (admin only).
+     *
+     * The office's one door into completion — the Mait's own is barred to an admin. Only a
+     * member event at photo_captured / payment_pending whose deduction is already verified;
+     * the server refuses anything else.
+     */
+    officeCompleteAiEvent: function (id) {
+      return request({ path: '/ai-events/' + id + '/office-complete/', method: 'POST' });
+    },
+
+    /**
+     * Complete a member capture WITHOUT its proof photo — the deliberate no-proof close.
+     *
+     * For a capture stuck at straw_verified whose photo never reached the server and never
+     * will. Records the verified deduction and deducts the straw exactly as the ordinary close,
+     * but attaches no photo, so the record carries no evidence. The server marks it so.
+     */
+    forceCompleteAiEvent: function (id) {
+      return request({ path: '/ai-events/' + id + '/force-complete/', method: 'POST' });
     },
 
     /**
@@ -560,6 +803,17 @@ window.MaitAI = window.MaitAI || {};
     },
 
     /**
+     * Credit stock straight to a Mait from the office — a manual adjustment, not an indent.
+     *
+     * Straws by `breed`, everything else by `product_ref_id` from the catalogue the detail
+     * endpoint returns. Only ever adds. Answers with the Mait's stock as it now stands, in the
+     * same shape `maitInventory` returns, so the holding panel can redraw from the response.
+     */
+    creditMaitStock: function (maitId, body) {
+      return request({ path: '/admin/inventory/' + maitId + '/', method: 'POST', body: body });
+    },
+
+    /**
      * Pregnancy diagnosis rolled up per Mait.
      *
      * `/admin/pregnancy/`, not the `/pregnancy-checks/` the app uses: that one scopes itself
@@ -599,6 +853,16 @@ window.MaitAI = window.MaitAI || {};
     },
 
     /**
+     * The OTP pipeline: every code read back through made → gateway accepted → typed in →
+     * used, the Super OTP asks beside them with a verdict on each (for information only),
+     * and the funnel and gateway figures. `days` is 1, 7 or 30; `purpose`, `stage`,
+     * `verdict` and `search` narrow it.
+     */
+    otpPipeline: function (query) {
+      return request({ path: '/admin/otp-pipeline/', query: query });
+    },
+
+    /**
      * The audit trail, newest first.
      *
      * Every row arrives with a one-line `summary` already built — "Completed AI event 64" —
@@ -629,6 +893,20 @@ window.MaitAI = window.MaitAI || {};
         'audit-trail-' + new Date().toISOString().slice(0, 10) + '.xlsx',
         onProgress
       );
+    },
+
+    /**
+     * The whole database as a backup ZIP (Super Admin only).
+     *
+     * Goes through `download` for the reason every export here does — it streams a file and
+     * needs the bearer token, which an `<a href>` cannot carry. The server records the taking
+     * of it in the audit trail before it builds the archive, so a download that never finishes
+     * is still accounted for. `onProgress` receives the same `{ phase, fraction }` the other
+     * exports report, so the sidebar card can show the wait honestly.
+     */
+    databaseBackup: function (onProgress) {
+      const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
+      return MaitAI.api.download('/admin/backup/', 'maitai-backup-' + stamp + '.zip', onProgress);
     },
 
     /**
@@ -790,6 +1068,27 @@ window.MaitAI = window.MaitAI || {};
 
     members: function (query) {
       return request({ path: '/members/', query: query });
+    },
+
+    /** One member, with her full card and the animals already registered to her. */
+    member: function (memberCode) {
+      return request({ path: '/members/' + encodeURIComponent(memberCode) + '/' });
+    },
+
+    /** Every member code she has had (joined on the SAP vendor), and the AI under each. */
+    memberHistory: function (memberCode) {
+      return request({ path: '/members/' + encodeURIComponent(memberCode) + '/history/' });
+    },
+
+    /**
+     * Her milk procurement as clean decadal cycles (1st–10th, 11th–20th, 21st–end), newest first.
+     *
+     * The raw rows are SAP's overlapping cumulative snapshots; the server groups and
+     * de-duplicates them into cycles, marks the current open one, and carries the AI drawn
+     * against each cycle's milk. What the milk-history screen reads.
+     */
+    memberProcurement: function (memberCode) {
+      return request({ path: '/members/' + encodeURIComponent(memberCode) + '/procurement/' });
     },
 
     /**
@@ -982,6 +1281,11 @@ window.MaitAI = window.MaitAI || {};
         method: 'POST',
         body: { mobile_no: mobileNo },
       });
+    },
+
+    /** A farmer code for a Mait with no signal, checked on their phone (accounts.field_codes). */
+    issueFieldCode: function (body) {
+      return request({ path: '/admin/super-otp/field-code/', method: 'POST', body: body });
     },
 
     declineSuperOtp: function (id, reason) {

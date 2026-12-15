@@ -25,7 +25,9 @@ import type { CapturedPhoto } from '@/features/aiFlow/CapturePhotoScreen';
 import { apiBaseUrl } from '@/config/env';
 
 import { idempotencyHeaders, newClientUuid } from './client';
+import { isKnownOffline } from './connectivity';
 import { clockTime, enqueue, pendingCount, rememberEventId, rememberServerId } from './queue';
+import { rememberLocalAnimal, rememberLocalNonMember } from './offlinePack';
 import type { QueuedLabel } from './queue';
 import { drainQueue } from './sync';
 import type {
@@ -38,6 +40,50 @@ import type {
   NonMemberDraft,
   ProblemDetails,
 } from './types';
+
+/**
+ * How long a write waits on the network before it is handed to the queue instead (SRS §6.9).
+ *
+ * A weak signal is not no signal, and that is the case a Mait is in all day: the request will
+ * land eventually, and the old behaviour was to make them watch it try. Past this the write goes
+ * on the queue and the flow moves on at once — the record is safe either way, and `sync.ts`
+ * sends it in the background the moment the link can carry it, with the same idempotency key, so
+ * a request that in fact reached the server is recognised as a replay rather than repeated.
+ *
+ * The photo gets a longer cap than the small JSON writes: it is image bytes rather than a line
+ * of it, and a cap short enough to feel instant for a create would background every photo on a
+ * link that could have carried it in a second or two.
+ *
+ * **The cap is the whole round-trip, not the handset's signal.** It counts the server's own
+ * time to answer too — and in this deployment the server is an office PC running `runserver`
+ * behind a Cloudflare tunnel, which can take several seconds to reply even when the Mait is on
+ * strong signal. A cap set for the radio alone (4s / 6s) therefore queued captures that had a
+ * perfectly good connection, purely because the server was slow to come back. These are set
+ * generous enough that a healthy but slow server answers inline — so a capture goes *directly*
+ * and reads as "sent" — while a genuinely dead link still falls back to the queue rather than
+ * holding the Mait forever.
+ */
+const WRITE_CAP_MS = 12_000;
+// Generous on purpose: the member close now waits on this upload directly and shows the Mait a
+// real "completed" only when the server confirms it, so the cap has to be long enough for a
+// proof photo to finish over a weak village bar before it gives up and falls back to the queue.
+// Too short and a perfectly good connection is abandoned into the background, which is the very
+// "it didn't go" the direct path exists to end.
+const PHOTO_UPLOAD_CAP_MS = 45_000;
+
+/**
+ * `fetch`, but it gives up after `ms` and lets the caller queue instead.
+ *
+ * The abort surfaces as a rejection, which every write here already treats as "no network, go
+ * to the queue" — a slow link and a dead one reach the same safe place, just sooner. The real
+ * send from `sync.ts` carries no such cap: once it is the background's problem it can take as
+ * long as the village makes it take.
+ */
+function cappedFetch(url: string, init: RequestInit, ms: number): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  return fetch(url, { ...init, signal: controller.signal }).finally(() => clearTimeout(timer));
+}
 
 export interface CaptureOutcome {
   /** True when the server took it now. */
@@ -86,6 +132,21 @@ function problemDetail(body: string | null): { problem?: string; problemBody?: P
   }
 }
 
+/**
+ * A 4xx the server *means*, as opposed to one about the token or the rate.
+ *
+ * 401 is an expired access token (SRS §16), not the server refusing the record — so the write
+ * is queued and the drain sends it again once the token has been refreshed (see `sync.ts`),
+ * exactly as a dropped connection would be. Surfacing it instead flashed the backend's
+ * "Authentication required" at a Mait mid-capture and, worse, left the record nowhere. 429 is
+ * backpressure, also transient. Everything else in the 4xx range is the server having
+ * considered the request and said no, which no retry will change, so it is shown rather than
+ * queued.
+ */
+function isRefusal(status: number): boolean {
+  return status >= 400 && status < 500 && status !== 401 && status !== 429;
+}
+
 async function refusal(
   response: Response,
 ): Promise<{ problem?: string; problemBody?: ProblemDetails }> {
@@ -131,12 +192,18 @@ function putPhoto(
   clientUuid: string,
   form: FormData,
   onProgress?: (fraction: number | null) => void,
+  method: 'PATCH' | 'POST' = 'PATCH',
 ): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest();
-    request.open('PATCH', url);
+    request.open(method, url);
     request.setRequestHeader('Authorization', `Bearer ${accessToken}`);
     request.setRequestHeader('Idempotency-Key', clientUuid);
+
+    // A weak link must not hold the Mait at the last screen of the capture. Past the cap the
+    // upload is abandoned and `ontimeout` rejects, which `attachPhoto` already treats as "no
+    // network" and queues — the photo then goes out in the background with no further waiting.
+    request.timeout = PHOTO_UPLOAD_CAP_MS;
 
     // Absent on an implementation that does not support it, which is not a reason to fail the
     // send — it is a reason to say the size is unknown and carry on.
@@ -238,23 +305,33 @@ export async function registerNonMember(
   const queueIt = async (): Promise<RegisteredFarmer> => {
     await enqueue('createNonMember', clientUuid, { ...body }, label);
     await queueCard(null);
+    const nonMember = {
+      ...provisional,
+      id: provisionalId(),
+      client_uuid: clientUuid,
+    } as NonMember;
+    // On the phone's roster now, so the next capture at this MPP can pick her.
+    await rememberLocalNonMember(nonMember);
     return {
       sent: false,
       queued: true,
-      nonMember: {
-        ...provisional,
-        id: provisionalId(),
-        client_uuid: clientUuid,
-      } as NonMember,
+      nonMember,
       remaining: await pendingCount(),
     };
   };
 
-  if (!accessToken) {
+  // No token, or we already know the server is unreachable: skip the network attempt and queue at
+  // once, so an offline capture step is instant rather than a timeout the Mait waits out. A merely
+  // slow server is not "known offline", so it still gets tried with the generous cap below.
+  if (!accessToken || isKnownOffline()) {
     return queueIt();
   }
 
   try {
+    // Deliberately *not* capped, unlike the capture's own writes. Registering a new farmer runs
+    // its identity check live "wherever there is any signal at all, before the money" (see this
+    // function's docstring): a weak link should wait for that answer, not race a timer onto the
+    // provisional path where the office may later refuse her after cash has changed hands.
     const response = await fetch(`${apiBaseUrl()}/non-members/`, {
       method: 'POST',
       headers: {
@@ -268,6 +345,7 @@ export async function registerNonMember(
     if (response.ok) {
       const nonMember = (await response.json()) as NonMember;
       await rememberServerId('nonMember', clientUuid, nonMember.id);
+      await rememberLocalNonMember(nonMember);
       await queueCard(nonMember.id);
       // The card is allowed to fail and must not hold the step: she is registered and the
       // flow needs her, not her photographs. Drained now so on a working connection it goes
@@ -276,7 +354,7 @@ export async function registerNonMember(
       return { sent: true, queued: false, nonMember, remaining: drained.remaining };
     }
 
-    if (response.status >= 400 && response.status < 500 && response.status !== 429) {
+    if (isRefusal(response.status)) {
       return {
         sent: false,
         queued: false,
@@ -330,6 +408,7 @@ export async function registerAnimal(
 ): Promise<RegisteredAnimal> {
   const clientUuid = newClientUuid();
   const body: AnimalDraft = { ...draft, client_uuid: clientUuid };
+  const ownerKey = { member_code: draft.member_code, non_member_id: draft.non_member_id };
 
   const queueIt = async (): Promise<RegisteredAnimal> => {
     await enqueue(
@@ -346,32 +425,43 @@ export async function registerAnimal(
     if (photoUri) {
       await enqueue('attachAnimalPhoto', clientUuid, { animalId: null, photoUri });
     }
+    const animal = { ...provisional, id: provisionalId(), client_uuid: clientUuid } as Animal;
+    // On her owner's record on the phone now, so she is there on the next visit too.
+    await rememberLocalAnimal(animal, ownerKey);
     return {
       sent: false,
       queued: true,
-      animal: { ...provisional, id: provisionalId(), client_uuid: clientUuid } as Animal,
+      animal,
       remaining: await pendingCount(),
     };
   };
 
-  if (!accessToken) {
+  // No token, or we already know the server is unreachable: skip the network attempt and queue at
+  // once, so an offline capture step is instant rather than a timeout the Mait waits out. A merely
+  // slow server is not "known offline", so it still gets tried with the generous cap below.
+  if (!accessToken || isKnownOffline()) {
     return queueIt();
   }
 
   try {
-    const response = await fetch(`${apiBaseUrl()}/animals/`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json',
-        ...idempotencyHeaders(clientUuid),
+    const response = await cappedFetch(
+      `${apiBaseUrl()}/animals/`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+          ...idempotencyHeaders(clientUuid),
+        },
+        body: JSON.stringify(body),
       },
-      body: JSON.stringify(body),
-    });
+      WRITE_CAP_MS,
+    );
 
     if (response.ok) {
       const animal = (await response.json()) as Animal;
       await rememberServerId('animal', clientUuid, animal.id);
+      await rememberLocalAnimal(animal, ownerKey);
       if (photoUri) {
         // Queued rather than sent inline, and never blocking the step: it is the same bargain
         // the online path already struck — she is registered and the Mait can go on; her
@@ -384,7 +474,7 @@ export async function registerAnimal(
       return { sent: true, queued: false, animal, remaining: await pendingCount() };
     }
 
-    if (response.status >= 400 && response.status < 500 && response.status !== 429) {
+    if (isRefusal(response.status)) {
       return {
         sent: false,
         queued: false,
@@ -435,20 +525,27 @@ export async function createEvent(
     return { sent: false, queued: true, event: provisional, remaining: await pendingCount() };
   };
 
-  if (!accessToken) {
+  // No token, or we already know the server is unreachable: skip the network attempt and queue at
+  // once, so an offline capture step is instant rather than a timeout the Mait waits out. A merely
+  // slow server is not "known offline", so it still gets tried with the generous cap below.
+  if (!accessToken || isKnownOffline()) {
     return queueIt();
   }
 
   try {
-    const response = await fetch(`${apiBaseUrl()}/ai-events/`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json',
-        ...idempotencyHeaders(draft.client_uuid),
+    const response = await cappedFetch(
+      `${apiBaseUrl()}/ai-events/`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+          ...idempotencyHeaders(draft.client_uuid),
+        },
+        body: JSON.stringify(draft),
       },
-      body: JSON.stringify(draft),
-    });
+      WRITE_CAP_MS,
+    );
 
     if (response.ok) {
       const event = (await response.json()) as AIEvent;
@@ -461,7 +558,7 @@ export async function createEvent(
 
     // As on the photo and the completion: a 4xx is the server having considered this and said
     // no. It will say no again, so it is surfaced rather than queued.
-    if (response.status >= 400 && response.status < 500 && response.status !== 429) {
+    if (isRefusal(response.status)) {
       return {
         sent: false,
         queued: false,
@@ -522,7 +619,7 @@ export async function attachPhoto(
   // names the capture and the drain fills in the id the create comes back with. Queued with
   // `eventId` left out entirely rather than set to the negative placeholder: a job carrying a
   // number that means nothing on the server is a job somebody will one day send.
-  if (!accessToken || isProvisional(eventId)) {
+  if (!accessToken || isKnownOffline() || isProvisional(eventId)) {
     onProgress?.({ stage: 'queueing' });
     await enqueue('attachPhoto', clientUuid, { ...payload, eventId: null }, label);
     return { sent: false, queued: true, remaining: await pendingCount() };
@@ -567,7 +664,7 @@ export async function attachPhoto(
 
     // 4xx means the server refuses this photo and will refuse it again. Queuing it would
     // retry forever; it is surfaced instead.
-    if (response.status >= 400 && response.status < 500 && response.status !== 429) {
+    if (isRefusal(response.status)) {
       return {
         sent: false,
         queued: false,
@@ -608,7 +705,7 @@ export async function completeEvent(
 
   // See `attachPhoto`: a capture the server has not made yet has no id to complete, so this
   // is queued against the capture and resolved when the create lands.
-  if (!accessToken || isProvisional(eventId)) {
+  if (!accessToken || isKnownOffline() || isProvisional(eventId)) {
     await enqueue(
       'completeEvent',
       clientUuid,
@@ -619,15 +716,19 @@ export async function completeEvent(
   }
 
   try {
-    const response = await fetch(`${apiBaseUrl()}/ai-events/${eventId}/complete/`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Idempotency-Key': clientUuid,
-        'Content-Type': 'application/json',
+    const response = await cappedFetch(
+      `${apiBaseUrl()}/ai-events/${eventId}/complete/`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Idempotency-Key': clientUuid,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
       },
-      body: JSON.stringify(body),
-    });
+      WRITE_CAP_MS,
+    );
 
     if (response.ok) {
       const result = await drainQueue(accessToken);
@@ -637,7 +738,7 @@ export async function completeEvent(
     // As on the photo: a 4xx is a refusal, not a dropped connection, and it will be refused
     // again on every retry. Queuing one put the capture on the waiting list for good — it sat
     // there claiming to need a network it already had, and no amount of signal could clear it.
-    if (response.status >= 400 && response.status < 500 && response.status !== 429) {
+    if (isRefusal(response.status)) {
       return {
         sent: false,
         queued: false,
@@ -650,5 +751,131 @@ export async function completeEvent(
   }
 
   await enqueue('completeEvent', clientUuid, { eventId, closeWithoutStock: withoutStock }, label);
+  return { sent: false, queued: true, remaining: await pendingCount() };
+}
+
+/**
+ * Finish a member capture in one request — photo + complete — or queue it as one job.
+ *
+ * The robust close for a member (SRS §6.9, and the "only Shyamta Prasad" race). The
+ * step-by-step close is three ordered server writes — photo, deduction, complete — and between
+ * the photo landing and the completion landing the event sits at `photo_captured`, which reads
+ * as *unfinished* until the last write catches up; on a slow link that gap is long, and if the
+ * completion is ever lost the capture is stranded there. `finalize` carries the photo and the
+ * completion in one request, so there is no in-between state and nothing for a second call to
+ * race: the server goes `straw_verified → completed` atomically or not at all.
+ *
+ * Members only — the server refuses it for a non-member, who authorises her own payment with a
+ * code. Queued exactly like the photo it replaces: a capture the server has not made yet (a
+ * provisional, negative id) names nothing and the drain fills the id in from the create; no
+ * token or no signal goes straight to the queue. The same `client_uuid` is the idempotency key,
+ * so a replay after a lost response is a no-op rather than a second straw.
+ */
+/**
+ * The member's last step, made instant: put the photo + close on the phone's queue and return
+ * at once. The queue sends it in the background (and keeps it through no signal); anything the
+ * server refuses lands on the waiting list with its reason, like every queued record.
+ */
+export async function queueFinalize(
+  eventId: number,
+  clientUuid: string,
+  photo: CapturedPhoto,
+  label?: QueuedLabel,
+): Promise<CaptureOutcome> {
+  await enqueue(
+    'finalize',
+    clientUuid,
+    {
+      eventId: isProvisional(eventId) ? null : eventId,
+      photoUri: photo.uri,
+      gpsLat: photo.gpsLat,
+      gpsLng: photo.gpsLng,
+      performedAt: photo.performedAt,
+      source: photo.source,
+      gpsSource: photo.gpsSource,
+    },
+    label,
+  );
+  return { sent: false, queued: true, remaining: await pendingCount() };
+}
+
+export async function finalizeEvent(
+  eventId: number,
+  clientUuid: string,
+  photo: CapturedPhoto,
+  accessToken: string | null,
+  /** As on `attachPhoto`: what the waiting list needs to name this record. */
+  label?: QueuedLabel,
+  /** How far the send has got, for the button the Mait is watching. */
+  onProgress?: (progress: CaptureProgress) => void,
+): Promise<CaptureOutcome> {
+  const payload = {
+    eventId,
+    photoUri: photo.uri,
+    gpsLat: photo.gpsLat,
+    gpsLng: photo.gpsLng,
+    performedAt: photo.performedAt,
+    source: photo.source,
+    gpsSource: photo.gpsSource,
+  };
+
+  // No token, or an event the server has not made yet: queue it, naming the capture rather than
+  // a provisional id the server would reject. The drain resolves the real id from the create.
+  if (!accessToken || isKnownOffline() || isProvisional(eventId)) {
+    onProgress?.({ stage: 'queueing' });
+    await enqueue('finalize', clientUuid, { ...payload, eventId: null }, label);
+    return { sent: false, queued: true, remaining: await pendingCount() };
+  }
+
+  const form = new FormData();
+  form.append('photo', {
+    uri: photo.uri,
+    name: 'proof.jpg',
+    type: 'image/jpeg',
+  } as unknown as Blob);
+  if (photo.gpsLat != null) {
+    form.append('gps_lat', String(photo.gpsLat));
+    form.append('gps_lng', String(photo.gpsLng));
+  }
+  form.append('performed_at', photo.performedAt);
+  form.append('photo_source', photo.source);
+  form.append('gps_source', photo.gpsSource);
+
+  onProgress?.({ stage: 'uploading', fraction: 0 });
+
+  try {
+    const response = await putPhoto(
+      `${apiBaseUrl()}/ai-events/${eventId}/finalize/`,
+      accessToken,
+      clientUuid,
+      form,
+      fraction => onProgress?.({ stage: 'uploading', fraction }),
+      'POST',
+    );
+
+    if (response.status >= 200 && response.status < 300) {
+      // A successful write is the best signal the network is back — drain the rest behind it.
+      const result = await drainQueue(accessToken, sync =>
+        onProgress?.({ stage: 'catchingUp', done: sync.done, total: sync.total }),
+      );
+      return { sent: true, queued: false, remaining: result.remaining };
+    }
+
+    // A 4xx the server means — an unpriced breed, a non-member sent here by mistake — will be
+    // refused again on every retry, so it is surfaced rather than queued.
+    if (isRefusal(response.status)) {
+      return {
+        sent: false,
+        queued: false,
+        remaining: await pendingCount(),
+        ...problemDetail(response.body),
+      };
+    }
+  } catch {
+    // Network. Fall through to the queue.
+  }
+
+  onProgress?.({ stage: 'queueing' });
+  await enqueue('finalize', clientUuid, payload, label);
   return { sent: false, queued: true, remaining: await pendingCount() };
 }

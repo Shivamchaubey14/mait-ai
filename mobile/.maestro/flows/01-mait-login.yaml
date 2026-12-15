@@ -1,0 +1,45 @@
+# A Mait signs in: number (with the instant "not registered" check), code, Home.
+appId: host.exp.exponent
+name: 01 Mait signs in
+---
+- runFlow: _open.yaml
+- runFlow:
+    when:
+      visible:
+        id: 'home-start-ai'
+    commands:
+      - takeScreenshot: 01-home-already-signed-in
+- runFlow:
+    when:
+      visible:
+        id: 'login-mobile'
+    commands:
+      - tapOn:
+          id: 'language-en'
+          optional: true
+      - takeScreenshot: 01-login-empty
+      - tapOn:
+          id: 'login-mobile'
+      - inputText: '9000000001'
+      - waitForAnimationToEnd
+      - takeScreenshot: 01-login-not-registered
+      - eraseText: 12
+      - inputText: ${MAIT_MOBILE}
+      - waitForAnimationToEnd
+      - takeScreenshot: 01-login-registered
+      - tapOn:
+          id: 'login-send-otp'
+      - extendedWaitUntil:
+          visible:
+            id: 'login-otp'
+          timeout: 20000
+      - takeScreenshot: 01-otp
+      - inputText: '123456'
+      - tapOn:
+          id: 'login-verify'
+          optional: true
+      - extendedWaitUntil:
+          visible:
+            id: 'home-start-ai'
+          timeout: 30000
+- takeScreenshot: 01-home

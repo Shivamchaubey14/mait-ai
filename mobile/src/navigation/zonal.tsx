@@ -23,14 +23,17 @@ import { BackHandler, StyleSheet, View } from 'react-native';
 
 import { useGetZonalHomeQuery } from '@api/endpoints';
 import BottomNav, { ZONAL_TABS } from '@/components/BottomNav';
+import { useAppSections } from '@/features/auth/appSections';
 import type { ZonalTab } from '@/components/BottomNav';
 import { RouteTransitionHost, useRouteTransition } from '@/components/routeTransition';
 import AllEventsScreen from '@/features/zonal/AllEventsScreen';
 import ApprovalScreen from '@/features/zonal/ApprovalScreen';
+import AssignMppScreen from '@/features/zonal/AssignMppScreen';
 import DashboardScreen from '@/features/zonal/DashboardScreen';
 import EventScreen from '@/features/zonal/EventScreen';
 import HistoryScreen from '@/features/zonal/HistoryScreen';
 import IndentsScreen from '@/features/zonal/IndentsScreen';
+import SearchScreen from '@/features/zonal/SearchScreen';
 import ZonalProfileScreen from '@/features/zonal/ZonalProfileScreen';
 import ZoneStockScreen from '@/features/zonal/ZoneStockScreen';
 import { useLive, useRefreshOnForeground } from '@/features/zonal/live';
@@ -51,6 +54,7 @@ const TAB_ROUTE: Record<ZonalTab, RouteKey> = {
 export default function ZonalNavigator(): React.JSX.Element {
   const transition = useRouteTransition();
   const [tab, setTab] = useState<ZonalTab>('zonalHome');
+  const sectionOn = useAppSections();
   /** Over *Indents*: nothing, or one request — every item a Mait raised together — being decided. */
   const [open, setOpen] = useState<IndentGroup | null>(null);
   /**
@@ -66,6 +70,10 @@ export default function ZonalNavigator(): React.JSX.Element {
    * so back from the record lands on the list, and back again on Profile.
    */
   const [allEvents, setAllEvents] = useState(false);
+  /** Over *Profile* too: the assign screen, where a point is handed to a Mait by its code. */
+  const [assigning, setAssigning] = useState(false);
+  /** Over *Profile* as well: the read-only lookup, a Mait to their points and back. */
+  const [searching, setSearching] = useState(false);
 
   // The badge on Indents is live like every screen, and the whole app is marked stale the
   // moment it comes back to the front — see `features/zonal/live`.
@@ -97,12 +105,20 @@ export default function ZonalNavigator(): React.JSX.Element {
       transition.back(() => setAllEvents(false));
       return true;
     }
+    if (assigning) {
+      transition.back(() => setAssigning(false));
+      return true;
+    }
+    if (searching) {
+      transition.back(() => setSearching(false));
+      return true;
+    }
     if (tab !== 'zonalHome') {
       transition.back(() => setTab('zonalHome'));
       return true;
     }
     return false;
-  }, [allEvents, event, open, tab, transition]);
+  }, [allEvents, assigning, searching, event, open, tab, transition]);
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', goBack);
@@ -126,6 +142,10 @@ export default function ZonalNavigator(): React.JSX.Element {
         onOpen={id => transition.go('zonalEvent', () => setEvent(id))}
       />
     );
+  } else if (assigning) {
+    screen = <AssignMppScreen />;
+  } else if (searching) {
+    screen = <SearchScreen />;
   } else if (open) {
     screen = (
       <ApprovalScreen
@@ -155,6 +175,8 @@ export default function ZonalNavigator(): React.JSX.Element {
     screen = (
       <ZonalProfileScreen
         onOpenEvents={() => transition.go('zonalEvents', () => setAllEvents(true))}
+        onOpenAssign={() => transition.go('zonalAssign', () => setAssigning(true))}
+        onOpenSearch={() => transition.go('zonalSearch', () => setSearching(true))}
       />
     );
   } else {
@@ -170,19 +192,23 @@ export default function ZonalNavigator(): React.JSX.Element {
     <View style={styles.flex}>
       <RouteTransitionHost transition={transition}>{screen}</RouteTransitionHost>
       <BottomNav<ZonalTab>
-        tabs={ZONAL_TABS}
+        tabs={ZONAL_TABS.filter(
+          item => item.key === 'zonalHome' || item.key === 'settings' || sectionOn(item.key),
+        )}
         badgeOn="zonalIndents"
         // What is waiting on this manager, on the tab it waits on.
         pending={home.data?.waiting ?? 0}
         active={pendingTab ?? tab}
         onChange={next => {
-          if (next === tab && !open && event === null && !allEvents) {
+          if (next === tab && !open && event === null && !allEvents && !assigning && !searching) {
             return;
           }
           transition.go(TAB_ROUTE[next], () => {
             setOpen(null);
             setEvent(null);
             setAllEvents(false);
+            setAssigning(false);
+            setSearching(false);
             setTab(next);
           });
         }}

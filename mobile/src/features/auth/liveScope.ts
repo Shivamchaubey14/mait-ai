@@ -69,6 +69,8 @@ export function toAuthUser(user: CurrentUser): AuthUser {
     sahayakVendorCode: user.sahayak_vendor_code,
     storeName: user.store?.name ?? null,
     zones: user.zones?.names ?? [],
+    sections: user.portal_sections,
+    appSections: user.app_sections,
   };
 }
 

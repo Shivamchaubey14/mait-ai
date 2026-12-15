@@ -1,0 +1,10 @@
+# Sub-flow: open the dev app inside Expo Go at the Metro address and wait for it to draw.
+appId: host.exp.exponent
+---
+- stopApp
+- launchApp
+- openLink: ${EXPO_URL}
+- extendedWaitUntil:
+    visible:
+      id: '(login-mobile|home-start-ai|admin-rail|zonal-stock-hero)'
+    timeout: 90000

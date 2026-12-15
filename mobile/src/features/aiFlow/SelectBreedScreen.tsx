@@ -8,9 +8,10 @@
  * says which breed and how many doses, the platform holds that many from their stock, and ten
  * straws still complete exactly ten doses.
  *
- * **Two doses is ordinary.** A difficult animal takes a second straw in the same visit, and it
- * comes off the same flask. The screen used to allow one, so the second went unrecorded and
- * the month ended with a flask that disagreed with the ledger.
+ * **One semen, and only one.** The dairy's rule: एक पशु को सिर्फ एक सीमेन डालें — अगला सीमेन
+ * 21 दिन बाद पड़ सकता है, अगर पशु ने गर्भ धारण न किया हो. The count stays at one, and a tap on
+ * + says the rule rather than doing nothing; the server refuses a second straw as well
+ * (`ai_events/rules.py`), and step 4 has already held back an animal served in the last 21 days.
  *
  * **So do the sheaths and the gloves.** Everything a visit consumes is stock the dairy issued
  * and will be asked to replace, and none of it was ever recorded. It is a second tab rather
@@ -45,16 +46,19 @@
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
+import AppText from '@/components/AppText';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useTranslation } from 'react-i18next';
 
 import { createEvent, provisionalId } from '@api/capture';
 import { useGetInventorySummaryQuery, useListBreedsQuery } from '@api/endpoints';
+import type { SemenType } from './SemenTypeScreen';
 import type { QueuedLabel } from '@api/queue';
 import type { AIEvent, AIEventDraft, AnimalTypeCode, BreedConfig, SuppliesLot } from '@api/types';
 import { LOW_STRAWS_PER_BREED } from '@/config/env';
-import { colors, MIN_TOUCH_TARGET, radius, spacing, typography } from '@theme/tokens';
+import Glyph, { STRAW_GLYPH } from '@/components/glyph';
+import { colors, ink, MIN_TOUCH_TARGET, radius, spacing, typography } from '@theme/tokens';
 
 import { FlowNotice, FlowScreen, FlowSpacer, OptionCard } from './components';
 
@@ -77,12 +81,18 @@ const LOW_CONSUMABLE_FALLBACK = 5;
  */
 const NOT_CONSUMED_PER_VISIT = ['LN2'];
 
-/** The most doses one visit can claim. Beyond this it is a typo, not an insemination. */
-const MAX_DOSES = 5;
+/** One semen per animal per AI — the dairy's rule, and the server's (`ai_events/rules.py`). */
+const MAX_DOSES = 1;
 
 type Tab = 'straws' | 'consumables';
 
 interface Props {
+  /**
+   * Conventional or sex-sorted, answered at step 2. Only straws of that kind are offered here —
+   * a Mait who chose sex-sorted must not be able to record a conventional straw, because the
+   * member is charged (₹500 vs ₹100) and the Mait paid (₹725) on the kind.
+   */
+  semenType?: SemenType;
   /** The species of the animal chosen at the previous step — a cow is not served buffalo semen. */
   animalType: AnimalTypeCode;
   /**
@@ -117,6 +127,8 @@ interface Props {
      * having seen any of the three.
      */
     nonMemberClientUuid?: string;
+    /** Where step 3 checked her with no signal: the office's code, for the server to match. */
+    officeCheck?: { code: string; day: string };
   };
   /**
    * The Mait's token, or null while the session is being restored.
@@ -156,14 +168,21 @@ function Stepper({
   min = 0,
   max,
   onChange,
+  onLimit,
   testID,
 }: {
   value: number;
   min?: number;
   max: number;
   onChange: (next: number) => void;
+  /**
+   * Called when + is tapped at the limit, where the limit is a rule a Mait should be told
+   * rather than a button that simply stops working.
+   */
+  onLimit?: () => void;
   testID: string;
 }): React.JSX.Element {
+  const atMax = value >= max;
   return (
     <View style={styles.stepper}>
       <Pressable
@@ -181,15 +200,15 @@ function Stepper({
         <Ionicons name="remove" size={18} color={value <= min ? colors.textDisabled : colors.ink} />
       </Pressable>
 
-      <Text style={styles.stepValue} testID={`${testID}-value`}>
+      <AppText style={styles.stepValue} testID={`${testID}-value`}>
         {value}
-      </Text>
+      </AppText>
 
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="+"
-        onPress={() => onChange(Math.min(max, value + 1))}
-        disabled={value >= max}
+        onPress={() => (atMax ? onLimit?.() : onChange(Math.min(max, value + 1)))}
+        disabled={atMax && !onLimit}
         style={({ pressed }) => [
           styles.step,
           styles.stepAdd,
@@ -209,6 +228,7 @@ function Stepper({
 }
 
 export default function SelectBreedScreen({
+  semenType,
   animalType,
   suggestedBreed,
   capture,
@@ -221,6 +241,8 @@ export default function SelectBreedScreen({
   const [tab, setTab] = useState<Tab>('straws');
   const [code, setCode] = useState<string | null>(null);
   const [doses, setDoses] = useState(1);
+  /** The one-semen rule, shown once the Mait has tried to add a second. */
+  const [ruleShown, setRuleShown] = useState(false);
   /** Catalogue code → how many of it this visit took. Absent means none. */
   const [used, setUsed] = useState<Record<string, number>>({});
   const [suggestionApplied, setSuggestionApplied] = useState(false);
@@ -254,12 +276,14 @@ export default function SelectBreedScreen({
    * are none of is the last thing worth reading.
    */
   const rows = useMemo(() => {
-    const counted = breeds.map(breed => ({
-      breed,
-      straws: stock?.by_breed?.[breed.code] ?? 0,
-    }));
+    const counted = breeds
+      .filter(breed => !semenType || Boolean(breed.is_sex_sorted) === (semenType === 'sexed'))
+      .map(breed => ({
+        breed,
+        straws: stock?.by_breed?.[breed.code] ?? 0,
+      }));
     return counted.sort((a, b) => b.straws - a.straws);
-  }, [breeds, stock]);
+  }, [breeds, stock, semenType]);
 
   const supplies: SuppliesLot[] = useMemo(
     () => (stock?.consumables ?? []).filter(item => !NOT_CONSUMED_PER_VISIT.includes(item.code)),
@@ -410,6 +434,9 @@ export default function SelectBreedScreen({
       semen_breed: chosen.breed.code,
       doses,
       consumables: Object.entries(used).map(([itemCode, qty]) => ({ code: itemCode, qty })),
+      ...(capture.officeCheck
+        ? { office_code: capture.officeCheck.code, office_code_day: capture.officeCheck.day }
+        : {}),
     };
 
     const outcome = await createEvent(draft, provisional(chosen.breed), accessToken, {
@@ -437,7 +464,7 @@ export default function SelectBreedScreen({
 
   return (
     <FlowScreen
-      step={4}
+      step={5}
       title={t('aiFlow.whatDidYouUse')}
       subtitle={t('aiFlow.whatDidYouUseSubtitle')}
       onBack={onBack}
@@ -448,13 +475,22 @@ export default function SelectBreedScreen({
       footerNote={
         chosen ? (
           <View style={styles.tally} testID="use-tally">
-            <Ionicons name="checkmark" size={16} color={colors.primaryDark} />
-            <Text style={styles.tallyLabel} numberOfLines={1}>
-              {t('aiFlow.usedTally', {
-                doses: t('aiFlow.doseCount', { count: doses, breed: label(chosen.breed) }),
-                consumables: t('aiFlow.consumableCount', { count: consumableCount }),
-              })}
-            </Text>
+            <View style={styles.tallyChip}>
+              <Ionicons name="checkmark" size={14} color={colors.surface} />
+            </View>
+            {/* Every consumable by name and count, not "1 consumable": this is the line the
+                bag is checked against tonight, and a count says nothing about which. Allowed to
+                wrap, so a visit that used four things still says all four. */}
+            <AppText style={styles.tallyLabel}>
+              {[
+                t('aiFlow.doseCount', { count: doses, breed: label(chosen.breed) }),
+                ...supplies
+                  .filter(item => (used[item.code] ?? 0) > 0)
+                  .map(item =>
+                    t('aiFlow.consumableQty', { name: item.name, count: used[item.code] }),
+                  ),
+              ].join('  ·  ')}
+            </AppText>
           </View>
         ) : undefined
       }
@@ -469,25 +505,50 @@ export default function SelectBreedScreen({
         <View style={styles.tabs}>
           {tabs.map(({ key, label: name, badge }) => {
             const active = key === tab;
+            // Straws blue with the syringe, consumables green with a flask — Inventory's own.
+            const solid = key === 'straws' ? colors.info : colors.primary;
+            const word = key === 'straws' ? colors.info : colors.primaryDark;
             return (
               <Pressable
                 key={key}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: active }}
                 onPress={() => setTab(key)}
-                style={[styles.tab, active && styles.tabActive]}
+                // Chosen is filled and raised with a tick; the other is plain white with a grey
+                // edge. Both used to wear their own colour — one filled, one washed — and a Mait
+                // could not tell at a glance which half of the screen they were filling in.
+                style={[
+                  styles.tab,
+                  active
+                    ? [styles.tabActive, { backgroundColor: solid, borderColor: solid }]
+                    : styles.tabIdle,
+                ]}
                 testID={`use-tab-${key}`}
               >
-                <Text style={[styles.tabLabel, active && styles.tabLabelActive]} numberOfLines={1}>
+                {active && <Ionicons name="checkmark-circle" size={16} color={colors.surface} />}
+                <Glyph
+                  name={key === 'straws' ? STRAW_GLYPH : 'flask'}
+                  size={16}
+                  color={active ? colors.surface : colors.textMuted}
+                />
+                <AppText
+                  style={[styles.tabLabel, { color: active ? colors.surface : colors.textMuted }]}
+                  numberOfLines={1}
+                >
                   {name}
-                </Text>
-                <View style={[styles.tabBadge, active && styles.tabBadgeActive]}>
-                  <Text
-                    style={[styles.tabBadgeLabel, active && styles.tabBadgeLabelActive]}
+                </AppText>
+                <View
+                  style={[
+                    styles.tabBadge,
+                    { backgroundColor: active ? colors.surface : colors.disabledFill },
+                  ]}
+                >
+                  <AppText
+                    style={[styles.tabBadgeLabel, { color: active ? word : colors.textMuted }]}
                     testID={`use-tab-${key}-count`}
                   >
                     {badge}
-                  </Text>
+                  </AppText>
                 </View>
               </Pressable>
             );
@@ -530,21 +591,43 @@ export default function SelectBreedScreen({
         />
       )}
 
+      {/* Said the moment a second semen is asked for: the + is not broken, the rule is. */}
+      {tab === 'straws' && ruleShown && (
+        <FlowNotice
+          tone="accent"
+          icon="alert-circle"
+          title={t('aiFlow.oneSemenRule')}
+          testID="one-semen-rule"
+        />
+      )}
+
       {tab === 'straws' &&
         rows.map(({ breed, straws }) => {
           const picked = code === breed.code && straws > 0;
           return (
             <OptionCard
               key={breed.code}
-              // No swatch: a breed is a word, and a coloured tile beside each of eleven of
-              // them is eleven blocks of nothing.
-              swatch={false}
+              // The straw's syringe on a solid blue chip, as on Inventory: the colour says
+              // which kind of stock this row takes from.
+              tone="info"
+              iconNode={
+                <Glyph
+                  name={STRAW_GLYPH}
+                  size={20}
+                  color={straws === 0 ? colors.textDisabled : colors.surface}
+                />
+              }
               size="roomy"
               title={label(breed)}
-              subtitle={t('aiFlow.strawsWithSpecies', {
-                species: t(`aiFlow.animalType.${breed.animal_type}`),
-                count: straws,
-              })}
+              // Sexed breeds are tagged on the stock line so a Mait sees at a glance which
+              // straws are sex-sorted and which are conventional — the flag any breed carries.
+              subtitle={
+                (breed.is_sex_sorted ? `${t('aiFlow.sexedTag')} · ` : '') +
+                t('aiFlow.strawsWithSpecies', {
+                  species: t(`aiFlow.animalType.${breed.animal_type}`),
+                  count: straws,
+                })
+              }
               blockedReason={straws === 0 ? t('aiFlow.noneInStock') : undefined}
               pill={
                 straws === 0
@@ -563,6 +646,7 @@ export default function SelectBreedScreen({
                     min={1}
                     max={maxDoses}
                     onChange={setDoses}
+                    onLimit={() => setRuleShown(true)}
                     testID={`doses-${breed.code}`}
                   />
                 ) : undefined
@@ -583,13 +667,6 @@ export default function SelectBreedScreen({
           {/* Said where the count is made, not afterwards. The dairy's rule of thumb is one
               sheath per dose; a Mait who used one for both has to be able to say so, and a
               Mait who used two and left it at one has emptied a bag nobody will refill. */}
-          {doses > 1 && (
-            <FlowNotice
-              tone="info"
-              body={t('aiFlow.twoDosesTwoSheaths')}
-              testID="use-sheath-hint"
-            />
-          )}
 
           {!loading && supplies.length === 0 && (
             <FlowNotice
@@ -606,7 +683,8 @@ export default function SelectBreedScreen({
             return (
               <OptionCard
                 key={item.code}
-                swatch={false}
+                tone="primary"
+                icon="flask"
                 size="roomy"
                 title={item.name}
                 subtitle={t('aiFlow.suppliesWithYou', {
@@ -653,24 +731,25 @@ const styles = StyleSheet.create({
     gap: spacing[2],
     minHeight: MIN_TOUCH_TARGET - 4,
     borderRadius: radius.md,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
+    borderWidth: 1.5,
   },
-  tabActive: { backgroundColor: colors.primary, borderColor: colors.primary },
-  tabLabel: { ...typography.bodyStrong, color: colors.text },
-  tabLabelActive: { color: colors.surface },
+  tabActive: {
+    shadowColor: colors.ink,
+    shadowOpacity: 0.18,
+    shadowOffset: { width: 0, height: 3 },
+    shadowRadius: 6,
+    elevation: 4,
+  },
+  tabIdle: { backgroundColor: colors.surface, borderColor: colors.border },
+  tabLabel: { ...typography.bodyStrong },
   tabBadge: {
     minWidth: 22,
     paddingHorizontal: spacing[2],
     paddingVertical: 1,
     borderRadius: radius.pill,
-    backgroundColor: colors.background,
     alignItems: 'center',
   },
-  tabBadgeActive: { backgroundColor: 'rgba(255,255,255,0.28)' },
-  tabBadgeLabel: { ...typography.caption, color: colors.textMuted },
-  tabBadgeLabelActive: { color: colors.surface },
+  tabBadgeLabel: { ...typography.caption, fontFamily: typography.label.fontFamily },
 
   stepper: { flexDirection: 'row', alignItems: 'center', gap: spacing[2] },
   step: {
@@ -680,10 +759,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
+    borderWidth: 1.5,
+    borderColor: ink[300],
   },
-  stepPressed: { backgroundColor: colors.background },
+  stepPressed: { opacity: 0.8 },
   stepInert: { opacity: 0.5 },
   // The one that adds is the green one: taking a second dose is the decision this row exists
   // to let a Mait make.
@@ -697,6 +776,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing[2],
     paddingBottom: spacing[3],
+  },
+  tallyChip: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.primary,
   },
   tallyLabel: { ...typography.label, color: colors.primaryDark, flex: 1 },
 });

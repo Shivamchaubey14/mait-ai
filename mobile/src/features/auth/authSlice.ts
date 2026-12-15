@@ -8,7 +8,7 @@
 
 import { createSlice, PayloadAction } from '@reduxjs/toolkit';
 
-export type UserRole = 'super_admin' | 'admin' | 'mait' | 'store';
+export type UserRole = 'super_admin' | 'admin' | 'normal_user' | 'mait' | 'store';
 
 export interface AuthUser {
   id: number;
@@ -41,6 +41,14 @@ export interface AuthUser {
    * existed has no such field, and reading it back must not sign that person out.
    */
   zones?: string[];
+  /**
+   * The sections this office account was given on the Users screen — the same grant the web
+   * portal reads. The admin app shows only these. Absent on an older session: show everything,
+   * as before, until the next profile refresh fills it in.
+   */
+  sections?: string[];
+  /** The app's own sections switched on for this field account. Absent: all of them. */
+  appSections?: string[];
 }
 
 interface AuthState {
@@ -144,7 +152,19 @@ const authSlice = createSlice({
       }
     },
 
-    loggedOut: () => ({ ...initialState, restored: true }),
+    /**
+     * The session is over. `deliberate` only when a person pressed Sign out.
+     *
+     * The flag decides what happens to the unsent work (`persistence.ts`): a deliberate sign
+     * out, which has already warned about it, clears the queue; anything else — the server
+     * ending the session, a refresh token spent after a week offline — holds it for the same
+     * Mait to send after signing back in. Absent means held, so a sign-out path nobody thought
+     * about fails safe rather than losing inseminations.
+     */
+    loggedOut: (_state, _action: PayloadAction<{ deliberate?: boolean } | undefined>) => ({
+      ...initialState,
+      restored: true,
+    }),
   },
 });
 

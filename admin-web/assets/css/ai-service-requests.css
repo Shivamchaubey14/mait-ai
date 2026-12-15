@@ -1,0 +1,418 @@
+/**
+ * AI service requests (phase 2, office view).
+ *
+ * A list of the calls the CRM desk has raised for the field, and an aside that carries the
+ * whole of the one selected beside it. The list is for triage; the card is for reading — who
+ * the member is, which Mait it was sent to, and the message the desk left (often in Hindi,
+ * which the system face renders where Nunito Sans has no Devanagari).
+ *
+ * Tokens only — CI rejects a hardcoded hex in this workstream.
+ */
+
+@import url('portal.css');
+
+/* A quiet separator in the topbar meta line. */
+.topbar__sep {
+  margin: 0 var(--space-2);
+  color: var(--color-border);
+}
+
+/* --- status totals as colour-toned tiles --------------------------------------------------- */
+/* Built on the portal's `.tile` (and its `--warn/--info/--good` tones), so these read as the
+   same colourful cards the dashboard uses — a tinted card, a white glyph chip, a big figure —
+   rather than the plain white strip they were. `.sr-stat` only adds the things a tile does not:
+   left-aligned layout, the clickable-filter affordances and the active ring. */
+.sr-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  /* Override the tile's centring — a filter reads left-to-right, label then figure. */
+  text-align: left;
+  cursor: pointer;
+  transition:
+    transform var(--motion-fast) var(--ease-out),
+    box-shadow var(--motion-fast) var(--ease-out);
+}
+
+.sr-stat:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-card);
+}
+
+.sr-stat:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+/* The picked filter wears a ring in its own tone so the card and the list agree. */
+.sr-stat.is-active {
+  box-shadow: 0 0 0 2px var(--color-ink);
+}
+.sr-stat.tile--warn.is-active {
+  box-shadow: 0 0 0 2px var(--yolk-400);
+}
+.sr-stat.tile--info.is-active {
+  box-shadow: 0 0 0 2px var(--color-info);
+}
+.sr-stat.tile--good.is-active {
+  box-shadow: 0 0 0 2px var(--green-500);
+}
+
+/* The label row carries the glyph in a white chip, the same way round as a dashboard tile. */
+.sr-stat__label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-label);
+  color: var(--color-text-muted);
+}
+
+.sr-stat__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+}
+
+.sr-stat__icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.sr-stat.tile--warn .sr-stat__icon {
+  color: var(--color-secondary-pressed);
+}
+.sr-stat.tile--info .sr-stat__icon {
+  color: var(--color-info);
+}
+.sr-stat.tile--good .sr-stat__icon {
+  color: var(--color-primary-dark);
+}
+
+.sr-stat__num {
+  font-family: var(--font-heading);
+  font-weight: 700;
+  font-size: var(--text-display);
+  line-height: var(--leading-tight);
+  color: var(--color-ink);
+}
+
+/* --- the full-width list ------------------------------------------------------------------ */
+.sr-layout {
+  display: block;
+}
+
+/* --- the list ----------------------------------------------------------------------------- */
+.sr-row {
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-out);
+}
+
+.sr-row:hover {
+  background: var(--color-primary-wash);
+}
+
+.sr-row:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
+
+/* The row whose modal is open, flagged on its leading edge so returning to the list shows where
+   you were. */
+.sr-row.is-selected {
+  background: var(--color-primary-wash);
+  box-shadow: inset 3px 0 0 var(--color-primary);
+}
+
+.sr-cell-id {
+  font-family: var(--font-heading);
+  color: var(--color-text);
+}
+
+.sr-cell-time {
+  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+}
+
+.sr-unassigned {
+  color: var(--color-text-muted);
+  font-style: italic;
+}
+
+/* --- the detail modal --------------------------------------------------------------------- */
+.sr-modal {
+  width: min(560px, calc(100vw - var(--space-6)));
+  max-height: calc(100vh - var(--space-7));
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-raised);
+  overflow: hidden;
+  /* Centred by the browser's top-layer default; margin:auto keeps it so across engines. */
+  margin: auto;
+}
+
+.sr-modal::backdrop {
+  background: rgb(12 21 27 / 55%);
+}
+
+/* A slim bar at the very top: the kind label on the left, the close on the right. The request's
+   real heading is the toned banner just below, so this stays quiet. */
+.sr-modal__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.sr-modal__eyebrow {
+  font-size: var(--text-caption);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+.sr-modal__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out);
+}
+
+.sr-modal__close:hover,
+.sr-modal__close:focus-visible {
+  background: var(--ink-50);
+  color: var(--color-text);
+}
+
+.sr-modal__close svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* The scrolling body — the banner and the cards live here. */
+.sr-detail {
+  padding: var(--space-4);
+  overflow: auto;
+  max-height: calc(100vh - var(--space-7) - 52px);
+}
+
+/* The card's colour-toned header banner — the request's state, said in colour. */
+.sr-banner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--ink-50);
+  margin-bottom: var(--space-4);
+}
+
+.sr-banner--warn {
+  background: var(--color-secondary-wash);
+  border-color: var(--yolk-200);
+}
+.sr-banner--info {
+  background: var(--color-info-wash);
+  border-color: var(--ink-100);
+}
+.sr-banner--good {
+  background: var(--green-100);
+  border-color: var(--green-300);
+}
+.sr-banner--bad {
+  background: var(--color-error-wash);
+  border-color: var(--color-error);
+}
+
+.sr-banner__top,
+.sr-banner__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.sr-detail__eyebrow {
+  font-size: var(--text-caption);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+.sr-detail__id {
+  font-family: var(--font-heading);
+  font-weight: 700;
+  font-size: var(--text-h1);
+  color: var(--color-ink);
+}
+
+/* A section within the card, as its own tinted sub-card rather than a plain white band split by
+   rules — the office said the white-on-white sections read as unfinished. */
+.sr-section {
+  padding: var(--space-4);
+  margin-bottom: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--ink-50);
+}
+
+.sr-section:last-child {
+  margin-bottom: 0;
+}
+
+.sr-section__title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-caption);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+  margin-bottom: var(--space-3);
+}
+
+/* A white chip carrying the section glyph — the same chip the stat tiles use, so the detail and
+   the summary read as one family and the icon/label pair stays balanced at every section. */
+.sr-section__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-primary-dark);
+  border: 1px solid var(--color-border);
+}
+
+.sr-section__icon svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* The message the desk left — tinted so it reads as a quote, and wrapping on the newlines the
+   desk's English + Hindi note carries. */
+.sr-message__body {
+  padding: var(--space-3) var(--space-4);
+  background: var(--color-primary-wash);
+  border-radius: var(--radius-md);
+  border-left: 3px solid var(--color-primary);
+  color: var(--color-text);
+  font-size: var(--text-body);
+  line-height: var(--leading-normal);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Field pairs, two to a row. */
+.sr-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3) var(--space-4);
+}
+
+.sr-field--wide {
+  grid-column: 1 / -1;
+}
+
+.sr-field__label {
+  font-size: var(--text-caption);
+  color: var(--color-text-muted);
+  margin-bottom: 2px;
+}
+
+.sr-field__value {
+  font-size: var(--text-body);
+  color: var(--color-text);
+  word-break: break-word;
+}
+
+.sr-field__value--strong {
+  font-family: var(--font-heading);
+}
+
+/* The lifecycle, as dots down the side. */
+.sr-timeline {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.sr-step {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.sr-step__dot {
+  flex: 0 0 auto;
+  width: 10px;
+  height: 10px;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  border: 2px solid var(--color-border);
+}
+
+.sr-step--done .sr-step__dot {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+}
+
+.sr-step__label {
+  flex: 1;
+  font-size: var(--text-label);
+  color: var(--color-text);
+}
+
+.sr-step--done .sr-step__label {
+  font-family: var(--font-body);
+}
+
+.sr-step__time {
+  font-size: var(--text-caption);
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+/* Small notice lines inside the card. */
+.sr-note {
+  margin-top: var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-label);
+  line-height: var(--leading-normal);
+}
+
+.sr-note--warn {
+  background: var(--color-secondary-wash);
+  color: var(--color-text);
+}
+
+.sr-note--bad {
+  background: var(--color-error-wash);
+  color: var(--color-text);
+}

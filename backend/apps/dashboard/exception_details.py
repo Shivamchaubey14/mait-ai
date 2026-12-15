@@ -42,6 +42,7 @@ different phone calls.
 from __future__ import annotations
 
 from datetime import timedelta
+from decimal import Decimal
 
 from django.conf import settings
 from django.db.models import Count, Sum
@@ -114,6 +115,36 @@ def declined_checks(days: int = DECLINE_WINDOW_DAYS):
         outcome=PregnancyCheck.Outcome.DECLINED,
         checked_at__gte=timezone.now() - timedelta(days=days),
     )
+
+
+def unsettled_ai_ledgers() -> dict[int, list[dict]]:
+    """Members carrying an unrecovered AI balance right now — AI not yet settled.
+
+    The insemination was done in the app and its charge has not been recovered from milk: the
+    cycle's milk could not cover it after the share EMI, so it rolled forward, and no final
+    payment (ZRPAYTM) has since settled it. Only a member who has had a milk-deducted
+    insemination can carry one, which bounds the set to the AI roster rather than the whole
+    120k membership. Returns ``{member_id: ledger}`` for the members whose running balance is
+    positive — the same carry-forward ledger the SUGAM "CARRY FORWARDED" rows and the Balance
+    column read from (``masterdata.procurement``), so the dashboard and the export cannot
+    disagree about who still owes.
+    """
+    from apps.ai_events.models import AIEvent
+    from apps.masterdata.procurement import ai_balances, outstanding_balance
+    from apps.payments.models import Payment
+
+    member_ids = set(
+        AIEvent.objects.filter(
+            owner_type=AIEvent.OwnerType.MEMBER,
+            status=AIEvent.Status.COMPLETED,
+            payment__mode=Payment.Mode.DEDUCTION,
+        ).values_list("member_id", flat=True)
+    )
+    return {
+        mid: ledger
+        for mid, ledger in ai_balances(member_ids).items()
+        if outstanding_balance(ledger) > 0
+    }
 
 
 # --------------------------------------------------------------------------------------
@@ -450,7 +481,7 @@ def _overdue_rows(queryset):
 # --------------------------------------------------------------------------------------
 # Refused checks
 # --------------------------------------------------------------------------------------
-def _declined_rows(queryset):
+def _declined_rows(queryset, days: int = DECLINE_WINDOW_DAYS):
     """
     Grouped by village, not by Mait and not by animal.
 
@@ -495,11 +526,112 @@ def _declined_rows(queryset):
                 ),
                 facts=[
                     fact("Refused", count),
-                    fact("Window", f"Last {DECLINE_WINDOW_DAYS} days"),
+                    # The window the rows were counted over, not the default: a year of refusals
+                    # labelled "Last 30 days" misstates every count above it.
+                    fact("Window", f"Last {days} days"),
                     fact("MPP code", entry["ai_event__mpp__mpp_code"]),
                     fact("Re-booked", "No — a refusal closes the check"),
                 ],
                 link={"href": "pregnancy.html", "label": "Open Pregnancy"},
+            )
+        )
+    return rows
+
+
+# --------------------------------------------------------------------------------------
+# Unsettled AI — carry-forward balances
+# --------------------------------------------------------------------------------------
+#
+# Not a fault like the queues above, which is why it is its own panel and stays out of the red
+# "needs attention" badge: a carry-forward is normal operation — a member whose milk (after her
+# share EMI) did not cover her AI this cycle, rolled on to be recovered next cycle. What the
+# office reads here is who still owes and how much, so a balance that keeps growing is noticed
+# before the next SUGAM demand rather than from it.
+#
+# Two buckets by how long it has been carrying: a single cycle's shortfall is ordinary and
+# clears itself the moment her milk covers it; a balance surviving two or more cycles is a
+# member whose pours keep falling short, which is the one worth a second look.
+CARRY_ONE_CYCLE = "one_cycle"
+CARRY_BUILDING = "building"
+
+CARRY_BUCKETS = [
+    (CARRY_BUILDING, "Building up", "warn"),
+    (CARRY_ONE_CYCLE, "This cycle", "info"),
+]
+
+
+def _carry_forward_rows(ledgers: dict[int, list[dict]]):
+    """One row per member carrying an unrecovered AI balance, heaviest first.
+
+    ``ledgers`` is ``{member_id: ledger}`` from ``unsettled_ai_ledgers``; each row reads its
+    member's balance and the run of cycles still carrying it straight off that ledger, so the
+    dialog and the dashboard count never diverge from the SUGAM export.
+    """
+    from apps.masterdata.models import Member
+    from apps.masterdata.procurement import outstanding_balance
+
+    ordered = sorted(
+        ledgers.items(), key=lambda item: outstanding_balance(item[1]), reverse=True
+    )
+    members = {
+        m.id: m
+        for m in Member.objects.filter(
+            id__in=[mid for mid, _ in ordered[:MAX_ROWS]]
+        ).select_related("mpp")
+    }
+
+    rows = []
+    for member_id, ledger in ordered[:MAX_ROWS]:
+        member = members.get(member_id)
+        if member is None:
+            continue
+        balance = outstanding_balance(ledger)
+        # The unsettled run: the cycles since the last ZRPAYTM that still leave something owed.
+        carrying = [entry for entry in ledger if entry["balance"] > 0]
+        cycles = len(carrying)
+        charged = sum((entry["ai_charged"] for entry in carrying), Decimal("0"))
+        oldest = carrying[0] if carrying else None
+        bucket = CARRY_BUILDING if cycles >= 2 else CARRY_ONE_CYCLE
+        label, tone = next((lab, t) for key, lab, t in CARRY_BUCKETS if key == bucket)
+
+        def _cycle_label(entry) -> str:
+            return f"{entry['from_date'].isoformat()} → {entry['to_date'].isoformat()}"
+
+        rows.append(
+            _row(
+                id=f"carry-{member_id}",
+                bucket=bucket,
+                title=member.member_name,
+                subtitle=f"{member.member_code} · {member.mpp.mpp_name}",
+                detail="Unrecovered AI",
+                state={"label": label, "tone": tone},
+                metric=_money(balance),
+                guidance=(
+                    (
+                        "Her milk has fallen short of her AI for two or more cycles running, so "
+                        "the balance is building rather than clearing. Worth a look before the "
+                        "next SUGAM demand carries it forward again — it leads the file as a "
+                        "CARRY FORWARDED row until her milk (after the share EMI) covers it."
+                    )
+                    if cycles >= 2
+                    else (
+                        "This cycle's milk did not cover her AI after the share EMI, so the "
+                        "remainder carries into the next demand as a CARRY FORWARDED row and is "
+                        "recovered the moment her pours catch up. Ordinary; nothing to chase."
+                    )
+                ),
+                facts=[
+                    fact("Balance owed", _money(balance)),
+                    fact("Cycles carrying", cycles),
+                    fact("AI charged (unrecovered run)", _money(charged)),
+                    fact("Oldest unsettled cycle", _cycle_label(oldest) if oldest else ""),
+                    fact("Member code", member.member_code),
+                    fact("Collection point", member.mpp.mpp_name),
+                ],
+                link={
+                    "href": f"member-procurement.html?code={member.member_code}",
+                    "label": "Open her milk & AI history",
+                },
             )
         )
     return rows
@@ -559,7 +691,7 @@ def _queue_overdue_checks(_filter, _days):
 
 def _queue_declined_checks(_filter, days):
     queryset = declined_checks(days or DECLINE_WINDOW_DAYS)
-    rows = _declined_rows(queryset)
+    rows = _declined_rows(queryset, days or DECLINE_WINDOW_DAYS)
     return {
         "title": "Owners who declined",
         "subtitle": "Refused checks, by village",
@@ -570,12 +702,27 @@ def _queue_declined_checks(_filter, days):
     }
 
 
+def _queue_carry_forward(_filter, _days):
+    ledgers = unsettled_ai_ledgers()
+    rows = _carry_forward_rows(ledgers)
+    return {
+        "title": "Unsettled AI",
+        "subtitle": "Members carrying an unrecovered AI balance",
+        "count": len(ledgers),
+        "buckets": CARRY_BUCKETS,
+        "rows": rows,
+    }
+
+
 QUEUES = {
     "pending-payments": _queue_pending_payments,
     "low-stock": _queue_low_stock,
     "stale-indents": _queue_stale_indents,
     "overdue-checks": _queue_overdue_checks,
     "declined-checks": _queue_declined_checks,
+    # Not a fault and not in the red badge — an informational panel of its own. The dialog
+    # shape is the same, so it rides the one queue modal like the rest.
+    "carry-forward": _queue_carry_forward,
 }
 
 
@@ -587,7 +734,9 @@ QUEUES = {
         "has one dialog rather than six: `title`, `subtitle`, `detail`, `state`, `metric`, "
         "`when`, `guidance`, `facts` and `link`.\n\n"
         "`queue` is one of `pending-payments`, `low-stock`, `stale-indents`, "
-        "`overdue-checks`, `declined-checks`. Failed OTPs has its own endpoint — "
+        "`overdue-checks`, `declined-checks`, `carry-forward` (members carrying an "
+        "unrecovered AI balance — informational, not a fault). Failed OTPs has its own "
+        "endpoint — "
         "`/admin/otp-failures/` — because deciding *why* a code failed needs the attempt "
         "count, the expiry and the clock read together, which is more than a row builder.\n\n"
         "**The predicates are shared with `/dashboard/summary/`**, so a card cannot say four "

@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
+
 from rest_framework import serializers
 
 from apps.animals.serializers import MAX_PHOTO_BYTES, AnimalSerializer
 
 from .identity import aadhaar_clash
 from .models import MAX_ERRORS_STORED, MPP, DataUploadLog, Mait, Member, NonMember
+from .procurement import ai_deducted_from_periods, decide_from_periods
 
 # openpyxl only reads the OOXML format. Rejecting other types up front gives a clear error
 # instead of an unhandled parser exception inside a Celery worker.
@@ -211,7 +214,108 @@ class MPPDetailSerializer(MPPListSerializer):
         read_only_fields = fields
 
 
-class MemberListSerializer(serializers.ModelSerializer):
+class ProcurementFieldsMixin:
+    """
+    A member's milk procurement and the insemination-code eligibility it decides.
+
+    Shared by the picker row (the pill) and the member detail (the milk panel), so both read
+    eligibility the one way the backend defines it (``masterdata.procurement``). The threshold
+    and whether the gate is live are computed once per request and handed in through the
+    serializer context (``procurement_threshold`` / ``procurement_gated``), so a page of members
+    costs no extra query for them. The latest period is read from the prefetched
+    ``procurements`` (ordered newest-first), so there is no per-row query either.
+    """
+
+    def _latest_procurement(self, obj):
+        rows = obj.procurements.all()  # prefetched, newest first (model Meta ordering)
+        return rows[0] if rows else None
+
+    def _eligibility(self, obj):
+        # The whole prefetched list, so eligibility reads her latest open decadal cycle (possibly
+        # uploaded in pieces) net of the AI already drawn against it — `decide_from_periods`.
+        periods = list(obj.procurements.all())  # prefetched, newest first (model Meta ordering)
+        ai_map = self.context.get("ai_deducted_map")
+        ai_deducted = (
+            ai_map.get(obj.id, Decimal("0"))
+            if ai_map is not None
+            else ai_deducted_from_periods(obj.id, periods)
+        )
+        return decide_from_periods(
+            periods=periods,
+            threshold=self.context.get("procurement_threshold", 0),
+            gated=self.context.get("procurement_gated", False),
+            ai_deducted=ai_deducted,
+        )
+
+    def get_procurement_eligible(self, obj) -> bool:
+        return self._eligibility(obj).eligible
+
+    def get_procurement_eligible_sexed(self, obj) -> bool:
+        """Eligible for a **sex-sorted** insemination: the same open-cycle credit, measured
+        against the sexed member rate (₹500) instead of the conventional bar. True while the gate
+        is off, exactly like the conventional verdict."""
+        from apps.payments.pricing import sex_sorted_member_rate
+
+        decision = self._eligibility(obj)
+        if not decision.gated:
+            return True
+        return decision.amount is not None and decision.amount >= sex_sorted_member_rate()
+
+    def _viewer_is_admin(self) -> bool:
+        """Only the office (a portal admin) is shown the milk figures; a Mait, the verdict alone."""
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        return bool(user and getattr(user, "is_admin", False))
+
+    def get_procurement(self, obj):
+        """
+        Her insemination-code eligibility, and — for the office only — the milk behind it.
+
+        A Mait is sent the **verdict alone**: whether the gate is live (``gated``) and whether
+        she clears it (``eligible``), and nothing more. A member's milk — how much she poured,
+        the bar, her latest period — is the dairy's private record; it is never put on a Mait's
+        handset, so the figures are not merely hidden in the app but not sent from the server at
+        all. The office reads them on the portal, where this block carries the full detail (the
+        **same shape the AI-events row and the Super OTP panel read**).
+
+        Returned for every member, even one with no milk on record: the front end reads ``gated``
+        to decide whether to show anything, so a dairy that has uploaded no procurement still sees
+        nothing new.
+        """
+        decision = self._eligibility(obj)
+        block = {
+            "eligible": decision.eligible,
+            "gated": decision.gated,
+        }
+        # A Mait gets the verdict and stops there — the figures below are the office's.
+        if not self._viewer_is_admin():
+            return block
+        latest = decision.latest
+        block["threshold"] = str(decision.threshold)
+        block["amount"] = str(decision.amount) if decision.amount is not None else None
+        # The share EMI estimated for this cycle and recovered before the AI — so the screens
+        # can show why ``amount`` is below the gross milk (``amount`` is the credit left after
+        # it). Zero when she has no open cycle to estimate from.
+        block["share"] = str(decision.share)
+        if latest is not None:
+            block["period"] = {
+                # ISO strings, never raw `date` objects — see the matching note in
+                # `ai_events.serializers`. The idempotency layer stores this `.data` as JSON
+                # before DRF renders it, and a raw `date` there 500s the write; the mobile
+                # contract is a string, so this is also simply correct.
+                "from_date": latest.from_date.isoformat(),
+                "to_date": latest.to_date.isoformat(),
+                "qty": str(latest.qty),
+                "avg_fat": str(latest.avg_fat),
+                "avg_snf": str(latest.avg_snf),
+                "amount": str(latest.amount),
+                "no_of_pouring_days": latest.no_of_pouring_days,
+                "no_of_pouring_shift": latest.no_of_pouring_shift,
+            }
+        return block
+
+
+class MemberListSerializer(ProcurementFieldsMixin, serializers.ModelSerializer):
     """
     Trimmed for the mobile app's member picker (SRS §6.3 step 2).
 
@@ -225,12 +329,17 @@ class MemberListSerializer(serializers.ModelSerializer):
     # (SRS §16). Sent to an Admin only: the Mait's picker has no use for it, and a field the
     # app does not need is personal data on a handset for no reason.
     aadhar_masked = serializers.CharField(source="masked_aadhar", read_only=True)
+    # The picker-row pill: can she be sent an insemination code, and her latest milk detail.
+    procurement_eligible = serializers.SerializerMethodField()
+    procurement_eligible_sexed = serializers.SerializerMethodField()
+    procurement = serializers.SerializerMethodField()
 
     class Meta:
         model = Member
         fields = [
             "id",
             "member_code",
+            "sap_vendor_code",
             "member_name",
             "father_husband_name",
             "aadhar_masked",
@@ -241,6 +350,9 @@ class MemberListSerializer(serializers.ModelSerializer):
             "mobile_updated_by_name",
             "mpp_code",
             "activation_status",
+            "procurement_eligible",
+            "procurement_eligible_sexed",
+            "procurement",
         ]
         read_only_fields = fields
 
@@ -257,11 +369,18 @@ class MemberListSerializer(serializers.ModelSerializer):
         return (user.full_name or user.username) if user else ""
 
 
-class MemberDetailSerializer(serializers.ModelSerializer):
+class MemberDetailSerializer(ProcurementFieldsMixin, serializers.ModelSerializer):
     aadhar_no = serializers.CharField(source="masked_aadhar", read_only=True)
     mpp_code = serializers.CharField(source="mpp.mpp_code", read_only=True)
     mpp_name = serializers.CharField(source="mpp.mpp_name", read_only=True)
     can_receive_otp = serializers.SerializerMethodField()
+    # Her milk for the latest period, and whether it clears the code-eligibility bar.
+    procurement_eligible = serializers.SerializerMethodField()
+    procurement_eligible_sexed = serializers.SerializerMethodField()
+    procurement = serializers.SerializerMethodField()
+    # Every cycle she has on record, newest first — what she poured, what she was paid and what
+    # was recovered — so the office can read her pouring history, not only the latest window.
+    procurement_history = serializers.SerializerMethodField()
     # Step 3 of the capture flow picks from these (SRS §6.3). Nested rather than a second
     # request because the Mait is standing in a yard with one bar of signal — two round trips
     # to show one screen is one too many.
@@ -272,6 +391,7 @@ class MemberDetailSerializer(serializers.ModelSerializer):
         fields = [
             "id",
             "member_code",
+            "sap_vendor_code",
             "member_name",
             "father_husband_name",
             "gender",
@@ -289,9 +409,45 @@ class MemberDetailSerializer(serializers.ModelSerializer):
             "mpp_code",
             "mpp_name",
             "can_receive_otp",
+            "procurement_eligible",
+            "procurement_eligible_sexed",
+            "procurement",
+            "procurement_history",
             "animals",
         ]
         read_only_fields = fields
+
+    def get_procurement_history(self, obj):
+        """
+        Her milk procurement, cycle by cycle, newest first — the pouring history the office reads.
+
+        Capped at the last two years of cycles so a long-standing member's detail stays a single
+        quick response. Each row carries what she poured and, on a settled cycle (its final
+        payment uploaded), what she was paid — ``amount - net_value`` is the recovery. The front
+        end shows the deduction only where the cycle is ``is_final``; an open cycle has not been
+        paid yet, so there is nothing to deduct from.
+
+        The office only. Like the milk figures on ``procurement``, a member's pouring history is
+        the dairy's private record and is never sent to a Mait's handset — a Mait who opens a
+        member on the field app gets an empty history, not her cycle-by-cycle milk.
+        """
+        if not self._viewer_is_admin():
+            return []
+        rows = obj.procurements.order_by("-to_date", "-from_date")[:24]
+        return [
+            {
+                "from_date": row.from_date.isoformat(),
+                "to_date": row.to_date.isoformat(),
+                "qty": str(row.qty),
+                "amount": str(row.amount),
+                "net_value": str(row.net_value),
+                "avg_fat": str(row.avg_fat),
+                "avg_snf": str(row.avg_snf),
+                "no_of_pouring_days": row.no_of_pouring_days,
+                "is_final": row.is_final,
+            }
+            for row in rows
+        ]
 
     def get_can_receive_otp(self, obj) -> bool:
         """
@@ -720,3 +876,48 @@ class NonMemberDetailSerializer(NonMemberSerializer):
 
     class Meta(NonMemberSerializer.Meta):
         fields = [*NonMemberSerializer.Meta.fields, "animals"]
+
+
+# --------------------------------------------------------------------------
+# SAP Sale (Order) Generator config — admin-editable mappings
+# --------------------------------------------------------------------------
+class SapCategorySerializer(serializers.ModelSerializer):
+    """One SAP output file's header constants + material-code columns. The category key itself
+    is fixed (the three seeded files), so only the constants and the column list are editable."""
+
+    category_display = serializers.CharField(source="get_category_display", read_only=True)
+    columns = serializers.SerializerMethodField()
+
+    class Meta:
+        from .models import SapCategoryConfig
+
+        model = SapCategoryConfig
+        fields = [
+            "id", "category", "category_display", "order_type", "vkorg", "vtweg", "spart",
+            "sheet_name", "filename", "material_columns", "columns", "is_active",
+        ]
+        read_only_fields = ["id", "category", "category_display", "columns"]
+
+    def get_columns(self, obj) -> list:
+        return obj.column_codes()
+
+
+class SapMappingSerializer(serializers.ModelSerializer):
+    """One demand-product -> SAP-material link. `indent_product_name` is unique (DRF enforces it
+    with a friendly message), and the category must be one of the three configured ones."""
+
+    class Meta:
+        from .models import SapMaterialMapping
+
+        model = SapMaterialMapping
+        fields = [
+            "id", "category", "indent_product_name", "indent_product_code",
+            "sap_material_code", "sap_material_desc", "is_active", "notes",
+        ]
+
+    def validate_category(self, value):
+        from .models import SapCategoryConfig
+
+        if value not in dict(SapCategoryConfig.CATEGORY_CHOICES):
+            raise serializers.ValidationError("Not one of the configured SAP categories.")
+        return value

@@ -125,6 +125,10 @@ class OTPLog(models.Model):
         FARMER_VERIFY = "farmer_verify", "Farmer identity verification"
         PAYMENT_ONLINE = "payment_online", "Online payment authorisation"
         PAYMENT_COD = "payment_cod", "COD confirmation"
+        # An Admin resetting their own portal password, when the one thing they have is the
+        # mobile number on their account. Maits never reach this — they have no password to
+        # reset — so it is only ever the office's own door back in (SRS §6.8.1).
+        PASSWORD_RESET = "password_reset", "Admin password reset"
 
     purpose = models.CharField(max_length=20, choices=Purpose.choices, db_index=True)
     mobile_no = models.CharField(max_length=15, db_index=True)
@@ -202,6 +206,15 @@ class MaitPayoutScheme(TimeStampedModel):
         decimal_places=2,
         default=0,
         help_text="Paid to the Mait for one completed insemination, in rupees.",
+    )
+    sex_sorted_commission_per_ai = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=725,
+        help_text=(
+            "Paid to the Mait for one completed insemination done with a sex-sorted (sexed) "
+            "straw, in rupees — in place of `commission_per_ai`, not on top of it."
+        ),
     )
     monthly_fixed_amount = models.DecimalField(
         max_digits=10,

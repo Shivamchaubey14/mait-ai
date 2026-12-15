@@ -1,0 +1,99 @@
+/**
+ * SAP Mappings — the two tables (output files + product mappings) and the two editor dialogs.
+ * Rides portal.css for tables, buttons, fields and the status pill; this file adds the dialog,
+ * the two-column form rows and a couple of small table helpers.
+ */
+
+@import url('portal.css');
+
+/* The search input sits to the right of the panel head. */
+.search-inline {
+  margin-left: auto;
+}
+
+.search-inline .input {
+  min-width: 260px;
+}
+
+/* Edit + Delete sit together without wrapping the column wide. */
+.sap-actions {
+  white-space: nowrap;
+}
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  cursor: pointer;
+}
+
+.check__box {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--color-primary);
+  cursor: pointer;
+}
+
+.check__label {
+  font-size: var(--text-label);
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+/* --- dialog ---------------------------------------------------------------------------- */
+.sap-dialog {
+  width: min(560px, calc(100vw - 2 * var(--space-4)));
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg, 16px);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.sap-dialog::backdrop {
+  background: rgba(17, 24, 28, 0.45);
+}
+
+.sap-dialog form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-5);
+}
+
+.sap-dialog__title {
+  margin-bottom: var(--space-1);
+  font-family: var(--font-heading);
+  font-weight: 700;
+  font-size: var(--text-h2);
+  color: var(--color-ink);
+}
+
+/* Two fields side by side, stacking on a narrow dialog. */
+.sap-dialog__row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3);
+}
+
+@media (max-width: 460px) {
+  .sap-dialog__row {
+    grid-template-columns: 1fr;
+  }
+}
+
+.sap-dialog .field {
+  margin: 0;
+}
+
+.sap-dialog textarea.field__control {
+  resize: vertical;
+  font-family: var(--font-mono, monospace);
+}
+
+.sap-dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+}
