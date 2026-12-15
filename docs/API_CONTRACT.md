@@ -133,6 +133,8 @@ the server did itself.
 | GET | `/admin/uploads/{id}/errors/` | Downloadable row-level error report | Admin |
 | GET | `/admin/uploads/assignment-template/` | Download the Mait ↔ MPP sheet, already filled in | Admin |
 | POST | `/admin/uploads/assignments/` | Upload the edited assignment sheet | Admin |
+| POST | `/admin/uploads/procurement/` | Upload the SAP Member-wise Procurement report (daily/ongoing pours). Reads the raw ZRPAYTM columns too (`Milk Producer Code`, `Gross Value`, period from `Key`). Keeps the cycle **open** for eligibility | Admin |
+| POST | `/admin/uploads/procurement-final/` | Same sheet, sent as the cycle's **final payment** (ZRPAYTM). Marks its rows settled, so that cycle's milk stops counting toward current AI eligibility — the open (next) cycle decides instead | Admin |
 
 ### A master upload inserts. It never overwrites.
 
@@ -571,12 +573,15 @@ say which bundle it came out of. Validate then answers `reason: "breed_required"
 | --- | --- | --- | --- |
 | GET | `/dashboard/summary/` | AI counts today/week/month/lifetime + all-time highs | Admin |
 | GET | `/dashboard/trends/` | Daily/monthly AI trend series, filterable | Admin |
+| GET | `/dashboard/ai-geo/` | GPS of each completed insemination (`[lat, lng]` pairs) for the Uttar Pradesh map below the trend chart (`?days=`, default 120, max 365; newest 6000). The browser shades UP districts from these points and overlays them as the belt layer; a capture with no fix (or the `(0,0)` sentinel) is not on the map | Admin |
 | GET | `/dashboard/mait-performance/` | Per-Mait AI count & collections over a date range, ranked | Admin |
 | GET | `/dashboard/mpp-coverage/` | Members served vs. total per MPP for a window (`?days=`, default 30, max 365) | Admin |
 | GET | `/admin/otp-failures/` | Who is stuck at an OTP and why — the detail behind the Exceptions card (§9.9) | Admin |
 | GET | `/admin/exceptions/{queue}/` | The detail behind any other Exceptions card, in one shared row shape (§9.9) | Admin |
 | GET | `/reports/export/` | Excel workbook (`.xlsx`) of AI events, query-filtered as the list is (`search` matches the SAP vendor too). Codes are text cells, so member, MPP and straw codes keep their leading zeros; carries `SAP vendor` beside `Member code` | Admin |
 | GET | `/reports/pregnancy/` | Excel workbook (`.xlsx`) of every pregnancy check: who agreed, who refused, who has not been visited (§9.11) | Admin |
+| GET | `/reports/sugam/` | Excel workbook (`.xlsx`) in the dairy's SUGAM demand format — one row per finalised AI event in the window (`date_from`/`date_to`). The demand date on every row is the window's last day; eligible members sort first, then members below the milk bar and non-members. Completed is **Approved**, cancelled is **Rejected** | Admin |
+| GET | `/reports/unsettled/` | Excel workbook (`.xlsx`) of every member carrying an unrecovered AI (carry-forward) balance — the whole list behind the dashboard's Unsettled AI panel, heaviest first, with the cycles still carrying and the ₹ owed. Global (unscoped), like the panel | Admin |
 | GET | `/reports/mait-payment/` | A month's Mait payout, one row per Mait, for the preview on W18 (`?month=YYYY-MM`, default this month) | Admin |
 | GET | `/reports/mait-payment/export/` | The same month as the two-tab workbook the office reads | Admin |
 | GET / PATCH | `/reports/mait-payment/scheme/` | The commission, retainer and straw rate the payout is computed from | Admin |
@@ -610,6 +615,29 @@ not volume, which is what separates it from the leaderboard. Each row carries `m
 `mait_name` and `mait_activated` because zero coverage has three causes and three different
 people to call: nobody assigned, somebody assigned who cannot log in, or somebody who can and
 has not been.
+
+### AI service verification & fraud monitoring
+
+| Method | Endpoint | Description | Auth |
+| --- | --- | --- | --- |
+| GET | `/admin/ai-verification/summary/` | Headline tiles: proofs on file, counts by risk band (`low`/`medium`/`high`/`critical`) and processing status, how many flagged proofs still await a verdict, duplicate-photo and gallery-source totals, and `exposure` — the **recorded** verified-`Payment` value behind each flagged band (not an estimate). Zone-scoped | Admin · `verification` |
+| GET | `/admin/ai-verification/` | The review queue: one row per verification result, newest first. Filters: `risk_level`, `status`, `review_decision`, `reviewed` (bool), `flagged` (bool — medium and up), `mait`, `mpp_code`, `district_code`, `village_code`, `from_date`/`to_date` (on `performed_at`), `search` (Mait / MPP / farmer / straw no.). Paginated (`limit`/`offset`). Zone-scoped | Admin · `verification` |
+| GET | `/admin/ai-verification/{event_id}/` | One event's whole evidence picture: proof photo + animal registration photo (root-relative, via `api.mediaUrl`), the per-check results and risk reasons, GPS, the duplicate collisions (exact/near, with the matched event's photo and Mait), and the append-only trail of review verdicts. 404 if out of scope or not yet verified | Admin · `verification` |
+| POST | `/admin/ai-verification/{event_id}/review/` | Record a verdict — `{decision: approved\|rejected\|recapture\|escalated\|inconclusive, note}`. `note` is required (the audit reason). Appends a `VerificationReview` and mirrors the latest verdict onto the result; audited as `state_change`. **Moves no money and does not reopen the event** — the verdict is evidence for a decision, not the action | Admin · `verification` |
+
+The verification runs server-side when a proof photo lands (perceptual-hash dedup + risk banding +
+lighting/object analysis, async); this surface only reads the result and takes a human verdict. The
+`verification` section is its own grant, not a ride on `ai-events`: an admin who reads inseminations
+is not automatically one who judges whether a Mait's evidence is suspect, and the verdict can feed a
+pay decision.
+
+Lighting is always measured. Field AI is routinely done in the evening and at night, so a dark
+frame is normal and **never, on its own, a risk**: a person/animal the detector cannot confirm in
+low light is recorded *inconclusive*, not *missing*. Object detection (person/animal) is optional —
+it runs only where `AI_DETECTION_MODEL_PATH` names a validated model and `onnxruntime` is installed,
+and is `not_run` otherwise. AI-gun / glove detection and animal re-identification are always
+`not_run` here (no model/labelled data) rather than guessed. The `checks.object_detection` block in
+the detail carries `brightness`, `low_light`, and the person/animal verdicts.
 
 ### Downloading a master back
 
