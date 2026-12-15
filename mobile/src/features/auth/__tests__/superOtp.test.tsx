@@ -10,6 +10,17 @@ import React from 'react';
 import { fireEvent, screen, waitFor } from '@testing-library/react-native';
 
 import LoginScreen from '../LoginScreen';
+
+// The "is this number registered?" check runs as the tenth digit lands. Answered here as
+// registered so it does not consume the fetch responses each test queues for send/verify.
+const mockRegistered = { value: true };
+jest.mock('@api/endpoints', () => {
+  const actual = jest.requireActual('@api/endpoints');
+  // One trigger for every render, as the real hook gives — a new one each render would
+  // re-run the check forever.
+  const trigger = () => ({ unwrap: () => Promise.resolve({ registered: mockRegistered.value }) });
+  return { ...actual, useCheckMobileMutation: () => [trigger, {}] };
+});
 import { jsonResponse, problemResponse, renderWithStore } from '@/test-utils';
 
 /** The code screen arrives behind the transition card, which commits half a second in. */

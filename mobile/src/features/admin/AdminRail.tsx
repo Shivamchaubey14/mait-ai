@@ -22,10 +22,12 @@ import AppText from '@/components/AppText';
 import { BrandLogo } from '@/components/brand';
 import { colors, radius, spacing, typography } from '@theme/tokens';
 
-import { ADMIN_SECTIONS, sectionName } from './sections';
+import { visibleSections, sectionName } from './sections';
+import { useExceptionCount } from './useExceptionCount';
+import { useAppSelector } from '@/store';
 
 /** How wide the rail is. Wide enough for an icon over two short lines, and no wider. */
-export const RAIL_WIDTH = 84;
+export const RAIL_WIDTH = 96;
 
 export default function AdminRail({
   activeKey,
@@ -38,6 +40,10 @@ export default function AdminRail({
 }): React.JSX.Element {
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
+  // Only the sections this account was given on the Users screen, as on the web portal.
+  const user = useAppSelector(state => state.auth.user);
+  const sections = visibleSections(user?.sections, user?.role);
+  const exceptions = useExceptionCount();
 
   return (
     <View style={[styles.rail, { paddingTop: insets.top + spacing[2] }]} testID="admin-rail">
@@ -50,7 +56,7 @@ export default function AdminRail({
         contentContainerStyle={styles.list}
         showsVerticalScrollIndicator={false}
       >
-        {ADMIN_SECTIONS.map(section => {
+        {sections.map(section => {
           const active = section.key === activeKey;
           return (
             <Pressable
@@ -66,12 +72,21 @@ export default function AdminRail({
               ]}
               testID={`admin-rail-${section.key}`}
             >
-              <Ionicons
-                name={section.icon}
-                size={20}
-                color={active ? colors.surface : 'rgba(255,255,255,0.72)'}
-              />
-              <AppText style={[styles.label, active && styles.labelActive]} numberOfLines={2}>
+              <View>
+                <Ionicons
+                  name={section.icon}
+                  size={20}
+                  color={active ? colors.surface : 'rgba(255,255,255,0.72)'}
+                />
+                {section.badge && exceptions > 0 ? (
+                  <View style={styles.badge} testID="admin-exception-badge">
+                    <AppText style={styles.badgeLabel}>
+                      {exceptions > 99 ? '99+' : exceptions}
+                    </AppText>
+                  </View>
+                ) : null}
+              </View>
+              <AppText style={[styles.label, active && styles.labelActive]} numberOfLines={3}>
                 {sectionName(t, section)}
               </AppText>
             </Pressable>
@@ -125,6 +140,19 @@ const styles = StyleSheet.create({
     alignSelf: 'stretch',
   },
   labelActive: { color: colors.surface, fontFamily: typography.label.fontFamily },
+  badge: {
+    position: 'absolute',
+    top: -6,
+    right: -14,
+    minWidth: 18,
+    height: 18,
+    paddingHorizontal: 4,
+    borderRadius: 9,
+    backgroundColor: colors.error,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  badgeLabel: { ...typography.caption, fontSize: 10, lineHeight: 12, color: colors.surface },
   // Red, square and the rail's full width, down to the bottom of the screen: leaving is not
   // another section.
   signOut: {

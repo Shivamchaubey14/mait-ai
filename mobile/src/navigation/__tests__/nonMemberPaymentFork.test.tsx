@@ -228,6 +228,7 @@ async function walkToThePhoto() {
   // The fork that decides the whole ending, answered at step 1.
   fireEvent.press(screen.getByTestId('owner-non-member'));
   fireEvent.press(screen.getByTestId('owner-type-continue'));
+  fireEvent.press(await screen.findByTestId('semen-type-continue'));
 
   // No MPP to pick between — this Mait covers one, and the picker skips itself rather than
   // asking a question with a single answer.
@@ -310,6 +311,7 @@ describe('a non-member reaches the payment screens', () => {
     await screen.findByText('Is she a member?');
     fireEvent.press(screen.getByTestId('owner-non-member'));
     fireEvent.press(screen.getByTestId('owner-type-continue'));
+    fireEvent.press(await screen.findByTestId('semen-type-continue'));
 
     // Her row, told apart from every other Radha Singh by whose household she is from.
     await screen.findByText('Which farmer?');
@@ -323,6 +325,25 @@ describe('a non-member reaches the payment screens', () => {
     // Straight to the confirmation, with no registration form in between.
     await screen.findByText('Is this her?');
     expect(screen.queryByTestId('non-member-name')).toBeNull();
+  });
+
+  it('goes back from the farmer list to the village step instead of bouncing forward', async () => {
+    // One village only, so the village step skips itself on the way in. On the way back it must
+    // stay put — it used to jump straight forward again, leaving Home as the only way out.
+    renderApp();
+    fireEvent.press(await screen.findByTestId('home-start-ai'));
+    await screen.findByText('Is she a member?');
+    fireEvent.press(screen.getByTestId('owner-non-member'));
+    fireEvent.press(screen.getByTestId('owner-type-continue'));
+    fireEvent.press(await screen.findByTestId('semen-type-continue'));
+    await screen.findByText('Which farmer?');
+
+    fireEvent.press(screen.getByTestId('flow-back'));
+
+    await screen.findByText('Which collection point?');
+    await new Promise(resolve => setTimeout(resolve, 800));
+    expect(screen.getByText('Which collection point?')).toBeTruthy();
+    expect(screen.queryByText('Which farmer?')).toBeNull();
   });
 
   it('asks how she is paying once the photo is taken', async () => {

@@ -52,6 +52,7 @@ import {
 } from './parts';
 import type { IndentGroup, TileTone } from './parts';
 import { useLive } from './live';
+import { inputFont } from '@/components/inputFont';
 
 /** Match what a manager has in front of them: a Mait's name, their vendor code, or IND-13. */
 export function matches(row: ZonalApproval, term: string): boolean {
@@ -292,7 +293,7 @@ export default function IndentsScreen({
             onChangeText={setTerm}
             placeholder={t('zonal.findPlaceholder')}
             placeholderTextColor={colors.textMuted}
-            style={styles.searchInput}
+            style={[styles.searchInput, inputFont()]}
             returnKeyType="search"
             testID="zonal-find-input"
           />

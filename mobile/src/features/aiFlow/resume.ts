@@ -71,14 +71,14 @@ export function resumePoint(event: AIEvent): ResumePoint {
       // No straw held yet. The app does not create these — it always opens an event with a
       // breed — but an event corrected by an admin can land here, and dropping the Mait at
       // the breed step is the honest answer rather than pretending it cannot happen.
-      return { step: 'selectBreed', missingKey: 'unfinished.missingStraw', done: 4 };
+      return { step: 'selectBreed', missingKey: 'unfinished.missingStraw', done: 5 };
 
     case 'photo_captured':
       // The animal is served and the evidence is up; nothing has been recorded about money.
       return {
         step: member ? 'memberStatement' : 'collectPayment',
         missingKey: member ? 'unfinished.missingCloseOff' : 'unfinished.missingPayment',
-        done: 6,
+        done: 7,
       };
 
     case 'payment_pending':
@@ -92,12 +92,12 @@ export function resumePoint(event: AIEvent): ResumePoint {
           whatIsMissing(event) === 'notClosed'
             ? 'unfinished.missingCloseOff'
             : 'unfinished.missingCode',
-        done: 6,
+        done: 7,
       };
 
     case 'straw_verified':
     default:
-      return { step: 'capturePhoto', missingKey: 'unfinished.missingPhoto', done: 5 };
+      return { step: 'capturePhoto', missingKey: 'unfinished.missingPhoto', done: 6 };
   }
 }
 

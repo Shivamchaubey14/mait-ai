@@ -105,6 +105,16 @@ import type {
   Paginated,
   StrawValidation,
   TokenPair,
+  ServiceRequest,
+  ServiceRequestStatus,
+  PushRegisterResult,
+  AdminServiceRequest,
+  SapCategory,
+  SapMapping,
+  SapMemberMaster,
+  VerificationDetail,
+  VerificationRow,
+  VerificationSummary,
 } from './types';
 
 /** A plain array or a page, as a page: some admin lists are served with pagination off. */
@@ -137,6 +147,15 @@ export const maitaiApi = api.injectEndpoints({
     sendLoginOtp: builder.mutation<{ detail: string; expires_in_seconds: number }, string>({
       query: mobileNo => ({
         url: '/auth/otp/send/',
+        method: 'POST',
+        body: { mobile_no: mobileNo },
+      }),
+    }),
+
+    /** Is this number one that can sign in? Asked as the 10th digit is typed. Sends no SMS. */
+    checkMobile: builder.mutation<{ registered: boolean }, string>({
+      query: mobileNo => ({
+        url: '/auth/mobile/check/',
         method: 'POST',
         body: { mobile_no: mobileNo },
       }),
@@ -244,6 +263,56 @@ export const maitaiApi = api.injectEndpoints({
     getMember: builder.query<MemberDetail, string>({
       query: memberCode => `/members/${memberCode}/`,
       providesTags: ['Member'],
+    }),
+
+    /**
+     * The AI service requests for this Mait — the notifications a CRM agent raised for them
+     * (SRS §6.3, phase 2). Server-scoped to the signed-in Mait's own requests; the app never
+     * sends a "which Mait am I" filter. Defaults to the pending ones, which is the work queue.
+     */
+    listServiceRequests: builder.query<
+      Paginated<ServiceRequest>,
+      { status?: ServiceRequestStatus; open?: boolean } | void
+    >({
+      // `open: true` asks the server for unfulfilled requests (pending / acknowledged / in
+      // progress) in one stable, cacheable call — what the home bell and the notifications list
+      // want, so a request a Mait has only *acknowledged* still shows until the AI is captured.
+      // A specific `status` still works for anything that wants one slice.
+      query: args => ({
+        url: '/service-requests/',
+        params: args?.open ? { open: 'true' } : { status: args?.status ?? 'pending' },
+      }),
+      transformResponse: (body: ServiceRequest[] | Paginated<ServiceRequest>) => asPage(body),
+      providesTags: ['ServiceRequest'],
+    }),
+
+    /**
+     * Move a request along its lifecycle — e.g. mark it acknowledged the moment the Mait opens
+     * it. Best effort: the capture flow proceeds whether or not this succeeds.
+     */
+    setServiceRequestStatus: builder.mutation<
+      ServiceRequest,
+      { id: number; status: ServiceRequestStatus; cancelledReason?: string }
+    >({
+      query: ({ id, status, cancelledReason }) => ({
+        url: `/service-requests/${id}/status/`,
+        method: 'POST',
+        body: { status, ...(cancelledReason ? { cancelled_reason: cancelledReason } : {}) },
+      }),
+      invalidatesTags: ['ServiceRequest'],
+    }),
+
+    /**
+     * Register this handset to receive push notifications (the Expo push token). Idempotent —
+     * safe to call on every launch/login; the server upserts by token. Best effort, so a
+     * failure here never blocks sign-in.
+     */
+    registerPushDevice: builder.mutation<PushRegisterResult, { token: string; platform: string }>({
+      query: ({ token, platform }) => ({
+        url: '/push/register/',
+        method: 'POST',
+        body: { token, platform },
+      }),
     }),
 
     /**
@@ -773,6 +842,27 @@ export const maitaiApi = api.injectEndpoints({
     getZoneStock: builder.query<ZoneStock, void>({
       query: () => '/zonal/stock/',
       providesTags: ['Zonal', 'Inventory'],
+    }),
+
+    /**
+     * Move semen (or a consumable) out of one depot in the zone — to another depot, or straight
+     * to a Mait (POST /zonal/transfer/). Only what is available can leave.
+     */
+    transferZonalStock: builder.mutation<
+      { from_store: string; to_store: string | null; to_mait: number | null; qty: number },
+      {
+        from_store_id: number;
+        to_store_id?: number;
+        to_mait_id?: number;
+        breed?: string;
+        product_type?: string;
+        product_ref_id?: number;
+        qty: number;
+        note?: string;
+      }
+    >({
+      query: body => ({ url: '/zonal/transfer/', method: 'POST', body }),
+      invalidatesTags: ['Zonal', 'Inventory'],
     }),
 
     /** Every approval and rejection they have made, with where each one got to since. */
@@ -1446,6 +1536,86 @@ export const maitaiApi = api.injectEndpoints({
       providesTags: ['Pregnancy'],
     }),
 
+    // ---- the portal sections the admin app gained (SUGAM / SAP / CRM / verification) ----
+    /** The member master the SAP generator reuses when none is uploaded. */
+    adminSapMemberMaster: builder.query<SapMemberMaster, void>({
+      query: () => '/admin/sap-order/member-master/',
+    }),
+    adminSapMappings: builder.query<SapMapping[], void>({
+      query: () => '/admin/sap-order/mappings/',
+      transformResponse: (data: SapMapping[] | { results: SapMapping[] }) =>
+        Array.isArray(data) ? data : (data.results ?? []),
+      providesTags: ['SapConfig'],
+    }),
+    adminSaveSapMapping: builder.mutation<SapMapping, Partial<SapMapping>>({
+      query: ({ id, ...body }) =>
+        id
+          ? { url: `/admin/sap-order/mappings/${id}/`, method: 'PATCH', body }
+          : { url: '/admin/sap-order/mappings/', method: 'POST', body },
+      invalidatesTags: ['SapConfig'],
+    }),
+    adminDeleteSapMapping: builder.mutation<void, number>({
+      query: id => ({ url: `/admin/sap-order/mappings/${id}/`, method: 'DELETE' }),
+      invalidatesTags: ['SapConfig'],
+    }),
+    adminSapCategories: builder.query<SapCategory[], void>({
+      query: () => '/admin/sap-order/categories/',
+      transformResponse: (data: SapCategory[] | { results: SapCategory[] }) =>
+        Array.isArray(data) ? data : (data.results ?? []),
+      providesTags: ['SapConfig'],
+    }),
+    adminSaveSapCategory: builder.mutation<SapCategory, Partial<SapCategory> & { id: number }>({
+      query: ({ id, ...body }) => ({
+        url: `/admin/sap-order/categories/${id}/`,
+        method: 'PATCH',
+        body,
+      }),
+      invalidatesTags: ['SapConfig'],
+    }),
+    /** Every AI service request the desk raised, filtered as the portal's list is. */
+    adminServiceRequests: builder.query<
+      Paginated<AdminServiceRequest>,
+      { search?: string; status?: string; priority?: string; limit?: number; offset?: number }
+    >({
+      query: params => ({ url: '/service-requests/', params }),
+      providesTags: ['ServiceRequest'],
+    }),
+    adminVerificationSummary: builder.query<VerificationSummary, void>({
+      query: () => '/admin/ai-verification/summary/',
+      providesTags: ['Verification'],
+    }),
+    adminVerificationList: builder.query<
+      Paginated<VerificationRow>,
+      {
+        risk_level?: string;
+        flagged?: string;
+        reviewed?: string;
+        search?: string;
+        from_date?: string;
+        to_date?: string;
+        limit?: number;
+        offset?: number;
+      }
+    >({
+      query: params => ({ url: '/admin/ai-verification/', params }),
+      providesTags: ['Verification'],
+    }),
+    adminVerificationDetail: builder.query<VerificationDetail, number>({
+      query: id => `/admin/ai-verification/${id}/`,
+      providesTags: ['Verification'],
+    }),
+    adminVerificationReview: builder.mutation<
+      unknown,
+      { id: number; decision: string; note: string }
+    >({
+      query: ({ id, ...body }) => ({
+        url: `/admin/ai-verification/${id}/review/`,
+        method: 'POST',
+        body,
+      }),
+      invalidatesTags: ['Verification'],
+    }),
+
     /** The exception queues, read off the dashboard summary (GET /dashboard/summary/). */
     adminDashboardSummary: builder.query<DashboardSummary, void>({
       query: () => '/dashboard/summary/',
@@ -1728,6 +1898,8 @@ export const maitaiApi = api.injectEndpoints({
 
 export const {
   useSendLoginOtpMutation,
+  useTransferZonalStockMutation,
+  useCheckMobileMutation,
   useVerifyLoginOtpMutation,
   useRequestSuperOtpMutation,
   useAskFarmerOfficeCodeMutation,
@@ -1738,6 +1910,9 @@ export const {
   useListMppsQuery,
   useListMembersQuery,
   useGetMemberQuery,
+  useListServiceRequestsQuery,
+  useSetServiceRequestStatusMutation,
+  useRegisterPushDeviceMutation,
   useCheckFarmerIdentityMutation,
   useGetFarmerRosterQuery,
   useCreateNonMemberMutation,
@@ -1841,6 +2016,17 @@ export const {
   useAdminExceptionQueueQuery,
   useAdminMaitPregnancyChecksQuery,
   useAdminDashboardSummaryQuery,
+  useAdminSapMemberMasterQuery,
+  useAdminSapMappingsQuery,
+  useAdminSaveSapMappingMutation,
+  useAdminDeleteSapMappingMutation,
+  useAdminSapCategoriesQuery,
+  useAdminSaveSapCategoryMutation,
+  useAdminServiceRequestsQuery,
+  useAdminVerificationSummaryQuery,
+  useAdminVerificationListQuery,
+  useAdminVerificationDetailQuery,
+  useAdminVerificationReviewMutation,
   useAdminDashboardTrendsQuery,
   useAdminZonePerformanceQuery,
   useAdminPayoutSchemeQuery,

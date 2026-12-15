@@ -282,7 +282,8 @@ export default function SettingsScreen({
   lastSyncAt: string | null;
   onOpenIndents: () => void;
   /** The pregnancy checks this Mait owes a visit. */
-  onOpenPd: () => void;
+  /** Absent when pregnancy diagnosis is switched off for this account. */
+  onOpenPd?: () => void;
 }): React.JSX.Element {
   const { t } = useTranslation();
   const dispatch = useAppDispatch();
@@ -522,20 +523,22 @@ export default function SettingsScreen({
             {/* Above the indents, because it is work in a yard rather than paperwork with the
                 store — and because a check has a date on it that an indent does not. A Mait
                 planning tomorrow reads this row first. */}
-            <Row
-              title={t('settings.upcomingPd')}
-              body={
-                pd.isLoading
-                  ? t('common.loading')
-                  : pdDue > 0
-                    ? t('settings.upcomingPdMeta', { count: pdDue })
-                    : t('settings.upcomingPdNone')
-              }
-              icon="calendar"
-              tone={pdDue > 0 ? 'warm' : 'good'}
-              onPress={onOpenPd}
-              testID="profile-pd"
-            />
+            {onOpenPd && (
+              <Row
+                title={t('settings.upcomingPd')}
+                body={
+                  pd.isLoading
+                    ? t('common.loading')
+                    : pdDue > 0
+                      ? t('settings.upcomingPdMeta', { count: pdDue })
+                      : t('settings.upcomingPdNone')
+                }
+                icon="calendar"
+                tone={pdDue > 0 ? 'warm' : 'good'}
+                onPress={onOpenPd}
+                testID="profile-pd"
+              />
+            )}
 
             <Row
               title={t('settings.yourIndents')}
@@ -657,7 +660,7 @@ const styles = StyleSheet.create({
   },
   avatarLabel: { ...typography.h2, color: colors.surface },
   heroBody: { flex: 1 },
-  heroTitle: { ...typography.display, fontSize: 26, lineHeight: 34, color: colors.surface },
+  heroTitle: { ...typography.display, fontSize: 23, lineHeight: 31, color: colors.surface },
   heroMeta: {
     ...typography.caption,
     fontFamily: typography.label.fontFamily,

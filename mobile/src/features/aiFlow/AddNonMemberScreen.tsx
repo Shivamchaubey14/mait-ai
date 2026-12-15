@@ -419,7 +419,7 @@ export default function AddNonMemberScreen({
 
   return (
     <FlowScreen
-      step={2}
+      step={3}
       title={t('aiFlow.newNonMember')}
       subtitle={t('aiFlow.newNonMemberSubtitle')}
       onBack={onCancel}

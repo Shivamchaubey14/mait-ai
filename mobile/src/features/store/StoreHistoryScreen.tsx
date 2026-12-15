@@ -50,6 +50,7 @@ import {
 
 import { clock, itemLabel, Pill, StoreHero, storeStyles } from './parts';
 import { matchesHandover } from './ToIssueScreen';
+import { inputFont } from '@/components/inputFont';
 
 export type HistoryWindow = 'today' | 'week' | 'month';
 
@@ -369,7 +370,7 @@ export default function StoreHistoryScreen({
             onChangeText={setTerm}
             placeholder={t('store.findPlaceholder')}
             placeholderTextColor={colors.textMuted}
-            style={styles.searchInput}
+            style={[styles.searchInput, inputFont()]}
             testID="history-find"
           />
         </View>

@@ -33,6 +33,8 @@ import AdminNavigator from '@/navigation/admin';
 import StoreNavigator from '@/navigation/store';
 import ZonalNavigator from '@/navigation/zonal';
 import { useAppSelector } from '@/store';
+import { apiBaseUrl } from '@/config/env';
+import { ForceUpdateGate } from '@/features/update/ForceUpdate';
 
 export default function Shell({ fontsLoaded }: { fontsLoaded: boolean }): React.JSX.Element {
   const restored = useAppSelector(state => state.auth.restored);
@@ -106,7 +108,11 @@ export default function Shell({ fontsLoaded }: { fontsLoaded: boolean }): React.
     } else {
       page = office ? <AdminNavigator /> : <RootNavigator />;
     }
-    return <RouteTransitionHost transition={transition}>{page}</RouteTransitionHost>;
+    return (
+      <ForceUpdateGate apiBase={apiBaseUrl}>
+        <RouteTransitionHost transition={transition}>{page}</RouteTransitionHost>
+      </ForceUpdateGate>
+    );
   }
 
   // Two things are being waited on, so the bar can report which of them have landed rather

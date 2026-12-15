@@ -53,6 +53,7 @@ import { useTranslation } from 'react-i18next';
 
 import { createEvent, provisionalId } from '@api/capture';
 import { useGetInventorySummaryQuery, useListBreedsQuery } from '@api/endpoints';
+import type { SemenType } from './SemenTypeScreen';
 import type { QueuedLabel } from '@api/queue';
 import type { AIEvent, AIEventDraft, AnimalTypeCode, BreedConfig, SuppliesLot } from '@api/types';
 import { LOW_STRAWS_PER_BREED } from '@/config/env';
@@ -86,6 +87,12 @@ const MAX_DOSES = 1;
 type Tab = 'straws' | 'consumables';
 
 interface Props {
+  /**
+   * Conventional or sex-sorted, answered at step 2. Only straws of that kind are offered here —
+   * a Mait who chose sex-sorted must not be able to record a conventional straw, because the
+   * member is charged (₹500 vs ₹100) and the Mait paid (₹725) on the kind.
+   */
+  semenType?: SemenType;
   /** The species of the animal chosen at the previous step — a cow is not served buffalo semen. */
   animalType: AnimalTypeCode;
   /**
@@ -221,6 +228,7 @@ function Stepper({
 }
 
 export default function SelectBreedScreen({
+  semenType,
   animalType,
   suggestedBreed,
   capture,
@@ -268,12 +276,14 @@ export default function SelectBreedScreen({
    * are none of is the last thing worth reading.
    */
   const rows = useMemo(() => {
-    const counted = breeds.map(breed => ({
-      breed,
-      straws: stock?.by_breed?.[breed.code] ?? 0,
-    }));
+    const counted = breeds
+      .filter(breed => !semenType || Boolean(breed.is_sex_sorted) === (semenType === 'sexed'))
+      .map(breed => ({
+        breed,
+        straws: stock?.by_breed?.[breed.code] ?? 0,
+      }));
     return counted.sort((a, b) => b.straws - a.straws);
-  }, [breeds, stock]);
+  }, [breeds, stock, semenType]);
 
   const supplies: SuppliesLot[] = useMemo(
     () => (stock?.consumables ?? []).filter(item => !NOT_CONSUMED_PER_VISIT.includes(item.code)),
@@ -454,7 +464,7 @@ export default function SelectBreedScreen({
 
   return (
     <FlowScreen
-      step={4}
+      step={5}
       title={t('aiFlow.whatDidYouUse')}
       subtitle={t('aiFlow.whatDidYouUseSubtitle')}
       onBack={onBack}
@@ -609,10 +619,15 @@ export default function SelectBreedScreen({
               }
               size="roomy"
               title={label(breed)}
-              subtitle={t('aiFlow.strawsWithSpecies', {
-                species: t(`aiFlow.animalType.${breed.animal_type}`),
-                count: straws,
-              })}
+              // Sexed breeds are tagged on the stock line so a Mait sees at a glance which
+              // straws are sex-sorted and which are conventional — the flag any breed carries.
+              subtitle={
+                (breed.is_sex_sorted ? `${t('aiFlow.sexedTag')} · ` : '') +
+                t('aiFlow.strawsWithSpecies', {
+                  species: t(`aiFlow.animalType.${breed.animal_type}`),
+                  count: straws,
+                })
+              }
               blockedReason={straws === 0 ? t('aiFlow.noneInStock') : undefined}
               pill={
                 straws === 0

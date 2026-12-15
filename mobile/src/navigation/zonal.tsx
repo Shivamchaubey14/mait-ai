@@ -23,6 +23,7 @@ import { BackHandler, StyleSheet, View } from 'react-native';
 
 import { useGetZonalHomeQuery } from '@api/endpoints';
 import BottomNav, { ZONAL_TABS } from '@/components/BottomNav';
+import { useAppSections } from '@/features/auth/appSections';
 import type { ZonalTab } from '@/components/BottomNav';
 import { RouteTransitionHost, useRouteTransition } from '@/components/routeTransition';
 import AllEventsScreen from '@/features/zonal/AllEventsScreen';
@@ -53,6 +54,7 @@ const TAB_ROUTE: Record<ZonalTab, RouteKey> = {
 export default function ZonalNavigator(): React.JSX.Element {
   const transition = useRouteTransition();
   const [tab, setTab] = useState<ZonalTab>('zonalHome');
+  const sectionOn = useAppSections();
   /** Over *Indents*: nothing, or one request — every item a Mait raised together — being decided. */
   const [open, setOpen] = useState<IndentGroup | null>(null);
   /**
@@ -190,7 +192,9 @@ export default function ZonalNavigator(): React.JSX.Element {
     <View style={styles.flex}>
       <RouteTransitionHost transition={transition}>{screen}</RouteTransitionHost>
       <BottomNav<ZonalTab>
-        tabs={ZONAL_TABS}
+        tabs={ZONAL_TABS.filter(
+          item => item.key === 'zonalHome' || item.key === 'settings' || sectionOn(item.key),
+        )}
         badgeOn="zonalIndents"
         // What is waiting on this manager, on the tab it waits on.
         pending={home.data?.waiting ?? 0}

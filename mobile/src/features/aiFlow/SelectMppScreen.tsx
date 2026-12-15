@@ -31,9 +31,19 @@ import {
 interface Props {
   onSelect: (mpp: MPP) => void;
   onBack?: () => void;
+  /**
+   * Jump straight past a single village. Only when arriving *forward* — coming back to this
+   * step it must stay, or back from the member list bounces straight forward again and the
+   * Mait is stuck there with only Home as a way out.
+   */
+  autoSkip?: boolean;
 }
 
-export default function SelectMppScreen({ onSelect, onBack }: Props): React.JSX.Element {
+export default function SelectMppScreen({
+  onSelect,
+  onBack,
+  autoSkip = true,
+}: Props): React.JSX.Element {
   const { t } = useTranslation();
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<string | null>(null);
@@ -55,10 +65,10 @@ export default function SelectMppScreen({ onSelect, onBack }: Props): React.JSX.
 
   // Skip the picker when there is nothing to pick between.
   useEffect(() => {
-    if (!search && data && data.count === 1 && results[0]) {
+    if (autoSkip && !search && data && data.count === 1 && results[0]) {
       onSelect(results[0]);
     }
-  }, [data, onSelect, results, search]);
+  }, [autoSkip, data, onSelect, results, search]);
 
   const chosen = results.find(mpp => mpp.mpp_code === selected) ?? null;
 
@@ -70,7 +80,7 @@ export default function SelectMppScreen({ onSelect, onBack }: Props): React.JSX.
 
   return (
     <FlowScreen
-      step={1}
+      step={2}
       title={t('aiFlow.whichMpp')}
       subtitle={t('aiFlow.whichMppSubtitle')}
       onBack={onBack}

@@ -524,7 +524,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   backButtonPressed: { backgroundColor: 'rgba(255,255,255,0.28)' },
-  heroTitle: { ...typography.display, fontSize: 26, lineHeight: 34, color: colors.surface },
+  heroTitle: { ...typography.display, fontSize: 23, lineHeight: 31, color: colors.surface },
   heroSubtitle: {
     ...typography.body,
     color: colors.surface,

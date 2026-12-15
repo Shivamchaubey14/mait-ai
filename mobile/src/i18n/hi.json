@@ -11,6 +11,7 @@
     "close": "बंद करें"
   },
   "auth": {
+    "notRegistered": "यह नंबर पंजीकृत नहीं है। नंबर जाँचें या ऑफिस से जुड़वाएँ।",
     "mobileNumber": "मोबाइल नंबर",
     "sendOtp": "कोड भेजें",
     "enterOtp": "OTP डालें",
@@ -2053,7 +2054,39 @@
       "pageOf": "{{count}} में से {{from}}–{{to}}"
     }
   },
+  "notifications": {
+    "eyebrow": "एआई सेवा",
+    "title": "एआई सेवा अनुरोध",
+    "subtitle": "एआई विज़िट की प्रतीक्षा कर रही सदस्य। सत्यापित करने और शुरू करने के लिए किसी एक पर टैप करें।",
+    "countPill": "{{count}} लंबित",
+    "emptyTitle": "अभी कोई अनुरोध नहीं",
+    "emptyBody": "जब कार्यालय आपके क्षेत्र के लिए एआई सेवा अनुरोध बनाएगा, तो वह यहाँ दिखाई देगा।",
+    "loadError": "आपके अनुरोध लोड नहीं हो सके। पुनः प्रयास के लिए नीचे खींचें।",
+    "mppLabel": "एमपीपी",
+    "reasonLabel": "कारण",
+    "messageLabel": "कार्यालय का संदेश",
+    "tapToVerify": "सदस्य सत्यापित करें",
+    "acknowledgedTag": "स्वीकृत — अभी बाकी है",
+    "inProgressTag": "जारी है",
+    "priority": {
+      "urgent": "तत्काल",
+      "high": "उच्च",
+      "normal": "सामान्य",
+      "low": "कम"
+    }
+  },
   "aiFlow": {
+    "semenTypeTitle": "कौन सा सीमन इस्तेमाल करेंगे?",
+    "semenTypeSubtitle": "गाँव चुनने से पहले कन्वेंशनल या सेक्स-सॉर्टेड चुनें।",
+    "semenConventional": "कन्वेंशनल सीमन",
+    "semenConventionalSubtitle": "आपके फ्लास्क में {{count}} स्ट्रॉ · सदस्य ₹100",
+    "semenSexed": "सेक्स-सॉर्टेड सीमन",
+    "semenSexedSubtitle": "आपके फ्लास्क में {{count}} सेक्स-सॉर्टेड स्ट्रॉ · सदस्य ₹500",
+    "semenInStock": "{{count}} स्टॉक में",
+    "semenSexedNone": "आपके पास सेक्स-सॉर्टेड स्ट्रॉ नहीं है। इंडेंट लगाकर मंगाएँ।",
+    "semenTypeNote": "सेक्स-सॉर्टेड AI में सदस्य के दूध भुगतान से ₹500 कटते हैं, इसलिए पर्याप्त दूध राशि वाले सदस्य ही पात्र हैं।",
+    "eligibleSexed": "सेक्स-सॉर्टेड हेतु पात्र",
+    "notEligibleSexed": "सेक्स-सॉर्टेड हेतु पात्र नहीं",
     "ownerTypeTitle": "क्या वे सदस्य हैं?",
     "ownerTypeSubtitle": "सदस्य आज कुछ नहीं देतीं — डेयरी उनके दूध के भुगतान से काट लेती है।",
     "ownerTypeNote": "आगे का सब कुछ इसी जवाब पर टिका है, इसलिए बदलना हो तो अभी बदलें।",
@@ -2277,6 +2310,7 @@
     "strawsTab": "सीमेन",
     "consumablesTab": "सामान",
     "strawsWithSpecies": "{{species}} · आपके पास {{count}}",
+    "sexedTag": "सेक्स-सॉर्टेड",
     "suppliesWithYou": "{{code}} · आपके पास {{count}} {{unit}}",
     "twoDosesTwoSheaths": "एक ही बार में दो डोज़ मतलब आम तौर पर दो शीथ। कम इस्तेमाल की हों तो गिनती ठीक कर लें।",
     "noConsumables": "आपके बैग में कुछ नहीं",
@@ -2449,6 +2483,7 @@
   },
   "nav": {
     "home": "होम",
+    "notifications": "सूचनाएँ",
     "newAi": "नई AI",
     "stock": "स्टॉक",
     "history": "AI रिकॉर्ड",
@@ -3306,6 +3341,21 @@
     "figureWaiting": "देना बाकी"
   },
   "zonal": {
+    "transferTitle": "सीमन ट्रांसफर करें",
+    "transferFrom": "किस स्थान (डिपो) से?",
+    "transferBreed": "कौन सी नस्ल? (भेजने हेतु उपलब्ध)",
+    "transferTo": "किसे भेजें",
+    "transferToStore": "दूसरा डिपो",
+    "transferToMait": "मैत्री (Mait)",
+    "transferQty": "कितनी स्ट्रॉ?",
+    "transferQtyOf": "कितनी स्ट्रॉ? (अधिकतम {{available}})",
+    "transferTooMany": "इस डिपो से केवल {{available}} भेजी जा सकती हैं।",
+    "transferNote": "टिप्पणी (वैकल्पिक)",
+    "transferNotePlaceholder": "जैसे: इस केंद्र के मैत्री का स्टॉक खत्म है",
+    "transferSubmit": "ट्रांसफर करें",
+    "transferNoStores": "आपके ज़ोन में अभी कोई डिपो नहीं है।",
+    "transferNothingSpare": "इस डिपो में भेजने हेतु स्ट्रॉ उपलब्ध नहीं है।",
+    "transferDone": "{{count}} {{breed}} स्ट्रॉ {{to}} को भेजी गईं।",
     "eyebrow": "इंडेंट",
     "movesNoStock": "स्वीकृति से स्टॉक नहीं जाता — डिपो सौंपता है",
     "atDepot": "डिपो पर लंबित",
@@ -3626,5 +3676,11 @@
     "assignMovedFrom": "{{name}} से हटाया गया।",
     "assignAlready": "{{name}} के पास पहले से {{mpp}} है।",
     "assignFailed": "सौंपा नहीं जा सका। कृपया फिर से कोशिश करें।"
+  },
+  "offline": {
+    "bannerOffline": "ऑफ़लाइन · अंतिम सिंक {{time}}",
+    "bannerOfflineNever": "ऑफ़लाइन · अभी सिंक नहीं हुआ",
+    "bannerPending": "{{count}} भेजने बाकी",
+    "bannerSaved": "आपका काम फोन में सुरक्षित है, नेटवर्क आते ही अपने-आप चला जाएगा।"
   }
 }

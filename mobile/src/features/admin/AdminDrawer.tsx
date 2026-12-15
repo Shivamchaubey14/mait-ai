@@ -20,7 +20,9 @@ import { useTranslation } from 'react-i18next';
 import { SignOutButton } from '@/components';
 import { colors, ink, MIN_TOUCH_TARGET, radius, spacing, typography } from '@theme/tokens';
 
-import { ADMIN_SECTIONS } from './sections';
+import { visibleSections } from './sections';
+import { useExceptionCount } from './useExceptionCount';
+import { useAppSelector } from '@/store';
 
 export default function AdminDrawer({
   visible,
@@ -41,6 +43,10 @@ export default function AdminDrawer({
 }): React.JSX.Element {
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
+  // Only the sections this account was given on the Users screen, as on the web portal.
+  const user = useAppSelector(state => state.auth.user);
+  const sections = visibleSections(user?.sections, user?.role);
+  const exceptions = useExceptionCount();
 
   return (
     <Modal
@@ -74,7 +80,7 @@ export default function AdminDrawer({
           contentContainerStyle={{ paddingBottom: spacing[3] }}
           showsVerticalScrollIndicator={false}
         >
-          {ADMIN_SECTIONS.map(section => {
+          {sections.map(section => {
             const active = section.key === activeKey;
             return (
               <Pressable
@@ -92,7 +98,9 @@ export default function AdminDrawer({
                 <Ionicons
                   name={section.icon}
                   size={18}
-                  color={active ? colors.primaryDark : section.built ? colors.ink : colors.textMuted}
+                  color={
+                    active ? colors.primaryDark : section.built ? colors.ink : colors.textMuted
+                  }
                 />
                 <Text
                   style={[
@@ -100,10 +108,15 @@ export default function AdminDrawer({
                     active && styles.linkLabelActive,
                     !section.built && !active && styles.linkLabelSoon,
                   ]}
-                  numberOfLines={1}
+                  numberOfLines={2}
                 >
                   {section.label}
                 </Text>
+                {section.badge && exceptions > 0 ? (
+                  <View style={styles.soon}>
+                    <Text style={styles.soonLabel}>{exceptions > 99 ? '99+' : exceptions}</Text>
+                  </View>
+                ) : null}
                 {!section.built && (
                   <View style={styles.soon}>
                     <Text style={styles.soonLabel}>{t('admin.soon')}</Text>
@@ -115,7 +128,11 @@ export default function AdminDrawer({
         </ScrollView>
 
         <View style={[styles.foot, { paddingBottom: insets.bottom + spacing[3] }]}>
-          <SignOutButton label={t('settings.signOut')} onPress={onSignOut} testID="admin-sign-out" />
+          <SignOutButton
+            label={t('settings.signOut')}
+            onPress={onSignOut}
+            testID="admin-sign-out"
+          />
         </View>
       </View>
     </Modal>

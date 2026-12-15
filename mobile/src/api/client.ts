@@ -7,6 +7,7 @@
  * the network drops mid-request.
  */
 
+import { APP_VERSION, requireUpdate, type UpdateInfo } from '@/features/update/ForceUpdate';
 import { BaseQueryFn, createApi, fetchBaseQuery } from '@reduxjs/toolkit/query/react';
 import type { FetchArgs, FetchBaseQueryError } from '@reduxjs/toolkit/query';
 
@@ -73,6 +74,8 @@ const queryOptions: Omit<Parameters<typeof fetchBaseQuery>[0] & object, 'baseUrl
     // laptop. Without it ngrok's free tier answers a browser-ish client with an HTML
     // interstitial, which arrives here as a JSON parse failure and reads as a server fault.
     headers.set('ngrok-skip-browser-warning', 'true');
+    // Which build is calling, so the server can refuse one older than MOBILE_MIN_VERSION (426).
+    headers.set('X-App-Version', APP_VERSION);
     return headers;
   },
 };
@@ -122,6 +125,17 @@ export const baseQueryWithReauth: BaseQueryFn<
   FetchBaseQueryError
 > = async (args, api, extraOptions) => {
   let result = await rawBaseQuery(args, api, extraOptions);
+
+  // The server refused this build as too old: replace the app with the update card.
+  if (result.error?.status === 426) {
+    const body = (result.error.data ?? {}) as Partial<UpdateInfo>;
+    requireUpdate({
+      min: body.min ?? '',
+      update_url: body.update_url,
+      message: body.message,
+    });
+    return result;
+  }
 
   // The server may have moved to a new tunnel. Ask where it is now, and if the answer is a new
   // address that answers, send this request again there — once.
@@ -328,6 +342,9 @@ export const api = createApi({
     'Store',
     'Zonal',
     'Zone',
+    'ServiceRequest',
+    'SapConfig',
+    'Verification',
   ],
   // Endpoints are injected per feature slice so this module never becomes a dumping ground.
   endpoints: () => ({}),
@@ -344,7 +361,11 @@ export function idempotencyHeaders(clientUuid: string): Record<string, string> {
   // The queued writes go out as plain `fetch` and never pass through `prepareHeaders`, so
   // the tunnel header has to be repeated here or a capture sent through ngrok comes back as
   // an HTML page. See the note in `prepareHeaders` above.
-  return { 'Idempotency-Key': clientUuid, 'ngrok-skip-browser-warning': 'true' };
+  return {
+    'Idempotency-Key': clientUuid,
+    'ngrok-skip-browser-warning': 'true',
+    'X-App-Version': APP_VERSION,
+  };
 }
 
 /**

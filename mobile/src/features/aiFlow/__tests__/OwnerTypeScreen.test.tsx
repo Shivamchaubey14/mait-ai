@@ -44,9 +44,9 @@ beforeEach(() => {
 afterEach(() => jest.clearAllMocks());
 
 describe('OwnerTypeScreen', () => {
-  it('opens the flow at step one of six', () => {
+  it('opens the flow at step one of seven', () => {
     render();
-    expect(screen.getByText(/Step 1 of 6/i)).toBeTruthy();
+    expect(screen.getByText(/Step 1 of 7/i)).toBeTruthy();
   });
 
   it('defaults to member, which is most of the work', () => {

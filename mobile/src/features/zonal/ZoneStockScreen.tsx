@@ -26,11 +26,13 @@
 import React, { useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import AppText from '@/components/AppText';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import Glyph, { STRAW_GLYPH } from '@/components/glyph';
 import type { GlyphName } from '@/components/glyph';
 import { useTranslation } from 'react-i18next';
 
 import { useGetZoneStockQuery } from '@api/endpoints';
+import { useBreedName } from '@api/useBreedName';
 import type {
   ZoneStockLocation,
   ZoneStockMait,
@@ -44,6 +46,9 @@ import { colors, green, radius, spacing, typography, yolk } from '@theme/tokens'
 import { initials, Pill, Segmented, Tile, Tiles, ZonalHero, zonalStyles } from './parts';
 import type { TileTone } from './parts';
 import { useLive } from './live';
+import TransferSheet from './TransferSheet';
+import { useAppSections } from '@/features/auth/appSections';
+import { Toast } from '@/components/toast';
 
 type View_ = 'locations' | 'products' | 'maits' | 'stores';
 
@@ -58,6 +63,7 @@ const CATEGORY: Record<Category, { tone: TileTone; icon: GlyphName }> = {
 
 /** The breeds held somewhere, as chips. Biggest first — the one that runs out matters most. */
 function Breeds({ by }: { by: Record<string, number> }): React.JSX.Element | null {
+  const breedName = useBreedName();
   const rows = Object.entries(by).sort((a, b) => b[1] - a[1]);
   if (!rows.length) {
     return null;
@@ -68,7 +74,7 @@ function Breeds({ by }: { by: Record<string, number> }): React.JSX.Element | nul
         <View key={breed} style={styles.breed}>
           <Glyph name={STRAW_GLYPH} size={12} color={colors.info} />
           <AppText style={styles.breedName} numberOfLines={1}>
-            {breed}
+            {breedName(breed)}
           </AppText>
           <View style={styles.breedQty}>
             <AppText style={styles.breedQtyLabel}>{qty}</AppText>
@@ -194,6 +200,10 @@ export default function ZoneStockScreen({ zoneName }: { zoneName: string }): Rea
   const online = useOnline();
   const stock = useGetZoneStockQuery(undefined, useLive());
   const [view, setView] = useState<View_>('locations');
+  /** The transfer form, and the line said once a transfer lands. */
+  const [transferring, setTransferring] = useState(false);
+  const canTransfer = useAppSections()('zonalTransfer');
+  const [transferDone, setTransferDone] = useState<string | null>(null);
 
   const summary = stock.data?.summary;
 
@@ -640,6 +650,21 @@ export default function ZoneStockScreen({ zoneName }: { zoneName: string }): Rea
           />
         </Tiles>
 
+        {/* Move straws out of a depot that has them — to another depot or to a Mait. Hidden
+            when the office has switched Transfer off for this manager. */}
+        {canTransfer && (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => setTransferring(true)}
+            disabled={!stock.data?.stores.length}
+            style={[styles.transferButton, !stock.data?.stores.length && styles.transferOff]}
+            testID="zonal-transfer-open"
+          >
+            <Ionicons name="swap-horizontal" size={18} color={colors.surface} />
+            <AppText style={styles.transferLabel}>{t('zonal.transferTitle')}</AppText>
+          </Pressable>
+        )}
+
         <Segmented<View_>
           value={view}
           onChange={setView}
@@ -654,12 +679,40 @@ export default function ZoneStockScreen({ zoneName }: { zoneName: string }): Rea
 
         {body()}
       </ScrollView>
+      <TransferSheet
+        visible={transferring}
+        stock={stock.data}
+        onClose={() => setTransferring(false)}
+        onDone={message => {
+          setTransferring(false);
+          setTransferDone(message);
+          stock.refetch();
+        }}
+      />
+      <Toast
+        message={transferDone}
+        tone="info"
+        onDismiss={() => setTransferDone(null)}
+        testID="zonal-transfer-done"
+      />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   flexShrink: { flexShrink: 1 },
+  transferButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing[2],
+    backgroundColor: colors.info,
+    borderRadius: radius.md,
+    paddingVertical: spacing[3],
+    marginBottom: spacing[3],
+  },
+  transferOff: { opacity: 0.5 },
+  transferLabel: { ...typography.bodyStrong, color: colors.surface },
 
   section: {
     flexDirection: 'row',

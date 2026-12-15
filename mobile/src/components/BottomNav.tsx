@@ -55,7 +55,7 @@ export interface NavItem<T extends string> {
   activeIcon: React.ComponentProps<typeof Ionicons>['name'];
 }
 
-const TABS: NavItem<Tab>[] = [
+export const TABS: NavItem<Tab>[] = [
   { key: 'home', icon: 'home-outline', activeIcon: 'home' },
   { key: 'stock', icon: 'cube-outline', activeIcon: 'cube' },
   // Raising an indent is a tab of its own, beside the stock it restocks — it was a button at

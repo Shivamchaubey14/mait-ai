@@ -3,7 +3,7 @@
     "name": "Mait AI",
     "slug": "mait-ai",
     "scheme": "maitai",
-    "version": "0.1.0",
+    "version": "0.3.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "primaryColor": "#3BB77E",
@@ -74,6 +74,12 @@
         "expo-location",
         {
           "locationAlwaysAndWhenInUsePermission": "Mait AI stamps the AI photo with where it was taken, so the event can be tied to the right village."
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#3BB77E"
         }
       ]
     ],

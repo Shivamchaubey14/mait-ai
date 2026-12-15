@@ -1,0 +1,6 @@
+flows:
+  - flows/01-mait-login.yaml
+  - flows/02-mait-tabs.yaml
+  - flows/03-ai-flow-sexed.yaml
+  - flows/04-hindi.yaml
+  - flows/05-admin-sections.yaml

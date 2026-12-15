@@ -600,7 +600,7 @@ const styles = StyleSheet.create({
     gap: spacing[2],
     marginBottom: spacing[4],
   },
-  heroTitle: { ...typography.display, fontSize: 26, lineHeight: 34, color: colors.surface },
+  heroTitle: { ...typography.display, fontSize: 23, lineHeight: 31, color: colors.surface },
 
   // -- range chips -----------------------------------------------------------------------
   rangeWrap: { paddingHorizontal: spacing[4], paddingTop: spacing[4] },

@@ -27,6 +27,7 @@ import { useTranslation } from 'react-i18next';
 
 import { ErrorCode, errorCodeOf } from '@api/client';
 import {
+  useCheckMobileMutation,
   useLazyGetCurrentUserQuery,
   useRequestSuperOtpMutation,
   useSendLoginOtpMutation,
@@ -180,6 +181,30 @@ export default function LoginScreen(): React.JSX.Element {
   // everything, because a fresh code is a fresh start.
 
   const isValidMobile = /^[6-9]\d{9}$/.test(mobileNo);
+
+  /**
+   * Instant "number not registered". Asked the moment ten valid digits are in, so a mistyped
+   * number (or one the office never set) is caught on the spot instead of after a wait for an
+   * SMS that never comes. `null` = not known yet (or no signal) — the send then goes ahead as
+   * before rather than blocking a Mait on a check that could not be made.
+   */
+  const [checkMobile] = useCheckMobileMutation();
+  const [registered, setRegistered] = useState<boolean | null>(null);
+  useEffect(() => {
+    setRegistered(null);
+    if (!isValidMobile) {
+      return;
+    }
+    let live = true;
+    checkMobile(mobileNo)
+      .unwrap()
+      .then(result => live && setRegistered(result.registered))
+      .catch(() => live && setRegistered(null));
+    return () => {
+      live = false;
+    };
+  }, [mobileNo, isValidMobile, checkMobile]);
+  const notRegistered = isValidMobile && registered === false;
 
   const handleSend = useCallback(async () => {
     setError(null);
@@ -360,7 +385,7 @@ export default function LoginScreen(): React.JSX.Element {
     );
   }
 
-  const canSubmit = isValidMobile;
+  const canSubmit = isValidMobile && !notRegistered;
   const busy = sendState.isLoading;
 
   return (
@@ -457,12 +482,23 @@ export default function LoginScreen(): React.JSX.Element {
                   accessibilityLabel={t('auth.mobileNumber')}
                   testID="login-mobile"
                 />
-                {isValidMobile && (
+                {isValidMobile && !notRegistered && (
                   <View style={styles.valid} testID="login-mobile-valid">
                     <Ionicons name="checkmark-circle" size={22} color={colors.primary} />
                   </View>
                 )}
+                {notRegistered && (
+                  <View style={styles.valid}>
+                    <Ionicons name="close-circle" size={22} color={colors.error} />
+                  </View>
+                )}
               </View>
+              {notRegistered && (
+                <View style={styles.notRegistered} testID="login-not-registered">
+                  <Ionicons name="alert-circle" size={16} color={colors.error} />
+                  <AppText style={styles.notRegisteredText}>{t('auth.notRegistered')}</AppText>
+                </View>
+              )}
 
               <Notice
                 icon="key"
@@ -519,6 +555,17 @@ export default function LoginScreen(): React.JSX.Element {
 }
 
 const styles = StyleSheet.create({
+  notRegistered: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing[2],
+    marginTop: spacing[2],
+  },
+  notRegisteredText: {
+    ...typography.caption,
+    color: colors.error,
+    flex: 1,
+  },
   // Outside the form's own sheet, so it needs the page gutters itself.
   problem: { paddingHorizontal: spacing[5], paddingTop: spacing[4] },
   root: { flex: 1, backgroundColor: colors.background },
@@ -542,7 +589,7 @@ const styles = StyleSheet.create({
   // The mark and the name read as one thing, so they travel as one against the toggle on the
   // far side rather than as two items sharing a row with it.
   heroBrand: { flexDirection: 'row', alignItems: 'center', gap: spacing[2] },
-  heroTitle: { ...typography.display, fontSize: 26, lineHeight: 34, color: colors.surface },
+  heroTitle: { ...typography.display, fontSize: 23, lineHeight: 31, color: colors.surface },
   heroSubtitle: {
     ...typography.body,
     color: colors.surface,

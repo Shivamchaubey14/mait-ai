@@ -17,12 +17,12 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, AppState, BackHandler, StyleSheet, View } from 'react-native';
+import { AppState, BackHandler, StyleSheet, View } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import * as Location from 'expo-location';
 import { useTranslation } from 'react-i18next';
 
-import { attachPhoto, completeEvent, finalizeEvent, isProvisional } from '@api/capture';
+import { attachPhoto, completeEvent, isProvisional, queueFinalize } from '@api/capture';
 import type { CaptureProgress } from '@api/capture';
 import { api, ErrorCode, errorCodeOf, newClientUuid } from '@api/client';
 import {
@@ -38,6 +38,8 @@ import {
   useVerifyPaymentOtpMutation,
   useAttachPaymentProofMutation,
   useAskPaymentOfficeCodeMutation,
+  useListServiceRequestsQuery,
+  useSetServiceRequestStatusMutation,
 } from '@api/endpoints';
 import {
   clockTime,
@@ -53,7 +55,7 @@ import {
 import type { QueuedJob, QueuedLabel } from '@api/queue';
 import { drainQueue } from '@api/sync';
 import { configurePackSync, refreshPack, subscribePack } from '@api/offlinePack';
-import type { SyncProgress, SyncResult } from '@api/sync';
+import type { SyncProgress } from '@api/sync';
 import type {
   AIEvent,
   Animal,
@@ -63,8 +65,11 @@ import type {
   NonMemberSummary,
   PdOutcome,
   PregnancyCheck,
+  ServiceRequest,
 } from '@api/types';
-import BottomNav, { Tab } from '@/components/BottomNav';
+import BottomNav, { TABS, Tab } from '@/components/BottomNav';
+import { useAppSections } from '@/features/auth/appSections';
+import OfflineBanner from '@/components/OfflineBanner';
 import { RouteTransitionHost, useRouteTransition } from '@/components/routeTransition';
 import type { RouteKey } from '@/navigation/routes';
 import { Toast } from '@/components/toast';
@@ -84,10 +89,14 @@ import UnfinishedScreen from '@/features/aiFlow/UnfinishedScreen';
 import NeedsAttentionScreen, { useNeedsAttention } from '@/features/aiFlow/NeedsAttentionScreen';
 import { resumePoint, whatIsMissing } from '@/features/aiFlow/resume';
 import OwnerTypeScreen, { OwnerType } from '@/features/aiFlow/OwnerTypeScreen';
+import SemenTypeScreen, { type SemenType } from '@/features/aiFlow/SemenTypeScreen';
+import PhotoProblemCard from '@/features/aiFlow/PhotoProblemCard';
+import type { ProblemDetails } from '@api/client';
 import { useLiveScope } from '@/features/auth/liveScope';
 import { loggedOut, tokensRefreshed } from '@/features/auth/authSlice';
 import AiEventDetailScreen from '@/features/history/AiEventDetailScreen';
 import AiEventsScreen from '@/features/history/AiEventsScreen';
+import { setOnline as publishConnectivity } from '@api/connectivity';
 import { radioSaysOffline, REACH_RETRY_MS, serverReachable } from '@api/reachability';
 import SyncQueueScreen, {
   toCaptures,
@@ -95,6 +104,8 @@ import SyncQueueScreen, {
   type SyncSummary,
 } from '@/features/history/SyncQueueScreen';
 import HomeScreen from '@/features/home/HomeScreen';
+import NotificationsScreen from '@/features/notifications/NotificationsScreen';
+import { usePushRegistration } from '@/features/notifications/push';
 import SettingsScreen from '@/features/settings/SettingsScreen';
 import IndentDetailScreen from '@/features/stock/IndentDetailScreen';
 import IndentsScreen from '@/features/stock/IndentsScreen';
@@ -116,6 +127,7 @@ import { colors } from '@theme/tokens';
 /** Where the capture flow has got to. `null` means it is not running. */
 type CaptureStep =
   | 'ownerType'
+  | 'semenType'
   | 'selectMpp'
   | 'selectFarmer'
   | 'selectNonMember'
@@ -138,6 +150,7 @@ type CaptureStep =
  */
 const STEP_ORDER: CaptureStep[] = [
   'ownerType',
+  'semenType',
   'selectMpp',
   'selectFarmer',
   'selectNonMember',
@@ -186,6 +199,11 @@ export default function RootNavigator(): React.JSX.Element {
   const refreshToken = useAppSelector(state => state.auth.refreshToken);
 
   const [tab, setTab] = useState<Tab>('home');
+  /** Sections the office switched on for this Mait (portal Users page); the rest are hidden. */
+  const sectionOn = useAppSections();
+  const maitTabs = TABS.filter(
+    item => item.key === 'home' || item.key === 'settings' || sectionOn(item.key),
+  );
   const [step, setStepDirect] = useState<CaptureStep | null>(null);
   /**
    * The Mait's own scope, kept current while the app is open.
@@ -302,6 +320,7 @@ export default function RootNavigator(): React.JSX.Element {
   const [pdFrom, setPdFrom] = useState<{ lat: number; lng: number } | null>(null);
 
   const [recordPd] = useRecordPregnancyCheckMutation();
+  const [ackServiceRequest] = useSetServiceRequestStatusMutation();
   const pdChecks = useListPregnancyChecksQuery({ window: 'due' }, { skip: pdView === null });
 
   /**
@@ -348,6 +367,8 @@ export default function RootNavigator(): React.JSX.Element {
   const [unfinishedOpen, setUnfinishedOpen] = useState(false);
   /** Everything on the phone that needs the Mait, opened from Home's red card. */
   const [attentionOpen, setAttentionOpen] = useState(false);
+  /** The AI service requests (CRM notifications), opened from Home's bell. */
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
   /**
    * The AI event being read, or null for the list.
    *
@@ -399,6 +420,20 @@ export default function RootNavigator(): React.JSX.Element {
   const [clientUuid, setClientUuid] = useState(newClientUuid);
   /** Answered at step 1, and it decides where step 3 goes. */
   const [ownerType, setOwnerType] = useState<OwnerType>('member');
+  /**
+   * Answered at step 2. Null on a capture that skipped the question (a CRM request, a resumed
+   * event) — the breed step then offers every straw, as it always did.
+   */
+  const [semenType, setSemenType] = useState<SemenType | null>(null);
+  /** False once the Mait has stepped *back* to the village step — see SelectMppScreen.autoSkip. */
+  const [mppAutoSkip, setMppAutoSkip] = useState(true);
+  /** A proof photo the server refused, explained on a card (see `PhotoProblemCard`). */
+  const [photoProblem, setPhotoProblem] = useState<{
+    problem: string | null;
+    problemBody: ProblemDetails | null;
+  } | null>(null);
+  /** Bumped to remount the camera for a retake after a refusal. */
+  const [photoAttempt, setPhotoAttempt] = useState(0);
   const [mpp, setMpp] = useState<MPP | null>(null);
   const [farmer, setFarmer] = useState<Farmer | null>(null);
   const [animal, setAnimal] = useState<Animal | null>(null);
@@ -615,6 +650,14 @@ export default function RootNavigator(): React.JSX.Element {
   const onlineRef = useRef(online);
   onlineRef.current = online;
 
+  // Mirror the reachability verdict into the shared signal the write path reads
+  // (`api/connectivity.ts`), so an offline capture step skips the network attempt and queues at
+  // once instead of waiting out its timeout. One effect rather than touching every `setOnline`
+  // call keeps the two in lockstep however the verdict changed.
+  useEffect(() => {
+    publishConnectivity(online);
+  }, [online]);
+
   useEffect(() => {
     if (packOwner === null) {
       return;
@@ -647,6 +690,27 @@ export default function RootNavigator(): React.JSX.Element {
    */
   const attentionCaptures = useMemo(() => toCaptures(queueJobs), [queueJobs]);
   const attention = useNeedsAttention(attentionCaptures, packOwner === null);
+
+  /**
+   * The CRM's *open* AI service requests for this Mait — the red count on Home's bell and the
+   * list behind it. Open means unfulfilled: pending, acknowledged, or in progress. Acknowledging
+   * a request does NOT drop it from this count — only capturing the insemination (which completes
+   * the request) does — so the bell stays red as a reminder of work still owed, through going back
+   * to Home and across app restarts (the read is cached to disk, so it holds offline too). A
+   * Mait's only, like the attention card: any other account is answered about nobody.
+   */
+  const serviceRequests = useListServiceRequestsQuery({ open: true }, { skip: packOwner === null });
+  const serviceRequestCount = serviceRequests.data?.results.length ?? 0;
+
+  // Push groundwork (phase 2): register the handset and, on a notification tap, open the
+  // requests list. Inert until the native module is built in, and a Mait's only.
+  usePushRegistration({
+    enabled: packOwner !== null,
+    onTapRequest: () => {
+      serviceRequests.refetch();
+      setNotificationsOpen(true);
+    },
+  });
 
   /** Read the queue for the screen that lists it, without sending anything. */
   const refreshQueue = useCallback(async () => {
@@ -704,7 +768,6 @@ export default function RootNavigator(): React.JSX.Element {
       alive = false;
     };
   }, [eventView, queueJobs]);
-
 
   /**
    * Drain when the connection returns, and once on mount.
@@ -860,10 +923,18 @@ export default function RootNavigator(): React.JSX.Element {
       });
     }
 
+    if (notificationsOpen) {
+      return reverse(() => {
+        setNotificationsOpen(false);
+        setTab('home');
+      });
+    }
+
     if (step) {
       const previous: Partial<Record<CaptureStep, CaptureStep | null>> = {
         ownerType: null,
-        selectMpp: 'ownerType',
+        semenType: 'ownerType',
+        selectMpp: 'semenType',
         selectFarmer: 'selectMpp',
         selectNonMember: 'selectMpp',
         confirmFarmer: farmer?.kind === 'member' ? 'selectFarmer' : 'selectNonMember',
@@ -891,6 +962,9 @@ export default function RootNavigator(): React.JSX.Element {
           setStepDirect(null);
           setTab('home');
         });
+      }
+      if (target === 'selectMpp') {
+        setMppAutoSkip(false);
       }
       transition.slide('back', () => setStepDirect(target));
       return true;
@@ -947,6 +1021,7 @@ export default function RootNavigator(): React.JSX.Element {
     queueOpen,
     unfinishedOpen,
     attentionOpen,
+    notificationsOpen,
     step,
     farmer,
     ownerType,
@@ -1068,11 +1143,50 @@ export default function RootNavigator(): React.JSX.Element {
     setAnimal(null);
     setEvent(null);
     setOwnerType('member');
+    setSemenType(null);
     setClientUuid(newClientUuid());
     clearPaymentDraft();
     // The one step change in the flow that announces itself: this is arriving somewhere, not
     // moving within somewhere. Everything after it is a step, and gets the slide.
     transition.go('capture', () => setStepDirect('ownerType'));
+  };
+
+  /**
+   * Begin an insemination straight from a CRM notification.
+   *
+   * The desk has already named the member and her MPP, so the capture skips the owner-type and
+   * MPP steps and lands on *her verification* — the OTP read back to her phone (`confirmFarmer`)
+   * — which is the one check a notification cannot stand in for: that the woman the office named
+   * is the woman in front of the Mait. Nothing is created until that passes, so a mistaken
+   * notification costs a Mait a tap, never a wrong record.
+   *
+   * Opening it is also the moment the request becomes "seen", so it is marked acknowledged —
+   * best effort, never blocking the flow, so a dead patch of network still lets the work begin.
+   */
+  const startCaptureForRequest = (request: ServiceRequest) => {
+    setEvent(null);
+    setAnimal(null);
+    setClientUuid(newClientUuid());
+    clearPaymentDraft();
+
+    setOwnerType('member');
+    setFarmer({ kind: 'member', name: request.member_name, memberCode: request.member_code });
+    // Built from what the notification carries — the flow shows only the code and name, so a
+    // lookup here would be a spinner between two taps.
+    // Only the code and name are ever read downstream (the member capture keys off `mpp_code`),
+    // so the numeric id is a placeholder the flow never touches.
+    setMpp({ id: 0, mpp_code: request.mpp_code, mpp_name: request.mpp_name } as MPP);
+
+    setNotificationsOpen(false);
+    if (request.status === 'pending') {
+      ackServiceRequest({ id: request.id, status: 'acknowledged' })
+        .unwrap()
+        .catch(() => {
+          /* best effort — the field work matters more than the status flag */
+        });
+    }
+
+    transition.go('capture', () => setStepDirect('confirmFarmer'));
   };
 
   /**
@@ -1433,40 +1547,63 @@ export default function RootNavigator(): React.JSX.Element {
    *
    * The camera keeps no bar: it is a viewfinder, not a screen with furniture.
    */
-  const withTabs = (screen: React.JSX.Element, active: Tab = 'home') => (
-    <View style={styles.flex}>
-      <RouteTransitionHost transition={transition}>{screen}</RouteTransitionHost>
-      <Toast
-        message={closeProblem}
-        onDismiss={() => setCloseProblem(null)}
-        testID="close-off-error"
-      />
-      <Toast message={scopeNotice} tone="info" onDismiss={scope.clear} testID="scope-changed" />
-      <BottomNav
-        // Lit as soon as the tap lands, while the screen behind is still the old one. That
-        // is the point of the exit phase: something has to have answered the tap.
-        active={pendingTab ?? active}
-        pending={waiting}
-        onChange={next => {
-          // No "already there" guard here, unlike the tab bar below. This one only ever draws
-          // under the capture flow, where `active` is the tab the flow was entered from and a
-          // tap on it means "leave this and go back there" — guarding it would strand a Mait
-          // in the flow with a bar that answers nothing.
-          transition.go(next, () => {
-            setStepDirect(null);
-            // The waiting list is layered over the tabs like the capture flow is, so it has to be
-            // closed here too. Without this a tab press left it open and every destination drew
-            // the queue instead — the bar moved and the screen did not. The unfinished list and
-            // the event being read are layered the same way and need the same closing.
-            setQueueOpen(false);
-            setUnfinishedOpen(false);
-            setEventView(null);
-            setTab(next);
-          });
-        }}
-      />
-    </View>
+  /** The DMS-style strip at the top: offline, last sync, and what is waiting to send. */
+  const banner = (content: React.JSX.Element) => (
+    <OfflineBanner
+      online={online}
+      pending={pending}
+      lastSyncAt={lastSyncAt}
+      onPress={() => setQueueOpen(true)}
+    >
+      {content}
+    </OfflineBanner>
   );
+
+  const withTabs = (screen: React.JSX.Element, active: Tab = 'home') =>
+    banner(
+      <View style={styles.flex}>
+        <RouteTransitionHost transition={transition}>{screen}</RouteTransitionHost>
+        <Toast
+          message={closeProblem}
+          onDismiss={() => setCloseProblem(null)}
+          testID="close-off-error"
+        />
+        <Toast message={scopeNotice} tone="info" onDismiss={scope.clear} testID="scope-changed" />
+        <BottomNav
+          tabs={maitTabs}
+          // Lit as soon as the tap lands, while the screen behind is still the old one. That
+          // is the point of the exit phase: something has to have answered the tap.
+          active={pendingTab ?? active}
+          pending={waiting}
+          onChange={next => {
+            // No "already there" guard here, unlike the tab bar below. This one only ever draws
+            // under the capture flow, where `active` is the tab the flow was entered from and a
+            // tap on it means "leave this and go back there" — guarding it would strand a Mait
+            // in the flow with a bar that answers nothing.
+            transition.go(next, () => {
+              setStepDirect(null);
+              // The waiting list is layered over the tabs like the capture flow is, so it has to be
+              // closed here too. Without this a tab press left it open and every destination drew
+              // the queue instead — the bar moved and the screen did not. The unfinished list and
+              // the event being read are layered the same way and need the same closing.
+              setQueueOpen(false);
+              setUnfinishedOpen(false);
+              // The AI Service Requests list and the needs-attention list are layered the same
+              // way. Leaving them open here was the "navbar does nothing on AI Service" bug: the
+              // bar lit the new tab while the requests list kept drawing over it.
+              setNotificationsOpen(false);
+              setAttentionOpen(false);
+              setEventView(null);
+              setIndentView(null);
+              setPdView(null);
+              setPdCheck(null);
+              setPdDone(null);
+              setTab(next);
+            });
+          }}
+        />
+      </View>,
+    );
 
   // -- the capture flow, over the tabs ---------------------------------------------------
   if (step === 'ownerType') {
@@ -1475,6 +1612,20 @@ export default function RootNavigator(): React.JSX.Element {
         onBack={leaveCapture}
         onContinue={choice => {
           setOwnerType(choice);
+          setStep('semenType');
+        }}
+      />,
+    );
+  }
+
+  if (step === 'semenType') {
+    return withTabs(
+      <SemenTypeScreen
+        initial={semenType ?? 'conventional'}
+        onBack={() => setStep('ownerType')}
+        onContinue={choice => {
+          setSemenType(choice);
+          setMppAutoSkip(true);
           setStep('selectMpp');
         }}
       />,
@@ -1484,7 +1635,8 @@ export default function RootNavigator(): React.JSX.Element {
   if (step === 'selectMpp') {
     return withTabs(
       <SelectMppScreen
-        onBack={() => setStep('ownerType')}
+        autoSkip={mppAutoSkip}
+        onBack={() => setStep('semenType')}
         onSelect={selected => {
           setMpp(selected);
           // The fork answered at step 1 decides which roster this is. A non-member is not in
@@ -1501,9 +1653,13 @@ export default function RootNavigator(): React.JSX.Element {
     return withTabs(
       <SelectFarmerScreen
         mpp={mpp}
+        semenType={semenType}
         onSelectMember={chooseMember}
         onAddNonMember={() => setStep('addNonMember')}
-        onBack={() => setStep('selectMpp')}
+        onBack={() => {
+          setMppAutoSkip(false);
+          setStep('selectMpp');
+        }}
       />,
     );
   }
@@ -1514,7 +1670,10 @@ export default function RootNavigator(): React.JSX.Element {
         mpp={mpp}
         onSelect={chooseNonMember}
         onAddNew={() => setStep('addNonMember')}
-        onBack={() => setStep('selectMpp')}
+        onBack={() => {
+          setMppAutoSkip(false);
+          setStep('selectMpp');
+        }}
       />,
     );
   }
@@ -1522,6 +1681,7 @@ export default function RootNavigator(): React.JSX.Element {
   if (step === 'confirmFarmer' && farmer) {
     return withTabs(
       <ConfirmFarmerScreen
+        semenType={semenType}
         farmer={
           farmer.kind === 'member'
             ? { kind: 'member', memberCode: farmer.memberCode }
@@ -1587,6 +1747,7 @@ export default function RootNavigator(): React.JSX.Element {
   if (step === 'selectBreed' && mpp && farmer && animal) {
     return withTabs(
       <SelectBreedScreen
+        semenType={semenType ?? undefined}
         animalType={animal.animal_type}
         // Her own breed, carried through from step 4 so the step opens already answered.
         suggestedBreed={animal.breed}
@@ -1622,32 +1783,45 @@ export default function RootNavigator(): React.JSX.Element {
 
   if (step === 'capturePhoto' && event) {
     return (
-      <CapturePhotoScreen
-        busy={uploading}
-        progress={sending}
-        ctaLabel={farmer?.kind === 'member' ? t('aiFlow.recordAi') : undefined}
-        onCaptured={async photo => {
-          // A member owes nothing in the yard, so the photo is the last thing the Mait does.
-          // Everything after it — the photo, the deduction, the close — goes into the queue in
-          // order and is sent from there in the background, the way a capture with no signal
-          // always has been. The Mait is told it is recorded at once and taken Home, rather than
-          // watching a bar while a weak signal carries a photograph. Anything the server
-          // refuses is on the waiting list with its reason, as every queued record is.
-          if (farmer?.kind === 'member') {
+      <>
+        <PhotoProblemCard
+          visible={photoProblem !== null}
+          problem={photoProblem?.problem}
+          problemBody={photoProblem?.problemBody}
+          onRetake={() => {
+            setPhotoProblem(null);
+            // A fresh camera rather than the review of the refused photo.
+            setPhotoAttempt(n => n + 1);
+          }}
+          onClose={() => setPhotoProblem(null)}
+        />
+        <CapturePhotoScreen
+          key={`photo-${photoAttempt}`}
+          busy={uploading}
+          progress={sending}
+          ctaLabel={farmer?.kind === 'member' ? t('aiFlow.recordAi') : undefined}
+          onCaptured={async photo => {
             // A member owes nothing in the yard, so the photo is the last thing the Mait does.
-            // Straight to the server, and the Mait waits for it: the photo + her verified
-            // deduction + the close go up as ONE request (`finalizeEvent` → `/finalize/`), and
-            // "recorded" is shown only once the server has actually completed the event — not a
-            // moment before. No optimistic hand-off to a background queue that might quietly
-            // fail; what the Mait sees is what the server did.
-            //
-            // The queue stays as the one safety net it must be: a capture made with genuinely no
-            // signal is saved and sent later, because losing a day's work to a dead village is
-            // the one thing this app may never do. But on a live connection it closes here, now.
-            // A refusal — an unpriced breed — is told plainly and the Mait kept on the photo,
-            // rather than shown a screen that says done over a capture the server turned away.
+            // Everything after it — the photo, the deduction, the close — goes into the queue in
+            // order and is sent from there in the background, the way a capture with no signal
+            // always has been. The Mait is told it is recorded at once and taken Home, rather than
+            // watching a bar while a weak signal carries a photograph. Anything the server
+            // refuses is on the waiting list with its reason, as every queued record is.
+            if (farmer?.kind === 'member') {
+              // Instant: the photo + her deduction + the close go on the phone's queue and the
+              // Mait is on the "recorded" screen at once — no waiting on a weak signal to carry a
+              // photograph. The queue sends it in the background right away (and holds it through
+              // no signal); anything the server refuses shows on the waiting list with its reason.
+              await queueFinalize(event.id, clientUuid, photo, captureLabel());
+              eventsChanged();
+              // Kick the send now rather than at the next tick; not awaited.
+              sync();
+              setStep('done');
+              return;
+            }
+
             setUploading(true);
-            const outcome = await finalizeEvent(
+            const outcome = await attachPhoto(
               event.id,
               clientUuid,
               photo,
@@ -1656,44 +1830,18 @@ export default function RootNavigator(): React.JSX.Element {
               setSending,
             );
             setUploading(false);
+            // Cleared before the step changes, so a second capture does not open its review
+            // screen wearing the tail of the first one's upload.
             setSending(null);
-
-            if (!outcome.sent && !outcome.queued) {
-              Alert.alert(t('aiEvent.couldNotClose'), outcome.problem ?? t('errors.generic'));
-              return;
-            }
             if (outcome.sent) {
               setLastSyncAt(clockTime());
-              inventory.refetch();
             }
-            // Closed on the server (or saved for a dead village); either way the lists it came
-            // from are out of date.
-            eventsChanged();
-            setStep('done');
-            return;
-          }
-
-          setUploading(true);
-          const outcome = await attachPhoto(
-            event.id,
-            clientUuid,
-            photo,
-            accessToken,
-            captureLabel(),
-            setSending,
-          );
-          setUploading(false);
-          // Cleared before the step changes, so a second capture does not open its review
-          // screen wearing the tail of the first one's upload.
-          setSending(null);
-          if (outcome.sent) {
-            setLastSyncAt(clockTime());
-          }
-          // A member has already gone Home from above; what reaches here owes payment now.
-          setStep('collectPayment');
-        }}
-        onBack={() => setStep('selectBreed')}
-      />
+            // A member has already gone Home from above; what reaches here owes payment now.
+            setStep('collectPayment');
+          }}
+          onBack={() => setStep('selectBreed')}
+        />
+      </>
     );
   }
 
@@ -1882,6 +2030,18 @@ export default function RootNavigator(): React.JSX.Element {
     );
   }
 
+  if (notificationsOpen) {
+    return withTabs(
+      <NotificationsScreen
+        onOpenRequest={startCaptureForRequest}
+        onBack={() => {
+          setNotificationsOpen(false);
+          setTab('home');
+        }}
+      />,
+    );
+  }
+
   if (queueOpen) {
     // The uuid on the wire is what tells one row's "Syncing" from the rest of the list's
     // "Waiting" — without it every row claimed to be moving at once.
@@ -1963,7 +2123,7 @@ export default function RootNavigator(): React.JSX.Element {
   }
 
   // -- the tabs --------------------------------------------------------------------------
-  return (
+  return banner(
     <View style={styles.flex}>
       <RouteTransitionHost transition={transition}>
         {/* Keeps the bar, unlike the capture flow: asking for stock is a form a Mait can
@@ -1985,6 +2145,18 @@ export default function RootNavigator(): React.JSX.Element {
               attention.refetch();
               setAttentionOpen(true);
             }}
+            // The CRM's AI service requests — a Mait's only, so the bell is shown only for them.
+            notificationCount={
+              packOwner !== null && sectionOn('serviceRequests') ? serviceRequestCount : undefined
+            }
+            onOpenNotifications={
+              sectionOn('serviceRequests')
+                ? () => {
+                    serviceRequests.refetch();
+                    setNotificationsOpen(true);
+                  }
+                : undefined
+            }
             online={online}
             pending={pending}
             // Pull-to-refresh drains and stays put. It shared a prop with the tile below, so
@@ -2122,7 +2294,9 @@ export default function RootNavigator(): React.JSX.Element {
             online={online}
             lastSyncAt={lastSyncAt}
             onOpenIndents={() => transition.go('indents', () => setIndentView(0))}
-            onOpenPd={() => transition.go('pd', () => setPdView('list'))}
+            onOpenPd={
+              sectionOn('pd') ? () => transition.go('pd', () => setPdView('list')) : undefined
+            }
           />
         )}
       </RouteTransitionHost>
@@ -2143,6 +2317,7 @@ export default function RootNavigator(): React.JSX.Element {
           screen's own action still lives at the foot of its content: "Start new AI" on Home,
           where it is next to the thing it acts on rather than in the furniture. */}
       <BottomNav
+        tabs={maitTabs}
         active={pendingTab ?? tab}
         pending={waiting}
         onChange={next => {
@@ -2167,7 +2342,7 @@ export default function RootNavigator(): React.JSX.Element {
           });
         }}
       />
-    </View>
+    </View>,
   );
 }
 

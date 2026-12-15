@@ -34,6 +34,7 @@ import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 
 import AppText from '@/components/AppText';
+import { inputFont } from '@/components/inputFont';
 import { EmptyState } from '@/components';
 import { SkeletonOverview, SkeletonRecord, SkeletonRows } from '@/components/skeleton';
 import { Sheet } from '@/components/BottomSheet';
@@ -48,6 +49,7 @@ import {
   useAdminStoreStockQuery,
   useAdminUpdateStoreStockMutation,
 } from '@api/endpoints';
+import { useBreedName } from '@api/useBreedName';
 import type {
   InventoryOversightRow,
   MaitStockDetail,
@@ -290,12 +292,56 @@ function ItemPicker({
   testID: string;
 }): React.JSX.Element {
   const { t } = useTranslation();
+  // Type to find: every word must appear in the item's name, code, animal or unit, so a long
+  // catalogue never has to be scrolled. A single match is picked for you.
+  const [term, setTerm] = useState('');
+  const words = term.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = words.length
+    ? items.filter(item => {
+        const hay = [item.name, item.code, item.group, item.unit]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        return words.every(word => hay.includes(word));
+      })
+    : items;
+  useEffect(() => {
+    if (words.length && shown.length === 1 && shown[0] && shown[0].key !== picked) {
+      onPick(shown[0].key);
+    }
+    // Only when the search changes — a tap elsewhere must not be overridden.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [term]);
   if (!items.length) {
     return <AppText style={styles.hint}>{empty}</AppText>;
   }
   return (
     <View style={styles.items}>
-      {items.map((item, index) => {
+      <View style={styles.itemSearch}>
+        <Ionicons name="search" size={16} color={colors.textMuted} />
+        <TextInput
+          value={term}
+          onChangeText={setTerm}
+          placeholder="Search item — name or code"
+          placeholderTextColor={colors.textDisabled}
+          autoCorrect={false}
+          style={[styles.itemSearchInput, inputFont(term)]}
+          testID={`${testID}-search`}
+        />
+        {term ? (
+          <Pressable onPress={() => setTerm('')} hitSlop={8}>
+            <Ionicons name="close-circle" size={16} color={colors.textMuted} />
+          </Pressable>
+        ) : null}
+      </View>
+      {words.length ? (
+        <AppText style={styles.hint}>
+          {shown.length
+            ? `${shown.length} of ${items.length} match`
+            : `No item matches “${term.trim()}”`}
+        </AppText>
+      ) : null}
+      {shown.map((item, index) => {
         const on = item.key === picked;
         const held = heldOf(item);
         return (
@@ -859,6 +905,7 @@ export function MaitStock({
   onBack: () => void;
 }): React.JSX.Element {
   const { t } = useTranslation();
+  const breedName = useBreedName();
   const detail = useAdminMaitStockQuery(id, { refetchOnMountOrArgChange: true });
   const { scroller, content, overlap: keyboard, api } = useRevealOnFocus();
   const [flash, setFlash] = useState<{ text: string; tone: ToneName } | null>(null);
@@ -923,7 +970,10 @@ export function MaitStock({
               <HoldingCard
                 kind="semen"
                 title={t('admin.inventory.semenStraws')}
-                rows={breeds.map(breed => ({ name: breed, qty: data.by_breed[breed] ?? 0 }))}
+                rows={breeds.map(breed => ({
+                  name: breedName(breed),
+                  qty: data.by_breed[breed] ?? 0,
+                }))}
                 foot={t('admin.inventory.strawsWord')}
                 threshold={threshold}
               />
@@ -1431,6 +1481,7 @@ function MaitCard({
   onOpen: () => void;
 }): React.JSX.Element {
   const { t } = useTranslation();
+  const breedName = useBreedName();
   const standing = standingOf(row.total, threshold);
   const tone = STANDING_TONE[standing];
   const look = TONE[tone];
@@ -1481,7 +1532,7 @@ function MaitCard({
                 <Glyph name={STRAW_GLYPH} size={11} color={qty ? colors.info : colors.textMuted} />
                 <AppText
                   style={[styles.breedLabel, !qty && styles.muted]}
-                >{`${breed} ${qty}`}</AppText>
+                >{`${breedName(breed)} ${qty}`}</AppText>
               </View>
             );
           })}
@@ -1904,6 +1955,19 @@ export default function AdminInventoryScreen(): React.JSX.Element {
 }
 
 const styles = StyleSheet.create({
+  itemSearch: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing[2],
+    margin: spacing[2],
+    paddingHorizontal: spacing[3],
+    minHeight: MIN_TOUCH_TARGET - 4,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  itemSearchInput: { flex: 1, ...typography.body, color: colors.ink, paddingVertical: spacing[2] },
   root: { flex: 1, backgroundColor: colors.background },
   flex: { flex: 1 },
   body: { padding: spacing[4], gap: spacing[3], paddingBottom: spacing[7] },

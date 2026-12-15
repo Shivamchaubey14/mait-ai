@@ -23,6 +23,7 @@ import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useTranslation } from 'react-i18next';
 
 import { useGetInventorySummaryQuery, useListAiEventsQuery } from '@api/endpoints';
+import { useBreedName } from '@api/useBreedName';
 import AppText from '@/components/AppText';
 import { LanguageToggle } from '@/components/brand';
 import DateRangeSheet, { formatRange } from '@/components/dateRange';
@@ -65,6 +66,13 @@ interface Props {
    */
   attentionCount?: number;
   onOpenAttention?: () => void;
+  /**
+   * How many AI service requests the CRM desk has raised for this Mait and not yet acted on —
+   * the number on the bell in the hero. A Mait's only: `undefined` for any other account, and
+   * then the bell is not drawn at all.
+   */
+  notificationCount?: number;
+  onOpenNotifications?: () => void;
 }
 
 function isToday(iso: string): boolean {
@@ -104,6 +112,8 @@ export default function HomeScreen({
   lastSyncAt,
   attentionCount,
   onOpenAttention,
+  notificationCount,
+  onOpenNotifications,
 }: Props): React.JSX.Element {
   const { t } = useTranslation();
   const user = useAppSelector(state => state.auth.user);
@@ -148,6 +158,7 @@ export default function HomeScreen({
     event => !['completed', 'cancelled'].includes(event.status),
   );
 
+  const breedName = useBreedName();
   const byBreed = Object.entries(stock.data?.by_breed ?? {}).sort((a, b) => b[1] - a[1]);
   const totalStraws = stock.data?.total_straws ?? 0;
   /** Nothing in the flask, so the button sends the Mait to stock instead of into a capture. */
@@ -171,7 +182,30 @@ export default function HomeScreen({
         eyebrow={t(hello.key)}
         eyebrowIcon={<MaterialCommunityIcons name={hello.icon} size={26} color={yolk[400]} />}
         title={user?.fullName ?? ''}
-        top={<LanguageToggle variant="inline" />}
+        top={
+          <View style={styles.heroTop}>
+            {onOpenNotifications && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t('nav.notifications')}
+                onPress={onOpenNotifications}
+                hitSlop={8}
+                style={({ pressed }) => [styles.bell, pressed && styles.bellPressed]}
+                testID="home-notifications"
+              >
+                <Ionicons name="notifications" size={18} color={colors.surface} />
+                {!!notificationCount && notificationCount > 0 && (
+                  <View style={styles.bellBadge} testID="home-notifications-badge">
+                    <AppText style={styles.bellBadgeLabel}>
+                      {notificationCount > 9 ? '9+' : notificationCount}
+                    </AppText>
+                  </View>
+                )}
+              </Pressable>
+            )}
+            <LanguageToggle variant="inline" />
+          </View>
+        }
       >
         <View style={styles.chips} testID="home-identity">
           {!!code && (
@@ -354,7 +388,7 @@ export default function HomeScreen({
                         />
                       </View>
                       <AppText style={styles.breedName} numberOfLines={1}>
-                        {breed}
+                        {breedName(breed)}
                       </AppText>
                       {low && (
                         <View style={styles.lowBadge}>
@@ -554,6 +588,38 @@ const LOW_BREED_STRAWS = 2;
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.background },
   body: { flex: 1, padding: spacing[5], paddingBottom: spacing[4] },
+
+  heroTop: { flexDirection: 'row', alignItems: 'center', gap: spacing[2] },
+  bell: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.14)',
+  },
+  bellPressed: { opacity: 0.7 },
+  bellBadge: {
+    position: 'absolute',
+    top: -2,
+    right: -2,
+    minWidth: 18,
+    height: 18,
+    paddingHorizontal: 4,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.error,
+    borderWidth: 1.5,
+    borderColor: colors.ink,
+  },
+  bellBadgeLabel: {
+    ...typography.caption,
+    fontSize: 10,
+    lineHeight: 12,
+    fontFamily: typography.label.fontFamily,
+    color: colors.surface,
+  },
 
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing[2], marginTop: spacing[2] },
   chip: {

@@ -33,6 +33,7 @@ import Glyph, { STRAW_GLYPH } from '@/components/glyph';
 import { useTranslation } from 'react-i18next';
 
 import { useGetZonalDashboardQuery } from '@api/endpoints';
+import { useBreedName } from '@api/useBreedName';
 import { clock } from '@/components/frame';
 import Problem, { useOnline } from '@/components/problem';
 import { SkeletonList } from '@/components/states';
@@ -67,6 +68,7 @@ export default function DashboardScreen({
   onOpenEvent: (eventId: number) => void;
 }): React.JSX.Element {
   const { t, i18n } = useTranslation();
+  const breedName = useBreedName();
   const online = useOnline();
 
   const board = useGetZonalDashboardQuery({ days: TREND_DAYS }, useLive());
@@ -253,7 +255,7 @@ export default function DashboardScreen({
               key={capture.id}
               accessibilityRole="button"
               accessibilityLabel={t('zonal.openCapture', {
-                breed: capture.breed || t('zonal.unknownBreed'),
+                breed: breedName(capture.breed) || t('zonal.unknownBreed'),
                 mpp: capture.mpp_name,
               })}
               onPress={() => onOpenEvent(capture.id)}
@@ -265,7 +267,7 @@ export default function DashboardScreen({
               </View>
               <View style={styles.captureBody}>
                 <AppText style={styles.captureTitle} numberOfLines={1}>
-                  {capture.breed || t('zonal.unknownBreed')}
+                  {breedName(capture.breed) || t('zonal.unknownBreed')}
                 </AppText>
                 <AppText style={styles.captureMeta} numberOfLines={1}>
                   <AppText style={styles.captureLabel}>{`${t('zonal.mppLabel')}: `}</AppText>

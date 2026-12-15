@@ -23,6 +23,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useTranslation } from 'react-i18next';
 
 import { useListZonalEventsQuery } from '@api/endpoints';
+import { useBreedName } from '@api/useBreedName';
 import type { ZonalEventRow } from '@api/types';
 import DateRangeSheet, { parseIsoDate } from '@/components/dateRange';
 import Problem, { useOnline } from '@/components/problem';
@@ -87,6 +88,7 @@ function EventRow({
   onPress: () => void;
 }): React.JSX.Element {
   const { t } = useTranslation();
+  const breedName = useBreedName();
   const tone = STATUS_TONE[row.status] ?? 'info';
   const member = row.owner_type === 'member';
 
@@ -129,7 +131,7 @@ function EventRow({
       <View style={styles.rowFoot}>
         <Ionicons name="calendar-outline" size={13} color={colors.textMuted} />
         <AppText style={styles.rowWhen} numberOfLines={1}>
-          {[stamp(row.created_at), row.breed].filter(Boolean).join(' · ')}
+          {[stamp(row.created_at), breedName(row.breed)].filter(Boolean).join(' · ')}
         </AppText>
         <Pill label={row.status_display} tone={PILL_TONE[tone]} />
         <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />

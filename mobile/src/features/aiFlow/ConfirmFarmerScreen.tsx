@@ -42,12 +42,12 @@ import type { Animal, FarmerKey } from '@api/types';
 import { Sheet } from '@/components/BottomSheet';
 import OtpInput from '@/components/OtpInput';
 import { AI_FLOW_STEPS, OTP_LENGTH } from '@/config/env';
+import type { SemenType } from './SemenTypeScreen';
 import { useAppSelector } from '@/store';
 import { OfficeCallCard, OfficeCodeAsk } from './OfficeCode';
 import { colors, radius, spacing, typography } from '@theme/tokens';
 
 import { FlowLabel, FlowNotice, FlowScreen, groupedMobile, IdentityCard } from './components';
-import { procurementLine } from './procurement';
 import { useServiceRate } from './rates';
 
 /**
@@ -67,6 +67,8 @@ export interface OfficeCheck {
 const FARMER_STEP = AI_FLOW_STEPS.indexOf('selectFarmer');
 
 interface Props {
+  /** Step 2's answer: on a sex-sorted capture the milk verdict is the ₹500 one. */
+  semenType?: SemenType | null;
   /** Which farmer, in the shape the API names them by. */
   farmer: { kind: 'member'; memberCode: string } | { kind: 'nonMember'; id: number };
   /**
@@ -96,6 +98,7 @@ function noAnswer(err: unknown): boolean {
 }
 
 export default function ConfirmFarmerScreen({
+  semenType,
   farmer,
   onConfirm,
   onSearchAgain,
@@ -165,11 +168,10 @@ export default function ConfirmFarmerScreen({
   const mobile = record?.mobile_no ?? '';
   const animals = record?.animals ?? [];
 
-  // Her milk against the code-eligibility bar — members only (a non-member pays in cash, so no
-  // bar applies), and only once the gate is live. The same figures the picker row and the portal
-  // show, read back here as one more fact the Mait can check before her phone is asked.
+  // Her code-eligibility verdict — members only (a non-member pays in cash, so no bar applies),
+  // and only once the gate is live. The verdict is all the Mait sees: the milk figures behind it
+  // are the dairy's private record and stay on the portal for the office, not the yard.
   const procurement = isMember ? member.data?.procurement : undefined;
-  const procLine = procurementLine(t, procurement);
 
   const facts = record
     ? [
@@ -195,13 +197,19 @@ export default function ConfirmFarmerScreen({
             ? t('aiFlow.animalsOnRecord', { count: animals.length })
             : t('aiFlow.noAnimalsYet'),
         },
-        ...(procLine
+        ...(procurement?.gated
           ? [
               {
                 label: t('aiFlow.milkLabel'),
-                value: `${
-                  procurement?.eligible ? t('aiFlow.eligible') : t('aiFlow.notEligible')
-                } · ${procLine}`,
+                // The verdict alone — no poured/bar figures, which a Mait does not see.
+                value:
+                  semenType === 'sexed'
+                    ? (member.data?.procurement_eligible_sexed ?? procurement.eligible)
+                      ? t('aiFlow.eligibleSexed')
+                      : t('aiFlow.notEligibleSexed')
+                    : procurement.eligible
+                      ? t('aiFlow.eligible')
+                      : t('aiFlow.notEligible'),
               },
             ]
           : []),
@@ -654,7 +662,7 @@ const styles = StyleSheet.create({
   },
   codeLabel: { marginBottom: spacing[2] },
   numberLabel: { ...typography.caption, color: colors.textMuted },
-  numberValue: { ...typography.display, fontSize: 26, lineHeight: 34, color: colors.ink },
+  numberValue: { ...typography.display, fontSize: 23, lineHeight: 31, color: colors.ink },
   numberNote: {
     ...typography.caption,
     color: colors.textMuted,

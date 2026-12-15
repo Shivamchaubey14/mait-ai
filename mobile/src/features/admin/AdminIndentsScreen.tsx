@@ -43,6 +43,7 @@ import {
   useApproveIndentMutation,
   useRejectIndentMutation,
 } from '@api/endpoints';
+import { useBreedName } from '@api/useBreedName';
 import type { Indent } from '@api/types';
 import { colors, ink, MIN_TOUCH_TARGET, radius, spacing, typography, yolk } from '@theme/tokens';
 
@@ -218,6 +219,7 @@ function Review({
   onDone: (text: string, tone: ToneName) => void;
 }): React.JSX.Element {
   const { t } = useTranslation();
+  const breedName = useBreedName();
   const [approve, approveState] = useApproveIndentMutation();
   const [reject, rejectState] = useRejectIndentMutation();
   const [issue, issueState] = useAdminIssueIndentMutation();
@@ -404,7 +406,7 @@ function Review({
         <Fact
           tone="blue"
           label={t('admin.indents.factItem')}
-          value={indent.breed || indent.item}
+          value={indent.breed ? breedName(indent.breed) : indent.item}
           meta={`${t(straw ? 'admin.indents.kindStraw' : 'admin.indents.kindConsumable')} · ${
             atStore ? indent.store_name : t('admin.indents.noStoreShort')
           }`}
@@ -674,6 +676,7 @@ function Review({
 // --------------------------------------------------------------------------------------
 
 function IndentCard({ indent, onOpen }: { indent: Indent; onOpen: () => void }): React.JSX.Element {
+  const breedName = useBreedName();
   const { t } = useTranslation();
   const status = statusOf(t, indent);
   const look = TONE[status.tone];
@@ -709,7 +712,7 @@ function IndentCard({ indent, onOpen }: { indent: Indent; onOpen: () => void }):
           <AppText style={styles.rowLabel}>{t('admin.indents.item')}</AppText>
           <View style={styles.flex}>
             <AppText style={styles.rowValue}>
-              {`${num(indent.qty_requested)} × ${indent.breed || indent.item}`}
+              {`${num(indent.qty_requested)} × ${indent.breed ? breedName(indent.breed) : indent.item}`}
             </AppText>
             {!!depot && (
               <AppText style={styles.sub} testID={`admin-indent-depot-${indent.id}`}>

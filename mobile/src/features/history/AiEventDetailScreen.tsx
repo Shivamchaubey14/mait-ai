@@ -819,7 +819,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.14)',
   },
   backPressed: { backgroundColor: 'rgba(255,255,255,0.28)' },
-  heroTitle: { ...typography.display, fontSize: 26, lineHeight: 34, color: colors.surface },
+  heroTitle: { ...typography.display, fontSize: 23, lineHeight: 31, color: colors.surface },
   heroLine: { ...typography.caption, color: colors.surface, opacity: 0.85 },
   heroLineShrink: { flexShrink: 1 },
   heroFacts: {

@@ -34,6 +34,7 @@ import BottomSheet, { Sheet, SheetSection, SheetTone } from '@/components/Bottom
 import Glyph, { GlyphName, STRAW_GLYPH } from '@/components/glyph';
 import { FlowNotice, FlowScreen, FlowSpacer, useFieldReveal } from '@/features/aiFlow/components';
 import { colors, green, MIN_TOUCH_TARGET, radius, spacing, typography, yolk } from '@theme/tokens';
+import { inputFont } from '@/components/inputFont';
 
 type Category = 'straw' | 'consumable' | 'asset';
 
@@ -140,7 +141,7 @@ function QuantityBox({
   return (
     <View ref={ref} style={styles.quantityBody}>
       <TextInput
-        style={styles.quantityInput}
+        style={[styles.quantityInput, inputFont()]}
         value={value}
         onChangeText={onChangeText}
         onFocus={onFocus}

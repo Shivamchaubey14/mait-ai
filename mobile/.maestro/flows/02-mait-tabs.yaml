@@ -1,0 +1,48 @@
+# Every tab and the screens hanging off Profile, in English.
+appId: host.exp.exponent
+name: 02 Mait tabs
+---
+- runFlow: _open.yaml
+- tapOn:
+    id: 'tab-home'
+- takeScreenshot: 02-home
+- scroll
+- takeScreenshot: 02-home-scrolled
+- tapOn:
+    id: 'tab-stock'
+- waitForAnimationToEnd
+- takeScreenshot: 02-inventory
+- scroll
+- takeScreenshot: 02-inventory-scrolled
+- tapOn:
+    id: 'tab-requestStock'
+- waitForAnimationToEnd
+- takeScreenshot: 02-request-stock
+- tapOn:
+    id: 'tab-history'
+- waitForAnimationToEnd
+- takeScreenshot: 02-ai-events
+- tapOn:
+    id: 'tab-settings'
+- waitForAnimationToEnd
+- takeScreenshot: 02-profile
+- scroll
+- takeScreenshot: 02-profile-scrolled
+- tapOn:
+    id: 'profile-pd'
+    optional: true
+- waitForAnimationToEnd
+- takeScreenshot: 02-pregnancy
+- back
+- tapOn:
+    id: 'tab-home'
+- tapOn:
+    id: 'home-notifications'
+    optional: true
+- waitForAnimationToEnd
+- takeScreenshot: 02-ai-service-requests
+# The navbar must leave the AI Service Requests screen (the bug fixed earlier).
+- tapOn:
+    id: 'tab-stock'
+- waitForAnimationToEnd
+- takeScreenshot: 02-left-requests-for-inventory

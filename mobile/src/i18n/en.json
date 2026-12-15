@@ -11,6 +11,7 @@
     "close": "Close"
   },
   "auth": {
+    "notRegistered": "This number is not registered. Check the number or ask the office to add it.",
     "mobileNumber": "Mobile number",
     "sendOtp": "Send code",
     "enterOtp": "Enter the OTP",
@@ -2053,7 +2054,39 @@
       "pageOf": "{{from}}–{{to}} of {{count}}"
     }
   },
+  "notifications": {
+    "eyebrow": "AI SERVICE",
+    "title": "AI Service Requests",
+    "subtitle": "Members waiting for an AI visit. Tap one to verify her and begin.",
+    "countPill": "{{count}} pending",
+    "emptyTitle": "No requests right now",
+    "emptyBody": "When the office raises an AI service request for your area, it appears here.",
+    "loadError": "Could not load your requests. Pull down to try again.",
+    "mppLabel": "MPP",
+    "reasonLabel": "Reason",
+    "messageLabel": "Message from office",
+    "tapToVerify": "Verify member",
+    "acknowledgedTag": "Acknowledged — not yet done",
+    "inProgressTag": "In progress",
+    "priority": {
+      "urgent": "Urgent",
+      "high": "High",
+      "normal": "Normal",
+      "low": "Low"
+    }
+  },
   "aiFlow": {
+    "semenTypeTitle": "Which semen will you use?",
+    "semenTypeSubtitle": "Choose conventional or sex-sorted before picking the village.",
+    "semenConventional": "Conventional semen",
+    "semenConventionalSubtitle": "{{count}} straws in your flask · member ₹100",
+    "semenSexed": "Sex-sorted semen",
+    "semenSexedSubtitle": "{{count}} sex-sorted straws in your flask · member ₹500",
+    "semenInStock": "{{count}} in stock",
+    "semenSexedNone": "You have no sex-sorted straws. Raise an indent to get them.",
+    "semenTypeNote": "A sex-sorted AI deducts ₹500 from the member's milk payment, so only members with enough milk credit are eligible.",
+    "eligibleSexed": "Eligible for sex-sorted",
+    "notEligibleSexed": "Not eligible for sex-sorted",
     "ownerTypeTitle": "Is she a member?",
     "ownerTypeSubtitle": "A member pays nothing today — the dairy deducts it from her milk payment.",
     "ownerTypeNote": "Everything after this depends on your answer here, so change it now rather than later.",
@@ -2277,6 +2310,7 @@
     "strawsTab": "Straws",
     "consumablesTab": "Consumables",
     "strawsWithSpecies": "{{species}} · {{count}} with you",
+    "sexedTag": "Sex-sorted",
     "suppliesWithYou": "{{code}} · {{count}} {{unit}} with you",
     "twoDosesTwoSheaths": "Two doses in one visit usually means two sheaths. Correct the count if you used fewer.",
     "noConsumables": "Nothing in your bag",
@@ -2449,6 +2483,7 @@
   },
   "nav": {
     "home": "Home",
+    "notifications": "Notifications",
     "newAi": "New AI",
     "stock": "Inventory",
     "history": "AI events",
@@ -3293,6 +3328,21 @@
     "figureWaiting": "Waiting to issue"
   },
   "zonal": {
+    "transferTitle": "Transfer semen",
+    "transferFrom": "From which location (depot)?",
+    "transferBreed": "Which breed? (available to send)",
+    "transferTo": "Send to",
+    "transferToStore": "Another depot",
+    "transferToMait": "A Mait",
+    "transferQty": "How many straws?",
+    "transferQtyOf": "How many straws? (up to {{available}})",
+    "transferTooMany": "Only {{available}} can be sent from this depot.",
+    "transferNote": "Note (optional)",
+    "transferNotePlaceholder": "e.g. Maits at this centre are out of stock",
+    "transferSubmit": "Transfer",
+    "transferNoStores": "No depot in your zone yet.",
+    "transferNothingSpare": "This depot has no straws available to send.",
+    "transferDone": "{{count}} {{breed}} straws sent to {{to}}.",
     "eyebrow": "Indents",
     "movesNoStock": "Agreeing moves no stock — the depot hands it over",
     "atDepot": "Waiting at a depot",
@@ -3613,5 +3663,11 @@
     "assignMovedFrom": "Moved from {{name}}.",
     "assignAlready": "{{name}} already covers {{mpp}}.",
     "assignFailed": "Could not assign it. Please try again."
+  },
+  "offline": {
+    "bannerOffline": "Offline · last synced {{time}}",
+    "bannerOfflineNever": "Offline · not synced yet",
+    "bannerPending": "{{count}} waiting to send",
+    "bannerSaved": "Your work is saved on the phone and sends itself when the signal is back."
   }
 }

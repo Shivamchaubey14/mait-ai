@@ -25,6 +25,7 @@ import type { CapturedPhoto } from '@/features/aiFlow/CapturePhotoScreen';
 import { apiBaseUrl } from '@/config/env';
 
 import { idempotencyHeaders, newClientUuid } from './client';
+import { isKnownOffline } from './connectivity';
 import { clockTime, enqueue, pendingCount, rememberEventId, rememberServerId } from './queue';
 import { rememberLocalAnimal, rememberLocalNonMember } from './offlinePack';
 import type { QueuedLabel } from './queue';
@@ -319,7 +320,10 @@ export async function registerNonMember(
     };
   };
 
-  if (!accessToken) {
+  // No token, or we already know the server is unreachable: skip the network attempt and queue at
+  // once, so an offline capture step is instant rather than a timeout the Mait waits out. A merely
+  // slow server is not "known offline", so it still gets tried with the generous cap below.
+  if (!accessToken || isKnownOffline()) {
     return queueIt();
   }
 
@@ -432,7 +436,10 @@ export async function registerAnimal(
     };
   };
 
-  if (!accessToken) {
+  // No token, or we already know the server is unreachable: skip the network attempt and queue at
+  // once, so an offline capture step is instant rather than a timeout the Mait waits out. A merely
+  // slow server is not "known offline", so it still gets tried with the generous cap below.
+  if (!accessToken || isKnownOffline()) {
     return queueIt();
   }
 
@@ -518,7 +525,10 @@ export async function createEvent(
     return { sent: false, queued: true, event: provisional, remaining: await pendingCount() };
   };
 
-  if (!accessToken) {
+  // No token, or we already know the server is unreachable: skip the network attempt and queue at
+  // once, so an offline capture step is instant rather than a timeout the Mait waits out. A merely
+  // slow server is not "known offline", so it still gets tried with the generous cap below.
+  if (!accessToken || isKnownOffline()) {
     return queueIt();
   }
 
@@ -609,7 +619,7 @@ export async function attachPhoto(
   // names the capture and the drain fills in the id the create comes back with. Queued with
   // `eventId` left out entirely rather than set to the negative placeholder: a job carrying a
   // number that means nothing on the server is a job somebody will one day send.
-  if (!accessToken || isProvisional(eventId)) {
+  if (!accessToken || isKnownOffline() || isProvisional(eventId)) {
     onProgress?.({ stage: 'queueing' });
     await enqueue('attachPhoto', clientUuid, { ...payload, eventId: null }, label);
     return { sent: false, queued: true, remaining: await pendingCount() };
@@ -695,7 +705,7 @@ export async function completeEvent(
 
   // See `attachPhoto`: a capture the server has not made yet has no id to complete, so this
   // is queued against the capture and resolved when the create lands.
-  if (!accessToken || isProvisional(eventId)) {
+  if (!accessToken || isKnownOffline() || isProvisional(eventId)) {
     await enqueue(
       'completeEvent',
       clientUuid,
@@ -761,6 +771,34 @@ export async function completeEvent(
  * token or no signal goes straight to the queue. The same `client_uuid` is the idempotency key,
  * so a replay after a lost response is a no-op rather than a second straw.
  */
+/**
+ * The member's last step, made instant: put the photo + close on the phone's queue and return
+ * at once. The queue sends it in the background (and keeps it through no signal); anything the
+ * server refuses lands on the waiting list with its reason, like every queued record.
+ */
+export async function queueFinalize(
+  eventId: number,
+  clientUuid: string,
+  photo: CapturedPhoto,
+  label?: QueuedLabel,
+): Promise<CaptureOutcome> {
+  await enqueue(
+    'finalize',
+    clientUuid,
+    {
+      eventId: isProvisional(eventId) ? null : eventId,
+      photoUri: photo.uri,
+      gpsLat: photo.gpsLat,
+      gpsLng: photo.gpsLng,
+      performedAt: photo.performedAt,
+      source: photo.source,
+      gpsSource: photo.gpsSource,
+    },
+    label,
+  );
+  return { sent: false, queued: true, remaining: await pendingCount() };
+}
+
 export async function finalizeEvent(
   eventId: number,
   clientUuid: string,
@@ -783,7 +821,7 @@ export async function finalizeEvent(
 
   // No token, or an event the server has not made yet: queue it, naming the capture rather than
   // a provisional id the server would reject. The drain resolves the real id from the create.
-  if (!accessToken || isProvisional(eventId)) {
+  if (!accessToken || isKnownOffline() || isProvisional(eventId)) {
     onProgress?.({ stage: 'queueing' });
     await enqueue('finalize', clientUuid, { ...payload, eventId: null }, label);
     return { sent: false, queued: true, remaining: await pendingCount() };

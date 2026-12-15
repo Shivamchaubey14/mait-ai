@@ -23,6 +23,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
 import { useListPregnancyChecksQuery } from '@api/endpoints';
+import { useBreedName } from '@api/useBreedName';
 import type { PregnancyCheck } from '@api/types';
 import { BrandMark } from '@/components/brand';
 import Problem, { useOnline } from '@/components/problem';
@@ -200,6 +201,7 @@ function CheckRow({
   onPress: () => void;
 }): React.JSX.Element {
   const { t } = useTranslation();
+  const breedName = useBreedName();
   const tone = rowTone(check);
   const paint = PAINT[tone];
   const member = check.owner_type === 'member';
@@ -216,7 +218,7 @@ function CheckRow({
     : check.owner_type === 'member'
       ? t('pd.rowMeta', {
           date: shortDate(check.served_on),
-          breed: check.breed || '—',
+          breed: breedName(check.breed) || '—',
           mpp: check.mpp_name,
         })
       : t('pd.rowMetaNonMember', { date: shortDate(check.served_on), mpp: check.mpp_name });
@@ -446,8 +448,8 @@ const styles = StyleSheet.create({
   eyebrow: { ...typography.label, color: colors.surface, opacity: 0.72 },
   heroTitle: {
     ...typography.display,
-    fontSize: 26,
-    lineHeight: 34,
+    fontSize: 23,
+    lineHeight: 31,
     color: colors.surface,
     marginTop: spacing[1],
   },

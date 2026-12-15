@@ -39,6 +39,10 @@ export interface CurrentUser {
    * back must not invalidate it.
    */
   zones?: { scoped: boolean; names: string[] };
+  /** The portal sections this account may open — the same grant drives the admin app's drawer. */
+  portal_sections?: string[];
+  /** The mobile-app sections switched on for this field account (tabs and screens). */
+  app_sections?: string[];
 }
 
 export interface Paginated<T> {
@@ -851,21 +855,25 @@ export interface MPP {
  * code once she has poured enough to cover it. The server decides this one way
  * (`masterdata.procurement`) and ships the same block to the portal and the app.
  *
- * Amounts are decimal strings (never floats). `gated` is the switch: it is `false` until the
- * dairy has uploaded any procurement, and while it is `false` nothing about eligibility should be
- * shown — every member is eligible by default. `amount` is `null` for a gated member with no milk
- * on record, and `period` is then absent.
+ * `gated` is the switch: it is `false` until the dairy has uploaded any procurement, and while it
+ * is `false` nothing about eligibility should be shown — every member is eligible by default.
+ *
+ * The app is sent the **verdict only** (`eligible` + `gated`). A member's milk — the bar, what she
+ * poured, her latest period — is the dairy's private record and is never sent to a Mait's handset;
+ * the server omits those fields entirely for a field login, so they are optional here and present
+ * only in the portal's (admin) responses. Amounts, where present, are decimal strings (never
+ * floats). `amount` is `null` for a gated member with no milk on record, and `period` is absent.
  */
 export interface MemberProcurement {
   /** Does she clear the bar? Always `true` when the gate is off. */
   eligible: boolean;
   /** Is the gate live (any procurement uploaded)? Show the figures only when this is `true`. */
   gated: boolean;
-  /** The bar she must clear — the cheapest active member AI rate, as a decimal string. */
-  threshold: string;
-  /** What she poured in her latest period, as a decimal string, or `null` if none on record. */
-  amount: string | null;
-  /** Her latest procurement period — absent when she has no milk on record. */
+  /** Office only (absent on a Mait's handset): the bar she must clear, as a decimal string. */
+  threshold?: string;
+  /** Office only (absent on a Mait's handset): what she poured, or `null` if none on record. */
+  amount?: string | null;
+  /** Office only (absent on a Mait's handset): her latest procurement period. */
   period?: {
     from_date: string;
     to_date: string;
@@ -896,6 +904,8 @@ export interface Member {
    * genuine `false`.
    */
   procurement_eligible?: boolean;
+  /** The same verdict against the sex-sorted member rate (₹500). Absent on older servers. */
+  procurement_eligible_sexed?: boolean;
   /**
    * Her milk procurement and the eligibility it decides, in the same shape the portal's AI-events
    * row and Super OTP panel read — so the picker can draw the identical "poured vs bar" line.
@@ -912,6 +922,50 @@ export interface Member {
   mobile_source?: 'sap' | 'office' | string;
   mobile_updated_at?: string | null;
   mobile_updated_by_name?: string;
+}
+
+/**
+ * An AI (artificial insemination) service request — a notification raised by the CRM desk
+ * for the Mait who covers a member's MPP (SRS §6.3, phase 2). The Mait sees only their own.
+ *
+ * `note` carries the desk's remark, in Hindi and English, plus the recommended semen type —
+ * exactly the message the field user reads before visiting the MPP.
+ */
+export type ServiceRequestStatus =
+  'pending' | 'acknowledged' | 'in_progress' | 'completed' | 'cancelled' | 'expired';
+
+export interface ServiceRequest {
+  id: number;
+  member_code: string;
+  member_name: string;
+  member_mobile: string;
+  mpp_code: string;
+  mpp_name: string;
+  /** The Mait this request is mapped to (null only in a back-office listing). */
+  mait: number | null;
+  mait_name: string | null;
+  mait_code: string | null;
+  mait_mobile: string | null;
+  reason: string;
+  reason_display: string;
+  priority: 'low' | 'normal' | 'high' | 'urgent' | string;
+  status: ServiceRequestStatus | string;
+  status_display: string;
+  /** The desk's remark (Hindi + English) and the recommended semen type. */
+  note: string;
+  caller_name: string;
+  caller_mobile: string;
+  source: string;
+  external_ref: string;
+  created_by_name: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Answer from registering this handset for push (POST /push/register/). */
+export interface PushRegisterResult {
+  ok: boolean;
+  detail?: string;
 }
 
 /** One change the office made to a member's number (GET /members/{code}/mobile-history/). */
@@ -1119,6 +1173,14 @@ export interface BreedConfig {
   rate: string | null;
   non_member_rate: string | null;
   display_order: number;
+  /**
+   * Whether this breed is sex-sorted (sexed) semen rather than conventional.
+   *
+   * Sexed is a kind of semen that can apply to any breed, so it is a flag on the breed rather
+   * than a breed of its own — the picker tags these so a Mait sees at a glance which straws
+   * are sexed. Absent on older payloads, so treat a missing value as conventional.
+   */
+  is_sex_sorted?: boolean;
 }
 
 export interface Animal {
@@ -2372,4 +2434,131 @@ export interface MppCoverage {
   rows_shown: number;
   scope: string;
   results: MppCoverageRow[];
+}
+
+// ---- the admin app's SUGAM / SAP / CRM / verification sections -------------------------
+export interface SapMemberMaster {
+  available?: boolean;
+  file_name?: string;
+  uploaded_at?: string;
+  rows?: number;
+  [key: string]: unknown;
+}
+
+export interface SapMapping {
+  id: number;
+  indent_product_name: string;
+  indent_product_code: string;
+  category: 'CATTLE_FEED' | 'GHEE' | 'AI' | string;
+  sap_material_code: string;
+  sap_material_desc: string;
+  notes: string;
+  is_active: boolean;
+}
+
+export interface SapCategory {
+  id: number;
+  category: string;
+  category_display?: string;
+  order_type: string;
+  vkorg: string;
+  vtweg: string;
+  spart: string;
+  sheet_name: string;
+  filename: string;
+  material_columns: string;
+  columns?: string[];
+}
+
+export interface AdminServiceRequest {
+  id: number;
+  member_name: string;
+  member_code: string;
+  member_mobile?: string;
+  mpp_name: string;
+  mpp_code: string;
+  mait_name?: string | null;
+  mait_code?: string | null;
+  mait_mobile?: string | null;
+  priority: string;
+  status: string;
+  status_display?: string;
+  reason?: string;
+  reason_display?: string;
+  message?: string;
+  caller_name?: string;
+  caller_mobile?: string;
+  created_by_name?: string;
+  source?: string;
+  external_ref?: string;
+  created_at: string;
+  acknowledged_at?: string | null;
+  completed_at?: string | null;
+}
+
+export interface VerificationSummary {
+  total: number;
+  by_risk: Record<'low' | 'medium' | 'high' | 'critical', number>;
+  by_status: Record<'pending' | 'processed' | 'error', number>;
+  flagged: number;
+  pending_review: number;
+  duplicate_events: number;
+  exact_duplicate_events: number;
+  gallery_photos: number;
+  exposure: Record<string, string | number>;
+}
+
+export interface VerificationRow {
+  event_id: number;
+  risk_level: string;
+  risk_score?: number | null;
+  thumbnail_url?: string;
+  performed_at?: string | null;
+  created_at?: string;
+  mait_name?: string;
+  mpp_name?: string;
+  mpp_code?: string;
+  owner_name?: string;
+  duplicate_count?: number;
+  reasons?: string[];
+  reviewed?: boolean;
+  review_decision?: string;
+}
+
+export interface VerificationDetail {
+  event_id: number;
+  status: string;
+  risk_level: string;
+  risk_score: number | null;
+  reasons: string[];
+  checks: Record<string, unknown>;
+  computed_at: string | null;
+  review: { decision: string; note: string; reviewed_by?: string; reviewed_at?: string | null };
+  event: {
+    straw_unique_no: string;
+    performed_at: string | null;
+    created_at: string;
+    photo_source: string;
+    gps_source: string;
+    gps_lat: string | null;
+    gps_lng: string | null;
+    mait_name: string;
+    mpp_code: string;
+    mpp_name: string;
+    owner_name: string;
+    owner_type: string;
+    proof_photo_url: string;
+    proof_thumbnail_url: string;
+    animal_photo_url: string;
+  };
+  duplicates: {
+    matched_event_id: number;
+    kind: string;
+    distance: number | null;
+    mait_name: string;
+    performed_at: string | null;
+    thumbnail_url: string;
+    photo_url: string;
+  }[];
+  reviews: { decision: string; note: string; actor: string; created_at: string }[];
 }

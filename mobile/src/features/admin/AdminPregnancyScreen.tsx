@@ -39,6 +39,7 @@ import { SkeletonOverview, SkeletonRows } from '@/components/skeleton';
 import { parseIsoDate } from '@/components/dateRange';
 import { initials } from '@/components/frame';
 import { useAdminMaitPregnancyChecksQuery, useAdminPregnancyOversightQuery } from '@api/endpoints';
+import { useBreedName } from '@api/useBreedName';
 import { downloadAndShare, XLSX_MIME } from '@api/files';
 import type { PregnancyCheck, PregnancyRow, PregnancyWindow } from '@api/types';
 import type { RootState } from '@/store';
@@ -162,12 +163,16 @@ function dueBadge(t: TFunction, check: PregnancyCheck): { label: string; tone: T
   return { label: t('admin.pregnancy.inDays', { count: until }), tone: 'blue' };
 }
 
-/** "Buffalo · MURRAH". The breed is left as the straw prints it. */
-function animalOf(t: TFunction, check: PregnancyCheck): string {
+/** "Buffalo · Murrah". The breed is shown by its name, not the code the straw carries. */
+function animalOf(
+  t: TFunction,
+  check: PregnancyCheck,
+  breedName: (code?: string | null) => string,
+): string {
   const species = check.animal_type
     ? t(check.animal_type === 'BUFF' ? 'admin.pregnancy.buffalo' : 'admin.pregnancy.cow')
     : '—';
-  return species + (check.breed ? ` · ${check.breed}` : '');
+  return species + (check.breed ? ` · ${breedName(check.breed)}` : '');
 }
 
 function Tile({
@@ -402,6 +407,7 @@ function CheckCard({
   onEvent: (id: number) => void;
 }): React.JSX.Element {
   const { t } = useTranslation();
+  const breedName = useBreedName();
   const tone = checkTone(check);
   const look = TONE[tone];
   const badge = dueBadge(t, check);
@@ -469,7 +475,7 @@ function CheckCard({
         )}
         <Fact label={t('admin.pregnancy.due')} value={day(t, check.due_on)} />
         <Fact label={t('admin.pregnancy.served')} value={day(t, check.served_on)} />
-        <Fact label={t('admin.pregnancy.animal')} value={animalOf(t, check)} />
+        <Fact label={t('admin.pregnancy.animal')} value={animalOf(t, check, breedName)} />
         {!!check.calving_due_on && (
           <Fact label={t('admin.pregnancy.calving')} value={day(t, check.calving_due_on)} />
         )}

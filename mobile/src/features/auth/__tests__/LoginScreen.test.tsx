@@ -10,6 +10,17 @@ import React from 'react';
 import { fireEvent, screen, waitFor } from '@testing-library/react-native';
 
 import LoginScreen from '../LoginScreen';
+
+// The "is this number registered?" check runs as the tenth digit lands. Answered here as
+// registered so it does not consume the fetch responses each test queues for send/verify.
+const mockRegistered = { value: true };
+jest.mock('@api/endpoints', () => {
+  const actual = jest.requireActual('@api/endpoints');
+  // One trigger for every render, as the real hook gives — a new one each render would
+  // re-run the check forever.
+  const trigger = () => ({ unwrap: () => Promise.resolve({ registered: mockRegistered.value }) });
+  return { ...actual, useCheckMobileMutation: () => [trigger, {}] };
+});
 import i18n from '@/i18n';
 import { jsonResponse, problemResponse, renderWithStore } from '@/test-utils';
 import { colors } from '@theme/tokens';
@@ -38,6 +49,16 @@ describe('LoginScreen', () => {
 
     expect(screen.getByTestId('login-send-otp')).toBeDisabled();
     expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it('says at once when the number is not registered, and will not send', async () => {
+    mockRegistered.value = false;
+    renderWithStore(<LoginScreen />);
+    fireEvent.changeText(screen.getByTestId('login-mobile'), MOBILE);
+
+    await waitFor(() => expect(screen.getByTestId('login-not-registered')).toBeTruthy());
+    expect(screen.getByTestId('login-send-otp')).toBeDisabled();
+    mockRegistered.value = true;
   });
 
   it('strips non-digits so a pasted number still works', () => {

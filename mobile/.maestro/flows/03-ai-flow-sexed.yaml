@@ -1,0 +1,66 @@
+# The capture flow up to the member's confirmation, sex-sorted, in DEMO VILLAGE — and back.
+# Stops before sending the member's code, so no SMS goes out.
+appId: host.exp.exponent
+name: 03 AI flow (sex-sorted) and back gestures
+---
+- runFlow: _open.yaml
+- tapOn:
+    id: 'tab-home'
+- tapOn:
+    id: 'home-start-ai'
+- waitForAnimationToEnd
+- takeScreenshot: 03-step1-owner
+- tapOn:
+    id: 'owner-member'
+- tapOn:
+    id: 'owner-type-continue'
+- waitForAnimationToEnd
+- takeScreenshot: 03-step2-semen-type
+- tapOn:
+    id: 'semen-sexed'
+- tapOn:
+    id: 'semen-type-continue'
+- waitForAnimationToEnd
+- takeScreenshot: 03-step3-village-or-members
+- runFlow:
+    when:
+      visible: 'DEMO VILLAGE'
+    commands:
+      - tapOn: 'DEMO VILLAGE'
+      - tapOn:
+          id: 'mpp-continue'
+          optional: true
+- waitForAnimationToEnd
+- takeScreenshot: 03-step4-members-sexed-eligibility
+- scroll
+- takeScreenshot: 03-step4-members-scrolled
+# Android back gesture from the member list must land on the village step and stay there.
+- back
+- waitForAnimationToEnd
+- takeScreenshot: 03-back-to-village
+- back
+- waitForAnimationToEnd
+- takeScreenshot: 03-back-to-semen-type
+# Now conventional, to compare the eligibility pills.
+- tapOn:
+    id: 'semen-conventional'
+- tapOn:
+    id: 'semen-type-continue'
+- waitForAnimationToEnd
+- runFlow:
+    when:
+      visible: 'DEMO VILLAGE'
+    commands:
+      - tapOn: 'DEMO VILLAGE'
+      - tapOn:
+          id: 'mpp-continue'
+          optional: true
+- waitForAnimationToEnd
+- takeScreenshot: 03-step4-members-conventional-eligibility
+- tapOn: 'SITA DEVI (TEST)'
+- tapOn:
+    id: 'farmer-continue'
+- waitForAnimationToEnd
+- takeScreenshot: 03-confirm-farmer
+- tapOn:
+    id: 'tab-home'

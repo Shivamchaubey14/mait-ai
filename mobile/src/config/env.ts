@@ -209,6 +209,9 @@ export const IT_SUPPORT_PHONE =
  */
 export const AI_FLOW_STEPS = [
   'ownerType',
+  // Conventional or sex-sorted semen — asked second, because it changes which members are
+  // eligible (₹100 vs ₹500 against her milk) and which straws the breed step offers.
+  'semenType',
   'selectMpp',
   'selectFarmer',
   'selectAnimal',

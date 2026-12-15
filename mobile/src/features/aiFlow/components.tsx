@@ -48,6 +48,7 @@ import { useKeyboardOverlap } from '@/components/keyboard';
 import PullToRefresh from '@/components/pullToRefresh';
 import { useReducedMotion } from '@/components/reducedMotion';
 import { AI_FLOW_STEPS } from '@/config/env';
+import { hasDevanagari } from '@/i18n';
 import {
   colors,
   fonts,
@@ -1448,13 +1449,19 @@ export function SearchField({
   placeholder,
   ...inputProps
 }: { placeholder: string } & TextInputProps): React.JSX.Element {
+  const { i18n } = useTranslation();
+  // A TextInput does not go through AppText, so it never switched to Tiro Devanagari: the Hindi
+  // placeholder and Hindi typing came out in the Latin font. Switch it here — when the app is in
+  // Hindi, or the text in the box is Devanagari.
+  const hindi =
+    i18n.language?.startsWith('hi') || hasDevanagari(String(inputProps.value ?? placeholder));
   return (
     <View style={styles.search}>
       <View style={styles.searchChip}>
         <Ionicons name="search" size={16} color={colors.surface} />
       </View>
       <TextInput
-        style={styles.searchInput}
+        style={[styles.searchInput, hindi && styles.searchInputHindi]}
         placeholder={placeholder}
         placeholderTextColor={colors.textMuted}
         accessibilityLabel={placeholder}
@@ -1474,7 +1481,11 @@ export function SearchField({
  * what actually tell two Kavitas apart.
  */
 export function initials(name: string): string {
-  const words = name.trim().split(/\s+/).filter(Boolean);
+  // Only words that start with a letter: "SITA DEVI (TEST)" is "SD", not "S(".
+  const words = name
+    .trim()
+    .split(/\s+/)
+    .filter(word => /^\p{L}/u.test(word));
   if (words.length === 0) {
     return '?';
   }
@@ -1765,7 +1776,7 @@ const styles = StyleSheet.create({
   },
   segmentDone: { backgroundColor: colors.surface },
 
-  heroTitle: { ...typography.display, fontSize: 26, lineHeight: 34, color: colors.surface },
+  heroTitle: { ...typography.display, fontSize: 23, lineHeight: 31, color: colors.surface },
   heroSubtitle: {
     ...typography.body,
     color: colors.surface,
@@ -1985,6 +1996,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.info,
   },
   searchInput: { flex: 1, ...typography.body, color: colors.ink, paddingVertical: spacing[2] },
+  searchInputHindi: { fontFamily: fonts.hindi, fontSize: 16 },
 
   cardTitle: { ...typography.h3, color: colors.ink },
   cardSubtitle: { ...typography.caption, color: colors.textMuted, marginTop: 2 },

@@ -18,6 +18,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { Animated, Image, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import PhotoViewer from '@/components/PhotoViewer';
 import AppText from '@/components/AppText';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -101,6 +102,8 @@ export default function AddAnimalSheet({
   const [breed, setBreed] = useState<string | null>(null);
   const [earTag, setEarTag] = useState('');
   const [photoUri, setPhotoUri] = useState<string | null>(null);
+  /** The taken photo shown full screen. */
+  const [viewing, setViewing] = useState(false);
   // Her breed and her photo, both required; and nothing while a save is already on its way.
   const ready = !!breed && !!photoUri && !saving;
   const [camera, setCamera] = useState(false);
@@ -264,7 +267,14 @@ export default function AddAnimalSheet({
               testID="animal-photo"
             >
               {photoUri ? (
-                <Image source={{ uri: photoUri }} style={styles.thumb} resizeMode="cover" />
+                // Tap the picture itself to see it full size; the rest of the row retakes it.
+                <Pressable
+                  accessibilityRole="imagebutton"
+                  onPress={() => setViewing(true)}
+                  testID="animal-photo-view"
+                >
+                  <Image source={{ uri: photoUri }} style={styles.thumb} resizeMode="cover" />
+                </Pressable>
               ) : (
                 <View style={styles.photoChip}>
                   <Ionicons name="camera" size={20} color={colors.surface} />
@@ -287,6 +297,7 @@ export default function AddAnimalSheet({
                 accident. It is the last thing in the form, so it is reached by finishing the
                 form. */}
             {!!refusal && <FlowNotice tone="error" title={refusal} testID="animal-error" />}
+            <PhotoViewer uri={viewing ? photoUri : null} onClose={() => setViewing(false)} />
 
             {/* Said beside the button it holds back, so a greyed Save is never a mystery. */}
             {!photoUri && (

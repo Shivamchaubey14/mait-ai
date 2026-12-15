@@ -192,7 +192,9 @@ describe('SelectFarmerScreen', () => {
     expect(screen.queryByText(/Not eligible/i)).toBeNull();
   });
 
-  it('shows the poured-vs-bar figures for a gated member', async () => {
+  it('never shows the poured-vs-bar figures to a Mait, even for a gated member', async () => {
+    // The figures are the dairy's private milk record — the office sees them on the portal, a
+    // Mait in the yard does not. Only the eligibility verdict (the pill below) is for the Mait.
     mockMembers([
       {
         ...withMobile,
@@ -218,21 +220,10 @@ describe('SelectFarmerScreen', () => {
     renderScreen();
 
     await waitFor(() => screen.getByText('REETA DEVI'));
-    expect(screen.getByText(/₹50 poured · 12\.3 L · bar ₹100/)).toBeTruthy();
-  });
-
-  it('names the bar for a gated member with no milk on record', async () => {
-    mockMembers([
-      {
-        ...withMobile,
-        procurement_eligible: false,
-        procurement: { eligible: false, gated: true, threshold: '100', amount: null },
-      },
-    ]);
-    renderScreen();
-
-    await waitFor(() => screen.getByText('REETA DEVI'));
-    expect(screen.getByText(/no milk on record · bar ₹100/)).toBeTruthy();
+    // No rupee/litre figures anywhere on the row…
+    expect(screen.queryByText(/poured|bar ₹|12\.3 L|no milk on record/)).toBeNull();
+    // …but the gate the round turns on is still shown.
+    expect(screen.getByText(/Not eligible/i)).toBeTruthy();
   });
 
   it('shows no procurement figures while the gate is off', async () => {

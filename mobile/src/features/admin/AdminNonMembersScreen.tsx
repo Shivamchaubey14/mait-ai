@@ -41,6 +41,7 @@ import { SkeletonRecord, SkeletonRows } from '@/components/skeleton';
 import { initials } from '@/components/frame';
 import { downloadAndShare } from '@api/files';
 import { useAdminGetNonMemberQuery, useAdminListNonMembersQuery } from '@api/endpoints';
+import { useBreedName } from '@api/useBreedName';
 import type { AdminNonMember, AdminNonMemberDetail, NonMemberPayment } from '@api/types';
 import { mediaUrl } from '@/config/env';
 import { store } from '@/store';
@@ -461,6 +462,7 @@ function PaymentCard({
 
 function RecordBody({ record }: { record: AdminNonMemberDetail }): React.JSX.Element {
   const { t } = useTranslation();
+  const breedName = useBreedName();
   const [viewing, setViewing] = useState<{ shots: Shot[]; start: number } | null>(null);
   const none = t('admin.nonMembers.notRecorded');
 
@@ -667,7 +669,7 @@ function RecordBody({ record }: { record: AdminNonMemberDetail }): React.JSX.Ele
               </View>
               <AppText style={styles.sub}>
                 {[
-                  animal.breed || none,
+                  (animal.breed && breedName(animal.breed)) || none,
                   animal.ear_tag_no || t('admin.nonMembers.noTag'),
                   animal.last_ai_at
                     ? `${t('admin.nonMembers.lastServed')} ${dateOf(t, animal.last_ai_at)}`

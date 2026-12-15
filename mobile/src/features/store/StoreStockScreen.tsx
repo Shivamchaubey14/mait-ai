@@ -51,6 +51,7 @@ import {
 } from '@theme/tokens';
 
 import { itemLabel, StoreAction, StoreHero, storeStyles, Stepper } from './parts';
+import { inputFont } from '@/components/inputFont';
 
 /** The three kinds a store's shelf holds. Equipment is a catalogue product with its own kind. */
 type Kind = 'straw' | 'consumable' | 'asset';
@@ -369,7 +370,7 @@ function ReceiveSheet({
           placeholder={t('store.notePlaceholder')}
           placeholderTextColor={colors.textMuted}
           maxLength={255}
-          style={styles.noteInput}
+          style={[styles.noteInput, inputFont()]}
           testID="receive-note"
         />
       </View>

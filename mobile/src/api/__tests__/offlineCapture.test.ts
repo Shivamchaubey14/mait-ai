@@ -31,6 +31,7 @@ import {
   rememberEventId,
   retryFailed,
 } from '../queue';
+import { resetConnectivity, setOnline } from '../connectivity';
 import { drainQueue } from '../sync';
 import type { AIEvent, AIEventDraft, Animal, NonMember } from '../types';
 
@@ -90,6 +91,9 @@ beforeEach(async () => {
   await clearQueue();
   await AsyncStorage.clear();
   global.fetch = jest.fn() as jest.Mock;
+  // The connectivity signal is a module global; back to the optimistic default so one case's
+  // "we are offline" does not leak into the next.
+  resetConnectivity();
 });
 
 afterEach(() => jest.resetAllMocks());
@@ -153,6 +157,31 @@ describe('opening a capture with no signal', () => {
 
     expect(outcome.queued).toBe(true);
     expect(outcome.event).toBe(PROVISIONAL);
+  });
+
+  it('queues at once, without touching the network, when the handset knows it is offline', async () => {
+    // The sluggish-offline case: the write path used to attempt the network and wait out the cap
+    // even when reachability had already said there was no signal. A known-offline capture should
+    // be instant — straight to the queue, no fetch, no timeout to watch.
+    setOnline(false);
+
+    const outcome = await createEvent(DRAFT, PROVISIONAL, TOKEN);
+
+    expect(outcome.queued).toBe(true);
+    expect(outcome.event).toBe(PROVISIONAL);
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect((await readQueue()).map(job => job.kind)).toEqual(['createEvent']);
+  });
+
+  it('still tries the network when connectivity is unknown or merely slow', async () => {
+    // The optimistic default: nothing has said we are offline, so the attempt is made and a
+    // healthy-but-slow server answers inline rather than being queued behind its own lag.
+    (global.fetch as jest.Mock).mockImplementation(() => jsonOk({ id: 51 }, 201));
+
+    const outcome = await createEvent(DRAFT, PROVISIONAL, TOKEN);
+
+    expect(global.fetch).toHaveBeenCalled();
+    expect(outcome.sent).toBe(true);
   });
 });
 

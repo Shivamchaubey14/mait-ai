@@ -42,6 +42,7 @@ import { colors, green, radius, spacing, typography, yolk } from '@theme/tokens'
 
 import { coveragePill, itemIcon, Pill, ZonalAction, ZonalHero, zonalStyles } from './parts';
 import type { IndentGroup, TileTone } from './parts';
+import { inputFont } from '@/components/inputFont';
 
 /** The shortest reason worth storing. Below this it is a keystroke, not an explanation. */
 const MIN_REASON = 4;
@@ -475,7 +476,7 @@ export default function ApprovalScreen({
           onChangeText={setReason}
           placeholder={t('zonal.reasonPlaceholder')}
           placeholderTextColor={colors.textMuted}
-          style={styles.reasonInput}
+          style={[styles.reasonInput, inputFont()]}
           multiline
           maxLength={200}
           testID="zonal-reason-input"

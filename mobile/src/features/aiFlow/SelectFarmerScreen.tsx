@@ -28,10 +28,12 @@ import {
   OptionCard,
   SearchField,
 } from './components';
-import { procurementLine } from './procurement';
+import type { SemenType } from './SemenTypeScreen';
 
 interface Props {
   mpp: MPP;
+  /** Step 2's answer. Sex-sorted reads eligibility against the ₹500 bar instead of ₹100. */
+  semenType?: SemenType | null;
   onSelectMember: (member: Member) => void;
   onAddNonMember: () => void;
   onBack: () => void;
@@ -39,6 +41,7 @@ interface Props {
 
 export default function SelectFarmerScreen({
   mpp,
+  semenType,
   onSelectMember,
   onAddNonMember,
   onBack,
@@ -58,7 +61,7 @@ export default function SelectFarmerScreen({
 
   return (
     <FlowScreen
-      step={2}
+      step={3}
       title={t('aiFlow.whichMember')}
       subtitle={t('aiFlow.whichMemberSubtitle')}
       onBack={onBack}
@@ -103,14 +106,25 @@ export default function SelectFarmerScreen({
 
       {members.map(member => {
         const unreachable = !member.mobile_no;
+        // The eligibility gate is only meaningful once the dairy has uploaded procurement
+        // (`gated`). Until then every member is eligible by default and we say nothing.
+        const gated = member.procurement?.gated === true;
         // Only a genuine `false` flags her: `undefined` (older payload) or `true` (clears the
         // bar, or the gate is off) shows nothing, so the pill appears only on members finance
         // cannot yet recover the AI charge from. Informational — she stays selectable.
-        const ineligible = member.procurement_eligible === false;
-        // The figures behind the pill — "₹50 poured · 12.3 L · bar ₹100" — the same line the
-        // portal shows, so the Mait sees how much milk she is short rather than a bare verdict.
-        // Null until the gate is live, so a dairy with no procurement sees the row as before.
-        const procLine = procurementLine(t, member.procurement);
+        // On a sex-sorted capture the verdict is the ₹500 one; an older server without the field
+        // falls back to the conventional verdict rather than to nothing.
+        const sexed = semenType === 'sexed';
+        const verdict = sexed
+          ? (member.procurement_eligible_sexed ?? member.procurement_eligible)
+          : member.procurement_eligible;
+        const ineligible = verdict === false;
+        // A positive, reassuring pill when the gate is live and she clears it — so a Mait sees
+        // "she is eligible" at a glance, not only the absence of a warning.
+        const eligible = gated && verdict === true;
+        // Her procurement figures are the dairy's private milk record and are deliberately not
+        // shown to a Mait in the yard — only the eligibility verdict below, which is the one
+        // thing the round turns on. The figures stay on the portal for the office.
         const base = member.mobile_no
           ? `${member.member_code} · ${groupedMobile(member.mobile_no)}`
           : member.member_code;
@@ -126,14 +140,21 @@ export default function SelectFarmerScreen({
             // have room to be read here rather than skimmed.
             size="roomy"
             title={member.member_name}
-            // The procurement figures ride under the code on a second line (the roomy row has
-            // the height for it); without them the subtitle is just the code and number.
-            subtitle={procLine ? `${base}\n${procLine}` : base}
+            // Just her code and number: the procurement figures that used to ride a second line
+            // here are the office's to see, not the Mait's.
+            subtitle={base}
             blockedReason={unreachable ? t('aiFlow.memberNoMobile') : undefined}
             // The unreachable "Blocked" tag wins the one pill slot — she cannot be picked at all,
-            // so that is the more urgent thing to say. Otherwise a muted "Not eligible" tag.
+            // so that is the more urgent thing to say. Then a muted "Not eligible" tag, or a
+            // green "Eligible" tag when the gate is live and she clears it.
             pill={
-              unreachable ? t('aiFlow.blocked') : ineligible ? t('aiFlow.notEligible') : undefined
+              unreachable
+                ? t('aiFlow.blocked')
+                : ineligible
+                  ? t(sexed ? 'aiFlow.notEligibleSexed' : 'aiFlow.notEligible')
+                  : eligible
+                    ? t(sexed ? 'aiFlow.eligibleSexed' : 'aiFlow.eligible')
+                    : undefined
             }
             pillTone={!unreachable && ineligible ? 'muted' : 'primary'}
             check

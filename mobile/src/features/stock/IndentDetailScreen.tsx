@@ -58,6 +58,7 @@ import {
   TONE_PAINT,
 } from '@/features/stock/IndentsScreen';
 import { colors, green, ink, radius, spacing, typography, yolk } from '@theme/tokens';
+import { inputFont } from '@/components/inputFont';
 
 type StepState = 'done' | 'current' | 'waiting' | 'refused';
 
@@ -651,7 +652,7 @@ export default function IndentDetailScreen({
               maxLength={4}
               placeholder="····"
               placeholderTextColor={colors.textDisabled}
-              style={styles.codeInput}
+              style={[styles.codeInput, inputFont()]}
               accessibilityLabel={t('indents.codeLabel')}
               testID="indent-code-input"
             />
@@ -722,7 +723,7 @@ const styles = StyleSheet.create({
   backPressed: { backgroundColor: 'rgba(255,255,255,0.28)' },
   eyebrow: { ...typography.label, color: colors.surface, opacity: 0.72 },
   heroTitleRow: { flexDirection: 'row', alignItems: 'center', gap: spacing[3] },
-  heroTitle: { ...typography.display, fontSize: 26, lineHeight: 34, color: colors.surface },
+  heroTitle: { ...typography.display, fontSize: 23, lineHeight: 31, color: colors.surface },
   heroSubtitle: {
     ...typography.body,
     color: colors.surface,

@@ -71,14 +71,30 @@ i18n.on('languageChanged', lng => {
   AsyncStorage.setItem(LANGUAGE_KEY, lng).catch(() => undefined);
 });
 
+/**
+ * Default language for a handset that has never chosen one. The user base is Hindi-speaking
+ * and semi-literate (SRS §7), so a first launch opens in Hindi; a Mait who switches to
+ * English keeps English (the choice is saved and restored below).
+ */
+const DEFAULT_LANGUAGE: LanguageCode = 'hi';
+
 /** Put back the saved language. Called once at launch, before the first screen is drawn. */
 export async function restoreLanguage(): Promise<void> {
   try {
     const saved = await AsyncStorage.getItem(LANGUAGE_KEY);
-    if (saved && SUPPORTED_LANGUAGES.some(lang => lang.code === saved) && saved !== i18n.language) {
-      await i18n.changeLanguage(saved);
+    if (saved && SUPPORTED_LANGUAGES.some(lang => lang.code === saved)) {
+      // A real, supported choice the Mait made before — honour it.
+      if (saved !== i18n.language) await i18n.changeLanguage(saved);
+      return;
     }
+    if (saved) {
+      // Present but not a language we support (e.g. a stale 'fr'): leave the current
+      // language untouched rather than guessing.
+      return;
+    }
+    // Nothing saved — a first launch. Open in the default (Hindi) for the field user base.
+    if (i18n.language !== DEFAULT_LANGUAGE) await i18n.changeLanguage(DEFAULT_LANGUAGE);
   } catch {
-    // Unreadable storage leaves English, which is where a first launch starts anyway.
+    // Unreadable storage leaves the init language (English), a safe, readable fallback.
   }
 }

@@ -564,7 +564,7 @@ const styles = StyleSheet.create({
     gap: spacing[2],
     marginBottom: spacing[4],
   },
-  heroTitle: { ...typography.display, fontSize: 26, lineHeight: 34, color: colors.surface },
+  heroTitle: { ...typography.display, fontSize: 23, lineHeight: 31, color: colors.surface },
   heroSubtitle: { ...typography.body, color: colors.surface, opacity: 0.72, marginTop: spacing[2] },
   // Yolk on Ink, which is the one place the accent is legible as text (DESIGN_SYSTEM).
   heroAccent: { color: colors.secondary, opacity: 1 },

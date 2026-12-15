@@ -55,6 +55,7 @@ import {
   StoreHero,
   storeStyles,
 } from './parts';
+import { inputFont } from '@/components/inputFont';
 
 /** The colour a row wears: what the shelf can do about it. */
 const READINESS_TONE: Record<StoreIndent['readiness'], TileTone> = {
@@ -438,7 +439,7 @@ export default function ToIssueScreen({
               onChangeText={setTerm}
               placeholder={t('store.findPlaceholder')}
               placeholderTextColor={colors.textMuted}
-              style={styles.searchInput}
+              style={[styles.searchInput, inputFont()]}
               autoCapitalize="characters"
               returnKeyType="search"
               testID="store-find-input"

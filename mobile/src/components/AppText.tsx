@@ -45,11 +45,22 @@ const MAX_HINDI_FONT_SCALE = 1.25;
 /** The smallest a Hindi line held to a count may shrink to before it is allowed to cut off. */
 const MIN_HINDI_FIT_SCALE = 0.7;
 
+/** The Latin counterparts: how far a held line may shrink, and how far the phone may grow it. */
+const MIN_FIT_SCALE = 0.75;
+const MAX_FONT_SCALE = 1.2;
+
 export default function AppText({ style, children, ...rest }: TextProps): React.JSX.Element {
   const { fontScale } = useWindowDimensions();
   if (!hasDevanagari(ownText(children))) {
+    // A line held to a count shrinks to fit rather than ending in "…" — in English too, not
+    // only Hindi. And the phone's own font-size setting may grow the text, but only so far:
+    // past that, labels in fixed boxes are cut off however carefully they were sized.
+    const fit =
+      rest.numberOfLines != null && rest.adjustsFontSizeToFit === undefined
+        ? { adjustsFontSizeToFit: true, minimumFontScale: MIN_FIT_SCALE }
+        : null;
     return (
-      <Text {...rest} style={style}>
+      <Text maxFontSizeMultiplier={MAX_FONT_SCALE} {...fit} {...rest} style={style}>
         {children}
       </Text>
     );

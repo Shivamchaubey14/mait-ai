@@ -31,7 +31,7 @@ describe('AppText', () => {
   beforeEach(() => setFontScale(1));
   afterEach(() => jest.restoreAllMocks());
 
-  it('draws Hindi in Tiro, a point larger, with room for the matras', () => {
+  it('draws Hindi in Tiro at the Latin size, with room for the matras', () => {
     render(
       <AppText
         testID="t"
@@ -43,8 +43,8 @@ describe('AppText', () => {
     expect(styleOf('t')).toMatchObject({
       fontFamily: fonts.hindi,
       fontWeight: 'normal',
-      fontSize: 16,
-      lineHeight: 24,
+      fontSize: 15,
+      lineHeight: 22,
       letterSpacing: 0,
     });
   });
@@ -55,7 +55,7 @@ describe('AppText', () => {
         आपका मोबाइल नंबर क्या है?
       </AppText>,
     );
-    expect(styleOf('t')).toMatchObject({ fontSize: 27, lineHeight: 50 });
+    expect(styleOf('t')).toMatchObject({ fontSize: 26, lineHeight: 50 });
   });
 
   it('leaves English and numbers in the designed face', () => {
@@ -77,7 +77,7 @@ describe('AppText', () => {
     const text = screen.getByTestId('t');
     expect(text.props.allowFontScaling).toBe(false);
     expect(text.props.textBreakStrategy).toBe('simple');
-    expect(styleOf('t')).toMatchObject({ fontSize: 20, lineHeight: 30 });
+    expect(styleOf('t')).toMatchObject({ fontSize: 18.75, lineHeight: 27.5 });
   });
 
   it('leaves English to the OS', () => {
@@ -105,12 +105,18 @@ describe('AppText', () => {
     expect(text.props.minimumFontScale).toBe(0.7);
   });
 
-  it('leaves an English line held to a count as the caller set it', () => {
+  it('shrinks an English line held to a count too, rather than ending it in "…"', () => {
     render(
       <AppText testID="t" numberOfLines={1}>
         Straws with you
       </AppText>,
     );
-    expect(screen.getByTestId('t').props.adjustsFontSizeToFit).toBeUndefined();
+    expect(screen.getByTestId('t').props.adjustsFontSizeToFit).toBe(true);
+    expect(screen.getByTestId('t').props.minimumFontScale).toBe(0.75);
+  });
+
+  it('lets the phone grow English text, but only so far', () => {
+    render(<AppText testID="t">Straws with you</AppText>);
+    expect(screen.getByTestId('t').props.maxFontSizeMultiplier).toBe(1.2);
   });
 });

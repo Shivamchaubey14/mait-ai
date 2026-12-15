@@ -19,6 +19,7 @@ import {
 import AppText from '@/components/AppText';
 
 import { colors, MIN_TOUCH_TARGET, radius, shadows, spacing, typography } from '@theme/tokens';
+import { inputFont } from '@/components/inputFont';
 
 // --------------------------------------------------------------------------------------
 // Button
@@ -125,7 +126,7 @@ export function TextField({
           when a hesitant user needs it. */}
       <AppText style={styles.fieldLabel}>{label}</AppText>
       <TextInput
-        style={[styles.fieldInput, !!error && styles.fieldInputError]}
+        style={[styles.fieldInput, !!error && styles.fieldInputError, inputFont()]}
         placeholderTextColor={colors.textMuted}
         accessibilityLabel={label}
         {...inputProps}

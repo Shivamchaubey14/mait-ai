@@ -157,14 +157,19 @@ describe('back inside the capture flow', () => {
     await screen.findByText('Is she a member?');
 
     fireEvent.press(screen.getByTestId('owner-type-continue'));
+    await screen.findByText('Which semen will you use?');
+    fireEvent.press(screen.getByTestId('semen-type-continue'));
     await screen.findByText('Which collection point?');
 
     expect(pressBack()).toBe(true);
 
-    // Back to the fork, still in the flow. A gesture that dropped the whole capture here
-    // would cost a Mait every answer they had given.
-    await screen.findByText('Is she a member?');
+    // Back one step — to the semen choice — still in the flow. A gesture that dropped the
+    // whole capture here would cost a Mait every answer they had given.
+    await screen.findByText('Which semen will you use?');
     expect(screen.queryByText('Which collection point?')).toBeNull();
+
+    expect(pressBack()).toBe(true);
+    await screen.findByText('Is she a member?');
   });
 
   it('leaves the capture for the tab that was tapped, even when it is the one already lit', async () => {

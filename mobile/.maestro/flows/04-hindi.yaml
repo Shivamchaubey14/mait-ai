@@ -1,0 +1,48 @@
+# The same screens in Hindi — where text overflow shows up first.
+appId: host.exp.exponent
+name: 04 Hindi
+---
+- runFlow: _open.yaml
+- tapOn:
+    id: 'tab-settings'
+- scrollUntilVisible:
+    element:
+      id: 'language-hi'
+- tapOn:
+    id: 'language-hi'
+- waitForAnimationToEnd
+- takeScreenshot: 04-hi-profile
+- tapOn:
+    id: 'tab-home'
+- takeScreenshot: 04-hi-home
+- tapOn:
+    id: 'tab-stock'
+- takeScreenshot: 04-hi-inventory
+- tapOn:
+    id: 'tab-requestStock'
+- takeScreenshot: 04-hi-request-stock
+- tapOn:
+    id: 'tab-history'
+- takeScreenshot: 04-hi-ai-events
+- tapOn:
+    id: 'tab-home'
+- tapOn:
+    id: 'home-start-ai'
+- takeScreenshot: 04-hi-step1
+- tapOn:
+    id: 'owner-type-continue'
+- takeScreenshot: 04-hi-step2-semen-type
+- tapOn:
+    id: 'semen-type-continue'
+- waitForAnimationToEnd
+- takeScreenshot: 04-hi-step3
+- tapOn:
+    id: 'tab-home'
+# Back to English for the flows that read English text.
+- tapOn:
+    id: 'tab-settings'
+- scrollUntilVisible:
+    element:
+      id: 'language-en'
+- tapOn:
+    id: 'language-en'

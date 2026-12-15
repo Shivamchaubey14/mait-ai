@@ -14,7 +14,8 @@
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Image, StyleSheet, View } from 'react-native';
+import { Image, Pressable, StyleSheet, View } from 'react-native';
+import PhotoViewer from '@/components/PhotoViewer';
 import { useTranslation } from 'react-i18next';
 
 import { registerAnimal } from '@api/capture';
@@ -117,6 +118,8 @@ export default function SelectAnimalScreen({
   // card and the empty line that explains it, and an animal list still loading looks exactly
   // like an empty one, so a farmer with four cows was landing on a registration form.
   const [adding, setAdding] = useState(false);
+  /** An animal's photo opened full screen from the list. */
+  const [viewing, setViewing] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
 
   // Opens on the species the farmer actually keeps, so a buffalo household does not land on
@@ -313,7 +316,7 @@ export default function SelectAnimalScreen({
   return (
     <View style={styles.root}>
       <FlowScreen
-        step={3}
+        step={4}
         title={t('aiFlow.whichAnimal')}
         subtitle={
           animals.length === 0
@@ -366,12 +369,19 @@ export default function SelectAnimalScreen({
               swatchLabel={animal.photo_url ? undefined : tokens[animal.id]}
               iconNode={
                 animal.photo_url ? (
-                  <Image
-                    source={{ uri: mediaUrl(animal.photo_url) }}
-                    style={styles.portrait}
-                    resizeMode="cover"
-                    accessibilityIgnoresInvertColors
-                  />
+                  // Tap the photo to see her full size before choosing her.
+                  <Pressable
+                    accessibilityRole="imagebutton"
+                    onPress={() => setViewing(mediaUrl(animal.photo_url ?? '') ?? null)}
+                    testID={`animal-photo-${animal.id}`}
+                  >
+                    <Image
+                      source={{ uri: mediaUrl(animal.photo_url) }}
+                      style={styles.portrait}
+                      resizeMode="cover"
+                      accessibilityIgnoresInvertColors
+                    />
+                  </Pressable>
                 ) : undefined
               }
               title={title(animal)}
@@ -409,6 +419,7 @@ export default function SelectAnimalScreen({
         onSave={handleSave}
         onClose={() => setAdding(false)}
       />
+      <PhotoViewer uri={viewing} onClose={() => setViewing(null)} />
     </View>
   );
 }

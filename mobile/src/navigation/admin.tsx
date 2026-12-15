@@ -48,7 +48,14 @@ import AdminUploadsScreen from '@/features/admin/AdminUploadsScreen';
 import AdminUsersScreen from '@/features/admin/AdminUsersScreen';
 import AdminZonesScreen from '@/features/admin/AdminZonesScreen';
 import AdminRail from '@/features/admin/AdminRail';
-import { ADMIN_HOME, sectionFor, sectionName } from '@/features/admin/sections';
+import AdminSugamCompileScreen from '@/features/admin/AdminSugamCompileScreen';
+import AdminSapSaleScreen from '@/features/admin/AdminSapSaleScreen';
+import AdminSapMappingsScreen from '@/features/admin/AdminSapMappingsScreen';
+import AdminServiceRequestsScreen from '@/features/admin/AdminServiceRequestsScreen';
+import AdminVerificationScreen from '@/features/admin/AdminVerificationScreen';
+import AdminSugamDownloadScreen from '@/features/admin/AdminSugamDownloadScreen';
+import AdminBackupScreen from '@/features/admin/AdminBackupScreen';
+import { homeFor, sectionFor, sectionName, visibleSections } from '@/features/admin/sections';
 import { loggedOut } from '@/features/auth/authSlice';
 import { useAppDispatch, useAppSelector } from '@/store';
 import { colors, radius, spacing, typography } from '@theme/tokens';
@@ -68,19 +75,28 @@ export default function AdminNavigator(): React.JSX.Element {
   const refreshToken = useAppSelector(state => state.auth.refreshToken);
   const [logout] = useLogoutMutation();
 
-  const [section, setSection] = useState<string>(ADMIN_HOME);
+  // The account's own home: the dashboard if it was granted, else its first section.
+  const home = homeFor(user?.sections, user?.role);
+  const [section, setSection] = useState<string>(home);
+  // A section taken away while the app is open (the profile refreshes) closes under the user.
+  const allowed = visibleSections(user?.sections, user?.role).some(entry => entry.key === section);
+  useEffect(() => {
+    if (!allowed) {
+      setSection(home);
+    }
+  }, [allowed, home]);
 
   const current = sectionFor(section);
 
   // Back returns to the home section, then leaves the app. A screen with an open record adds
   // its own handler, which runs before this one and wins.
   const goBack = useCallback((): boolean => {
-    if (section !== ADMIN_HOME) {
-      setSection(ADMIN_HOME);
+    if (section !== home) {
+      setSection(home);
       return true;
     }
     return false;
-  }, [section]);
+  }, [section, home]);
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', goBack);
@@ -148,6 +164,20 @@ export default function AdminNavigator(): React.JSX.Element {
     screen = <AdminAssignmentScreen />;
   } else if (section === 'reports') {
     screen = <AdminReportsScreen />;
+  } else if (section === 'sugam-compile') {
+    screen = <AdminSugamCompileScreen />;
+  } else if (section === 'sap-sale') {
+    screen = <AdminSapSaleScreen />;
+  } else if (section === 'sap-mappings') {
+    screen = <AdminSapMappingsScreen />;
+  } else if (section === 'ai-service-requests') {
+    screen = <AdminServiceRequestsScreen />;
+  } else if (section === 'verification') {
+    screen = <AdminVerificationScreen />;
+  } else if (section === 'sugam') {
+    screen = <AdminSugamDownloadScreen />;
+  } else if (section === 'backup') {
+    screen = <AdminBackupScreen />;
   } else {
     screen = (
       <View style={styles.soonBody} testID="admin-section-soon">

@@ -52,6 +52,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
 import { useGetZonalEventQuery } from '@api/endpoints';
+import { useBreedName } from '@api/useBreedName';
 import type { ZonalEvent } from '@api/types';
 import { mediaUrl } from '@/config/env';
 import Problem, { useOnline } from '@/components/problem';
@@ -370,6 +371,7 @@ export function EventRecordCards({
   testIDPrefix?: string;
 }): React.JSX.Element {
   const { t } = useTranslation();
+  const breedName = useBreedName();
   const insets = useSafeAreaInsets();
   const [viewing, setViewing] = useState<string | null>(null);
 
@@ -437,7 +439,9 @@ export function EventRecordCards({
             {t('zonal.doses', { count: event.doses || 1 })}
           </AppText>
           {!!(event.semen_breed || event.breed) && (
-            <AppText style={styles.strawBreed}>{event.semen_breed || event.breed}</AppText>
+            <AppText style={styles.strawBreed}>
+              {breedName(event.semen_breed || event.breed)}
+            </AppText>
           )}
           <AppText style={styles.strawNumber}>
             {event.straw_unique_no || t('zonal.noStrawNumber')}
@@ -605,7 +609,7 @@ export function EventRecordCards({
           <AppText style={styles.plainCaption}>
             {[
               animal.animal_type_display,
-              animal.breed,
+              breedName(animal.breed),
               animal.ear_tag_no ? t('zonal.tagNo', { tag: animal.ear_tag_no }) : null,
               animal.registered_at
                 ? t('zonal.registeredOn', { date: stamp(animal.registered_at) })
@@ -704,7 +708,10 @@ export function EventRecordCards({
         )}
         <Fact label={t('zonal.collectionPoint')} value={`${event.mpp_name} · ${event.mpp_code}`} />
         <Fact label={t('zonal.theMait')} value={`${event.mait_name} · ${event.mait_code}`} />
-        <Fact label={t('zonal.animal')} value={`${event.animal_type} · ${event.breed}`} />
+        <Fact
+          label={t('zonal.animal')}
+          value={`${event.animal_type} · ${breedName(event.breed)}`}
+        />
         <Fact label={t('zonal.earTag')} value={event.ear_tag_no} />
       </Card>
 
@@ -715,7 +722,7 @@ export function EventRecordCards({
         <View style={styles.used}>
           <View style={styles.usedBody}>
             <AppText style={styles.usedName}>
-              {event.semen_breed || t('zonal.unknownBreed')}
+              {breedName(event.semen_breed) || t('zonal.unknownBreed')}
             </AppText>
             <AppText style={styles.usedMeta}>{event.straw_unique_no}</AppText>
           </View>

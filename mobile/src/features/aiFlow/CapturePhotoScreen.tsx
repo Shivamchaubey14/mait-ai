@@ -357,7 +357,7 @@ export default function CapturePhotoScreen({
 
     return (
       <FlowScreen
-        step={5}
+        step={6}
         title={t('aiFlow.takePhoto')}
         subtitle={asking ? t('aiFlow.pinSearchingSubtitle') : t('aiFlow.pinNeededSubtitle')}
         onBack={onBack}
@@ -393,7 +393,7 @@ export default function CapturePhotoScreen({
   // -- permission gate -------------------------------------------------------------------
   if (!permission) {
     return (
-      <FlowScreen step={5} title={t('aiFlow.takePhoto')} onBack={onBack}>
+      <FlowScreen step={6} title={t('aiFlow.takePhoto')} onBack={onBack}>
         <ActivityIndicator color={colors.primary} />
       </FlowScreen>
     );
@@ -402,7 +402,7 @@ export default function CapturePhotoScreen({
   if (!permission.granted) {
     return (
       <FlowScreen
-        step={5}
+        step={6}
         title={t('aiFlow.takePhoto')}
         subtitle={t('aiFlow.cameraNeededSubtitle')}
         onBack={onBack}
@@ -425,7 +425,7 @@ export default function CapturePhotoScreen({
   if (shot) {
     return (
       <FlowScreen
-        step={5}
+        step={6}
         title={t('aiFlow.photoTaken')}
         subtitle={t('aiFlow.photoTakenSubtitle')}
         onBack={() => setShot(null)}
@@ -678,7 +678,7 @@ const styles = StyleSheet.create({
   },
   backPressed: { backgroundColor: 'rgba(255,255,255,0.28)' },
   stepLabel: { ...typography.label, color: colors.surface, opacity: 0.72 },
-  title: { ...typography.display, fontSize: 26, lineHeight: 34, color: colors.surface },
+  title: { ...typography.display, fontSize: 23, lineHeight: 31, color: colors.surface },
 
   // Dashed, because it is a space waiting to be filled rather than a picture already taken.
   frame: {

@@ -50,6 +50,7 @@ import {
   useMemberMobileHistoryQuery,
   useRevealMemberAadhaarMutation,
 } from '@api/endpoints';
+import { useBreedName } from '@api/useBreedName';
 import type { Member } from '@api/types';
 import { useAppSelector } from '@/store';
 import { colors, ink, MIN_TOUCH_TARGET, radius, spacing, typography, yolk } from '@theme/tokens';
@@ -619,6 +620,7 @@ function Fact({
 
 function Record({ code, onBack }: { code: string; onBack: () => void }): React.JSX.Element {
   const { t } = useTranslation();
+  const breedName = useBreedName();
   const detail = useGetMemberQuery(code);
   const record = detail.data;
   const none = t('admin.members.notRecorded');
@@ -849,7 +851,8 @@ function Record({ code, onBack }: { code: string; onBack: () => void }): React.J
                       </View>
                       <AppText style={styles.animalMeta}>
                         {[
-                          animal.breed || t('admin.members.notRecorded'),
+                          (animal.breed && breedName(animal.breed)) ||
+                            t('admin.members.notRecorded'),
                           animal.ear_tag_no || t('admin.members.noTag'),
                           animal.last_ai_at
                             ? `${t('admin.members.lastServed')} ${dateOf(t, animal.last_ai_at)}`

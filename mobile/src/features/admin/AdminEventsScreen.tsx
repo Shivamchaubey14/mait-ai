@@ -45,6 +45,7 @@ import {
   useListMppsQuery,
   useOfficeCompleteAiEventMutation,
 } from '@api/endpoints';
+import { useBreedName } from '@api/useBreedName';
 import { downloadAndShare, XLSX_MIME } from '@api/files';
 import type { AIEvent, AIEventStatus } from '@api/types';
 import { Banner, EmptyState } from '@/components';
@@ -184,9 +185,13 @@ function paymentOf(t: TFunction, event: AIEvent): { main: string | null; sub: st
   return { main, sub: null };
 }
 
-function animalOf(t: TFunction, event: AIEvent): string {
+function animalOf(
+  t: TFunction,
+  event: AIEvent,
+  breedName: (code?: string | null) => string,
+): string {
   const type = t(event.animal_type === 'BUFF' ? 'admin.events.buffalo' : 'admin.events.cow');
-  return `${type} · ${event.breed || '—'}`;
+  return `${type} · ${breedName(event.breed) || '—'}`;
 }
 
 function statusLabel(t: TFunction, event: AIEvent): string {
@@ -451,6 +456,7 @@ function EventCard({
   completing,
 }: RowProps & { event: AIEvent }): React.JSX.Element {
   const { t } = useTranslation();
+  const breedName = useBreedName();
   const kind = kindOf(event.status);
   const look = LOOK[kind];
   const pay = paymentOf(t, event);
@@ -516,7 +522,7 @@ function EventCard({
           icon="paw-outline"
           tint={yolk[800]}
           label={t('admin.events.colAnimal')}
-          value={animalOf(t, event)}
+          value={animalOf(t, event, breedName)}
         />
         <Fact
           icon="cash-outline"
@@ -607,6 +613,7 @@ function EventTable({
   completing,
 }: RowProps & { events: AIEvent[]; onPickAll: () => void }): React.JSX.Element {
   const { t } = useTranslation();
+  const breedName = useBreedName();
   const all = events.length > 0 && events.every(e => picked.has(e.id));
   const some = !all && events.some(e => picked.has(e.id));
 
@@ -685,7 +692,7 @@ function EventTable({
                 sub={event.mait_code}
               />
               <View style={[styles.td, { width: COL.animal }]}>
-                <AppText style={styles.tdText}>{animalOf(t, event)}</AppText>
+                <AppText style={styles.tdText}>{animalOf(t, event, breedName)}</AppText>
               </View>
               <View style={[styles.td, { width: COL.payment }]}>
                 {!!pay.main && <AppText style={styles.tdText}>{pay.main}</AppText>}
