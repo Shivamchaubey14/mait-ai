@@ -118,8 +118,9 @@ def complete_events(mait, mpp, count, *, mode=Payment.Mode.DEDUCTION, when=None,
         )
 
 
-def issue(mait, *, straws=0, sexed_straws=0, ln2=0, sheath=0, gloves=0, when=None,
-          sexed_breed="HFXS"):
+def issue(
+    mait, *, straws=0, sexed_straws=0, ln2=0, sheath=0, gloves=0, when=None, sexed_breed="HFXS"
+):
     """Put material on a Mait's ledger, the way an indent issue does.
 
     ``sexed_straws`` issues straws whose breed is sex-sorted (needs a matching sex-sorted
@@ -158,8 +159,9 @@ def issue(mait, *, straws=0, sexed_straws=0, ln2=0, sheath=0, gloves=0, when=Non
             movement(ProductType.CONSUMABLE, Consumable.objects.get(code=code).id, qty)
 
 
-def admin_add(mait, *, straws=0, sexed_straws=0, ln2=0, sheath=0, gloves=0, when=None,
-              sexed_breed="HFXS"):
+def admin_add(
+    mait, *, straws=0, sexed_straws=0, ln2=0, sheath=0, gloves=0, when=None, sexed_breed="HFXS"
+):
     """Credit material to a Mait by hand — a manual office adjustment, not an indent."""
     moment = when or in_month()
 
@@ -350,11 +352,11 @@ def test_admin_added_columns_carry_the_quantities_in_the_workbook(scheme, mait_f
         for row in payment.iter_rows(min_row=2, values_only=False)
         if row[2].value == "SHEET ADMIN"
     )
-    # Issued straws in column 8; the admin block now starts at column 13 (SEXED added two columns
-    # before it): SEMEN (ADMIN) at 13, GLOVES (ADMIN) at 17.
-    assert data[7].value == 10  # SEMEN (issued)
-    assert data[12].value == 3  # SEMEN (ADMIN)
-    assert data[16].value == 6  # GLOVES (ADMIN)
+    # Issued straws in column 10 (after the conventional and sex-sorted AI columns); the admin
+    # block starts at column 15: SEMEN (ADMIN) at 15, GLOVES (ADMIN) at 19.
+    assert data[9].value == 10  # SEMEN (issued)
+    assert data[14].value == 3  # SEMEN (ADMIN)
+    assert data[18].value == 6  # GLOVES (ADMIN)
 
 
 # --------------------------------------------------------------------------------------
@@ -565,12 +567,14 @@ def test_workbook_has_both_tabs_and_the_rate_legend(sheet, scheme):
 
     # Row 1 is the column names, with nothing above them. A banner there made Excel guess the
     # wrong header row on every sort and filter.
-    headers = [payment.cell(row=1, column=i).value for i in range(1, 26)]
-    assert headers[:7] == [
+    headers = [payment.cell(row=1, column=i).value for i in range(1, 28)]
+    assert headers[:9] == [
         "S.No.",
         "MCC NAME",
         "MAITS NAME",
         "AI PERFORMED",
+        "CONVENTIONAL AI",
+        "SEX SORTED AI",
         "TOTAL AMOUNT",
         "FIXED AMOUNT",
         "TOTAL",
@@ -578,11 +582,11 @@ def test_workbook_has_both_tabs_and_the_rate_legend(sheet, scheme):
     assert headers[-4:] == ["Account No", "IFSC", "PANCARD", "VENDOR"]
 
     # Sexed straws sit beside ordinary ones in the issued block.
-    assert headers[7:12] == ["SEMEN", "SEXED", "LN2", "SHEETH", "GLOVES"]
+    assert headers[9:14] == ["SEMEN", "SEXED", "LN2", "SHEETH", "GLOVES"]
 
     # The "added by admin" block sits between the issued materials and the deduction, one column
     # per issued material (sexed included).
-    assert headers[12:17] == [
+    assert headers[14:19] == [
         "SEMEN\n(ADMIN)",
         "SEXED\n(ADMIN)",
         "LN2\n(ADMIN)",
@@ -592,7 +596,7 @@ def test_workbook_has_both_tabs_and_the_rate_legend(sheet, scheme):
 
     # Identifiers are written as text, or Excel eats the leading zeros and rounds the long
     # ones into scientific notation on the way back in.
-    for column in (22, 23, 24, 25):
+    for column in (24, 25, 26, 27):
         assert payment.cell(row=2, column=column).number_format == "@"
 
     # What the banner used to say, where a sort cannot trip over it.
@@ -755,6 +759,47 @@ def test_a_sexed_insemination_pays_the_sexed_commission_instead(scheme, mait_fac
     assert row.ai_performed == 5
     assert row.sexed_ai_performed == 2
     assert row.commission == Decimal("220") * 3 + Decimal("725") * 2
+    assert row.conventional_ai_performed == 3
+
+
+def test_conventional_and_sex_sorted_ai_are_columns_on_screen_and_in_the_file(
+    scheme, mait_factory, payout_client
+):
+    """Who did which: each Mait's AIs split by straw, in the preview and the workbook, with
+    totals, and the two always adding up to AI performed."""
+    a_sexed_breed()
+    first, first_mpp = mait_factory("SPLIT ONE")
+    complete_events(first, first_mpp, 4)
+    complete_events(first, first_mpp, 1, breed="HFXS")
+    second, second_mpp = mait_factory("SPLIT TWO")
+    complete_events(second, second_mpp, 3, breed="HFXS")
+
+    data = payout_client.get(f"{BASE}/reports/mait-payment/?month={YEAR}-{MONTH:02d}").data
+    rows = {row["mait_name"]: row for row in data["rows"]}
+    assert (
+        rows["SPLIT ONE"]["conventional_ai_performed"],
+        rows["SPLIT ONE"]["sexed_ai_performed"],
+    ) == (4, 1)
+    assert (
+        rows["SPLIT TWO"]["conventional_ai_performed"],
+        rows["SPLIT TWO"]["sexed_ai_performed"],
+    ) == (0, 3)
+    totals = data["totals"]
+    assert totals["conventional_ai_performed"] == 4
+    assert totals["sexed_ai_performed"] == 4
+    assert (
+        totals["conventional_ai_performed"] + totals["sexed_ai_performed"] == totals["ai_performed"]
+    )
+
+    workbook, _report = build_payout_workbook(YEAR, MONTH)
+    payment = workbook.worksheets[0]
+    by_name = {
+        payment.cell(row=line, column=3).value: line for line in range(2, payment.max_row + 1)
+    }
+    one, two, total = by_name["SPLIT ONE"], by_name["SPLIT TWO"], by_name["Total"]
+    assert [payment.cell(row=one, column=c).value for c in (4, 5, 6)] == [5, 4, 1]
+    assert [payment.cell(row=two, column=c).value for c in (4, 5, 6)] == [3, 0, 3]
+    assert [payment.cell(row=total, column=c).value for c in (4, 5, 6)] == [8, 4, 4]
 
 
 def test_the_sexed_commission_is_editable_in_the_scheme(scheme, mait_factory):

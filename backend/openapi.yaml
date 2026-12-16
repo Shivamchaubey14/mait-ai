@@ -5959,7 +5959,7 @@ paths:
     get:
       operationId: reports_mait_payment_retrieve
       description: |-
-        One row per Mait: inseminations completed, the commission and retainer they earn, the straws and consumables issued to them recovered at catalogue rates, and what is left to pay.
+        One row per Mait: inseminations completed (with how many were conventional and how many sex-sorted), the commission and retainer they earn, the straws and consumables issued to them recovered at catalogue rates, and what is left to pay.
 
         `?month=YYYY-MM`, defaulting to the current month. `in_progress` says whether the month is still accumulating, so a running total is never read as a settled one.
 

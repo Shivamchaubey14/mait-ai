@@ -74,6 +74,7 @@ def _row(serial: int, row) -> dict:
         "vendor_code": row.vendor_code,
         "ai_performed": row.ai_performed,
         "sexed_ai_performed": row.sexed_ai_performed,
+        "conventional_ai_performed": row.conventional_ai_performed,
         "commission": str(row.commission),
         "fixed_amount": str(row.fixed_amount),
         "gross": str(row.gross),
@@ -100,7 +101,8 @@ def _row(serial: int, row) -> dict:
     tags=["reports"],
     summary="Mait payment report for a month",
     description=(
-        "One row per Mait: inseminations completed, the commission and retainer they earn, "
+        "One row per Mait: inseminations completed (with how many were conventional and how "
+        "many sex-sorted), the commission and retainer they earn, "
         "the straws and consumables issued to them recovered at catalogue rates, and what is "
         "left to pay.\n\n"
         "`?month=YYYY-MM`, defaulting to the current month. `in_progress` says whether the "
@@ -146,6 +148,7 @@ def mait_payment(request):
                 "maits": report["totals"]["maits"],
                 "ai_performed": report["totals"]["ai_performed"],
                 "sexed_ai_performed": report["totals"]["sexed_ai_performed"],
+                "conventional_ai_performed": report["totals"]["conventional_ai_performed"],
                 "commission": str(report["totals"]["commission"]),
                 "fixed_amount": str(report["totals"]["fixed_amount"]),
                 "gross": str(report["totals"]["gross"]),

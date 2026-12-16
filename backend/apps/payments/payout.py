@@ -113,6 +113,11 @@ class PayoutRow:
     #: Of ``ai_performed``, how many used a sex-sorted straw — paid at the scheme's sexed rate.
     sexed_ai_performed: int = 0
 
+    @property
+    def conventional_ai_performed(self) -> int:
+        """Of ``ai_performed``, how many used an ordinary (conventional) straw."""
+        return self.ai_performed - self.sexed_ai_performed
+
     commission: Decimal = ZERO
     fixed_amount: Decimal = ZERO
 
@@ -441,9 +446,7 @@ def build_payout(year: int, month: int) -> dict:
                 quantities=quantities,
                 recoveries={key: rates[key] * quantity for key, quantity in quantities.items()},
                 admin_quantities={key: added.get(key, 0) for key in MATERIAL_KEYS},
-                admin_recoveries={
-                    key: rates[key] * added.get(key, 0) for key in MATERIAL_KEYS
-                },
+                admin_recoveries={key: rates[key] * added.get(key, 0) for key in MATERIAL_KEYS},
                 bank_account_no=mait.bank_account_no or "",
                 ifsc_code=mait.ifsc_code or "",
                 pan_no=mait.pan_no or "",
@@ -473,6 +476,7 @@ def totals_for(rows: list[PayoutRow]) -> dict:
         "maits": len(rows),
         "ai_performed": sum(row.ai_performed for row in rows),
         "sexed_ai_performed": sum(row.sexed_ai_performed for row in rows),
+        "conventional_ai_performed": sum(row.conventional_ai_performed for row in rows),
         "commission": sum((row.commission for row in rows), ZERO),
         "fixed_amount": sum((row.fixed_amount for row in rows), ZERO),
         "gross": sum((row.gross for row in rows), ZERO),

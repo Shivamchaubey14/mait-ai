@@ -75,6 +75,10 @@ COLUMNS = [
     ("MCC NAME", 20, "plain"),
     ("MAITS NAME", 26, "plain"),
     ("AI PERFORMED", 13, "qty"),
+    # The same inseminations split by straw: conventional and sex-sorted add up to the column
+    # to their left, and are paid at different commissions.
+    ("CONVENTIONAL AI", 14, "qty"),
+    ("SEX SORTED AI", 13, "qty"),
     ("TOTAL AMOUNT", 13, "money"),
     ("FIXED AMOUNT", 13, "money"),
     ("TOTAL", 12, "money"),
@@ -116,6 +120,7 @@ def _col(title: str) -> int:
         if name == title:
             return index
     raise KeyError(title)
+
 
 #: The 1-based column numbers of the "added by admin" block, derived from the headings so a
 #: future reorder of `COLUMNS` moves the tint and the header style with them rather than
@@ -188,6 +193,8 @@ def _payout_sheet(sheet, report: dict) -> None:
             row.mcc_name,
             row.mait_name,
             row.ai_performed,
+            row.conventional_ai_performed,
+            row.sexed_ai_performed,
             float(row.commission),
             float(row.fixed_amount),
             float(row.gross),
@@ -220,6 +227,8 @@ def _payout_sheet(sheet, report: dict) -> None:
     admin_start = _col("SEMEN\n(ADMIN)")
     total_values = [
         (_col("AI PERFORMED"), totals["ai_performed"], "qty"),
+        (_col("CONVENTIONAL AI"), totals["conventional_ai_performed"], "qty"),
+        (_col("SEX SORTED AI"), totals["sexed_ai_performed"], "qty"),
         (_col("TOTAL AMOUNT"), float(totals["commission"]), "money"),
         (_col("FIXED AMOUNT"), float(totals["fixed_amount"]), "money"),
         (_col("TOTAL"), float(totals["gross"]), "money"),
