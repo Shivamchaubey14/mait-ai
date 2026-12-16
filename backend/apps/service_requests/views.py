@@ -18,10 +18,11 @@ from django.utils import timezone
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.accounts.models import Role
+from apps.accounts.models import PortalSection, Role
 from apps.core.models import AuditLog
 from apps.core.permissions import IsAdmin
 from apps.core.services import record_audit
@@ -38,6 +39,19 @@ from .serializers import (
 logger = logging.getLogger(__name__)
 
 _ADMIN_ROLES = (Role.SUPER_ADMIN, Role.ADMIN, Role.NORMAL_USER)
+
+
+class _OfficeNeedsSection(BasePermission):
+    """An office account reaches requests only with the AI service requests section."""
+
+    message = "Your account has not been given access to this part of the portal."
+
+    def has_permission(self, request, view) -> bool:
+        user = request.user
+        if getattr(user, "role", None) in _ADMIN_ROLES:
+            return user.can_view_section(PortalSection.AI_SERVICE_REQUESTS)
+        return True
+
 
 def _apply_open(qs, params):
     """Narrow to unfulfilled requests when ``?open=true`` is asked. A no-op otherwise.
@@ -74,10 +88,12 @@ class AIServiceRequestViewSet(
     http_method_names = ["get", "post", "head", "options"]
 
     def get_permissions(self):
+        # An office account needs the AI service requests section for every action here; a Mait
+        # or a zonal manager on the handset passes, scoped by get_queryset as before.
         if self.action == "create":
-            return [IsAdmin()]
+            return [IsAdmin(), _OfficeNeedsSection()]
         # list / retrieve / status: any known role, scoped by get_queryset.
-        return super().get_permissions()
+        return [*super().get_permissions(), _OfficeNeedsSection()]
 
     def get_serializer_class(self):
         if self.action == "create":

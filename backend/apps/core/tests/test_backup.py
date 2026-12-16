@@ -52,7 +52,8 @@ def back_office(db):
         password="pw-for-tests-only",
         full_name="Asha Verma",
         role=Role.ADMIN,
-        portal_sections=list(PortalSection.values),
+        # Every page but the backup: holding everything else is not holding this.
+        portal_sections=PortalSection.defaults(),
     )
 
 
@@ -79,8 +80,20 @@ def test_super_admin_gets_a_zip(client_for, super_admin):
 
 
 def test_back_office_admin_is_refused(client_for, back_office):
-    # Not a section they can be granted — the whole database is Super Admin alone.
+    # Every other page, but not the Backup section: the whole database needs its own grant.
     assert client_for(back_office).get(URL).status_code == 403
+
+
+def test_an_admin_given_the_backup_section_gets_a_zip(client_for, back_office):
+    back_office.portal_sections = [*PortalSection.defaults(), PortalSection.BACKUP]
+    back_office.save(update_fields=["portal_sections"])
+    response = client_for(back_office).get(URL)
+    assert response.status_code == 200
+    assert response["Content-Type"] == "application/zip"
+
+
+def test_backup_is_never_part_of_a_default():
+    assert PortalSection.BACKUP not in PortalSection.defaults()
 
 
 def test_anonymous_is_refused():
