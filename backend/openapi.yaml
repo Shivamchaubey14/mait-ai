@@ -155,6 +155,26 @@ paths:
                 type: object
                 additionalProperties: {}
           description: ''
+  /api/v1/admin/ai-verification/duplicates/:
+    get:
+      operationId: admin_ai_verification_duplicates_retrieve
+      description: 'The rows behind the duplicate tile: each event with a duplicate
+        collision, newest first, with the photos it collides with. `kind=exact` keeps
+        only events with an identical photo on file. Paged with `limit` (at most 100)
+        and `offset`.'
+      summary: Events whose proof photo matches another event's
+      tags:
+      - admin
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
   /api/v1/admin/ai-verification/summary/:
     get:
       operationId: admin_ai_verification_summary_retrieve
@@ -3971,6 +3991,44 @@ paths:
               schema:
                 $ref: '#/components/schemas/CurrentUser'
           description: ''
+  /api/v1/auth/mobile/check/:
+    post:
+      operationId: auth_mobile_check_create
+      description: |-
+        Is this mobile number one that can sign in to the app?
+
+        Asked by the sign-in screen the moment the tenth digit is typed, so a Mait who mistyped, or
+        whose number the office never set, is told at once ("number not registered") instead of
+        waiting for an SMS that will never arrive. Uses exactly the lookup the OTP send does.
+
+        This does tell a caller whether a number is registered — the trade the dairy chose for the
+        field. It is throttled (``mobile_check``) so the workforce cannot be walked number by number,
+        and it sends nothing and reveals nothing beyond the yes/no.
+      summary: Check whether a mobile number is registered for app sign-in
+      tags:
+      - auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OTPSendRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/OTPSendRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/OTPSendRequest'
+        required: true
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
   /api/v1/auth/otp/send/:
     post:
       operationId: auth_otp_send_create
@@ -7108,6 +7166,41 @@ paths:
                 type: object
                 additionalProperties: {}
           description: ''
+  /api/v1/zonal/transfer/:
+    post:
+      operationId: zonal_transfer_create
+      description: |-
+        Moves available stock out of a depot in the manager's zone — to another depot in the zone (`to_store_id`) or straight to a Mait who works in the zone (`to_mait_id`). Exactly one destination. Only what is available can leave: straws packed for a Mait who holds a collection code stay where they are.
+
+        Body: `from_store_id`, `qty`, `breed` (for straws) or `product_type` + `product_ref_id` (for a consumable), one of `to_store_id` / `to_mait_id`, optional `note`. Both shelves are written as a `transfer`; a Mait is credited on their own ledger and the move is audit-logged.
+      summary: Transfer semen (or a consumable) from one location to another, or to
+        a Mait
+      tags:
+      - zonal
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: {}
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: {}
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: {}
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
 components:
   schemas:
     AIEvent:
@@ -8470,7 +8563,21 @@ components:
           items:
             type: string
           readOnly: true
+        app_sections:
+          type: array
+          items:
+            type: string
+          readOnly: true
+        app_section_options:
+          type: array
+          items:
+            type: object
+            additionalProperties: {}
+          description: The app sections this kind of account has, for the on/off switches.
+          readOnly: true
       required:
+      - app_section_options
+      - app_sections
       - assigned_mpp_count
       - created_at
       - email
@@ -9089,6 +9196,13 @@ components:
             sections. It is a convenience, never the control: every endpoint behind a section
             checks for itself, because a sidebar has no say over a URL typed into the bar.
           readOnly: true
+        app_sections:
+          type: array
+          items:
+            type: string
+          description: The mobile-app sections switched on for this account (its tabs
+            and screens).
+          readOnly: true
         zones:
           type: object
           additionalProperties: {}
@@ -9111,6 +9225,7 @@ components:
             over rather than to a round of villages.
           readOnly: true
       required:
+      - app_sections
       - assigned_mpp_codes
       - email
       - full_name
@@ -10174,6 +10289,13 @@ components:
         procurement_eligible:
           type: boolean
           readOnly: true
+        procurement_eligible_sexed:
+          type: boolean
+          description: |-
+            Eligible for a **sex-sorted** insemination: the same open-cycle credit, measured
+            against the sexed member rate (₹500) instead of the conventional bar. True while the gate
+            is off, exactly like the conventional verdict.
+          readOnly: true
         procurement:
           type: string
           readOnly: true
@@ -10208,6 +10330,7 @@ components:
       - mpp_name
       - procurement
       - procurement_eligible
+      - procurement_eligible_sexed
       - procurement_history
       - sap_vendor_code
     MemberFeed:
@@ -10317,6 +10440,13 @@ components:
         procurement_eligible:
           type: boolean
           readOnly: true
+        procurement_eligible_sexed:
+          type: boolean
+          description: |-
+            Eligible for a **sex-sorted** insemination: the same open-cycle credit, measured
+            against the sexed member rate (₹500) instead of the conventional bar. True while the gate
+            is off, exactly like the conventional verdict.
+          readOnly: true
         procurement:
           type: string
           readOnly: true
@@ -10334,6 +10464,7 @@ components:
       - mpp_code
       - procurement
       - procurement_eligible
+      - procurement_eligible_sexed
       - sap_vendor_code
     MemberMobileChangeRequest:
       type: object
@@ -11460,6 +11591,12 @@ components:
             $ref: '#/components/schemas/PortalSectionsEnum'
           description: Sidebar sections this account may open. The complete set, not
             an addition — anything missing from it is removed. Admins only.
+        app_sections:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 40
         zones:
           type: array
           items:
@@ -11652,6 +11789,13 @@ components:
           format: decimal
           pattern: ^-?\d{0,8}(?:\.\d{0,2})?$
           description: Paid to the Mait for one completed insemination, in rupees.
+        sex_sorted_commission_per_ai:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,8}(?:\.\d{0,2})?$
+          description: Paid to the Mait for one completed insemination done with a
+            sex-sorted (sexed) straw, in rupees — in place of `commission_per_ai`,
+            not on top of it.
         monthly_fixed_amount:
           type: string
           format: decimal
@@ -12005,6 +12149,13 @@ components:
           format: decimal
           pattern: ^-?\d{0,8}(?:\.\d{0,2})?$
           description: Paid to the Mait for one completed insemination, in rupees.
+        sex_sorted_commission_per_ai:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,8}(?:\.\d{0,2})?$
+          description: Paid to the Mait for one completed insemination done with a
+            sex-sorted (sexed) straw, in rupees — in place of `commission_per_ai`,
+            not on top of it.
         monthly_fixed_amount:
           type: string
           format: decimal

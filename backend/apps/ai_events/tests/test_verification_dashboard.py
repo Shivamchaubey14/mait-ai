@@ -136,6 +136,61 @@ class TestList:
         assert len(rows) == 1 and rows[0]["risk_level"] == "critical"
 
 
+class TestDuplicates:
+    def test_lists_each_colliding_event_with_the_photos_it_matches(
+        self, reviewer_client, mait, mpp, member, animal
+    ):
+        suspect = make_result(mait, mpp, member, animal, risk=VerificationResult.Risk.CRITICAL)
+        first = make_result(mait, mpp, member, animal, risk=VerificationResult.Risk.LOW, score=0)
+        second = make_result(mait, mpp, member, animal, risk=VerificationResult.Risk.LOW, score=0)
+        make_result(mait, mpp, member, animal)  # no collision: not listed
+        DuplicateMatch.objects.create(
+            event=suspect.event, matched_event=first.event, kind="near", distance=3
+        )
+        DuplicateMatch.objects.create(
+            event=suspect.event, matched_event=second.event, kind="exact", distance=0
+        )
+
+        body = reviewer_client.get(f"{BASE}/duplicates/").json()
+        assert body["count"] == 1
+        assert body["exact_events"] == 1
+        row = body["results"][0]
+        assert row["event_id"] == suspect.event_id
+        assert row["exact_count"] == 1
+        # Closest first, so the exact copy leads.
+        assert [m["matched_event_id"] for m in row["matches"]] == [
+            second.event_id,
+            first.event_id,
+        ]
+        assert row["matches"][0]["photo_url"].endswith("ai-photos/x.jpg")
+
+    def test_kind_exact_keeps_only_identical_photos(
+        self, reviewer_client, mait, mpp, member, animal
+    ):
+        near = make_result(mait, mpp, member, animal)
+        exact = make_result(mait, mpp, member, animal)
+        other = make_result(mait, mpp, member, animal, risk=VerificationResult.Risk.LOW, score=0)
+        DuplicateMatch.objects.create(
+            event=near.event, matched_event=other.event, kind="near", distance=4
+        )
+        DuplicateMatch.objects.create(
+            event=exact.event, matched_event=other.event, kind="exact", distance=0
+        )
+
+        body = reviewer_client.get(f"{BASE}/duplicates/?kind=exact").json()
+        assert [r["event_id"] for r in body["results"]] == [exact.event_id]
+        assert reviewer_client.get(f"{BASE}/duplicates/?kind=nope").status_code == 400
+
+    def test_an_admin_without_the_section_is_refused(self, mait, mpp, member, animal):
+        admin = User.objects.create_user(
+            username="no-section",
+            password="pw-for-tests-only",
+            role=Role.ADMIN,
+            portal_sections=[PortalSection.DASHBOARD],
+        )
+        assert auth(admin).get(f"{BASE}/duplicates/").status_code == 403
+
+
 class TestDetail:
     def test_returns_photos_duplicates_and_reasons(
         self, reviewer_client, mait, mpp, member, animal
