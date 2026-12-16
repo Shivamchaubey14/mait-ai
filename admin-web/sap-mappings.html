@@ -16,12 +16,22 @@
         <header class="topbar">
           <div>
             <h1 class="topbar__title">SAP Mappings</h1>
-            <p class="topbar__meta">How each demand product becomes a SAP material, and the file it lands in</p>
+            <p class="topbar__meta">
+              How each demand product becomes a SAP material, and the file it lands in
+            </p>
           </div>
           <div class="topbar__actions">
             <button class="btn btn--primary" id="add" type="button">
-              <svg class="btn__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                   stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <svg
+                class="btn__icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
                 <path d="M12 5v14M5 12h14" />
               </svg>
               Add mapping
@@ -64,7 +74,12 @@
           <div class="panel__head panel__head--flush">
             <h2 class="panel__title">Product mappings</h2>
             <div class="search-inline">
-              <input class="input" id="search" type="search" placeholder="Search product, code or material…" />
+              <input
+                class="input"
+                id="search"
+                type="search"
+                placeholder="Search product, code or material…"
+              />
             </div>
           </div>
           <div class="table-wrap">
@@ -88,19 +103,26 @@
     </div>
 
     <!-- Mapping editor -->
-    <dialog class="sap-dialog" id="mapping-dialog" aria-labelledby="mapping-dialog-title" tabindex="-1">
+    <dialog
+      class="sap-dialog"
+      id="mapping-dialog"
+      aria-labelledby="mapping-dialog-title"
+      tabindex="-1"
+    >
       <form id="mapping-form" method="dialog">
         <h2 class="sap-dialog__title" id="mapping-dialog-title">Add mapping</h2>
         <input type="hidden" id="m-id" />
         <div class="field">
           <label class="field__label" for="m-name">Demand product name</label>
-          <input class="input field__control" id="m-name" required />
-          <p class="field__hint">Exactly as it reads in the SUGAM demand (case/space/punctuation ignored)</p>
+          <input type="text" class="input field__control" id="m-name" required />
+          <p class="field__hint">
+            Exactly as it reads in the SUGAM demand (case/space/punctuation ignored)
+          </p>
         </div>
         <div class="sap-dialog__row">
           <div class="field">
             <label class="field__label" for="m-code">Product code (optional)</label>
-            <input class="input field__control" id="m-code" />
+            <input type="text" class="input field__control" id="m-code" />
           </div>
           <div class="field">
             <label class="field__label" for="m-category">Category</label>
@@ -114,17 +136,17 @@
         <div class="sap-dialog__row">
           <div class="field">
             <label class="field__label" for="m-material">SAP material code</label>
-            <input class="input field__control" id="m-material" required />
+            <input type="text" class="input field__control" id="m-material" required />
             <p class="field__hint">Must be one of the category's columns</p>
           </div>
           <div class="field">
             <label class="field__label" for="m-desc">SAP material description</label>
-            <input class="input field__control" id="m-desc" />
+            <input type="text" class="input field__control" id="m-desc" />
           </div>
         </div>
         <div class="field">
           <label class="field__label" for="m-notes">Notes</label>
-          <input class="input field__control" id="m-notes" />
+          <input type="text" class="input field__control" id="m-notes" />
         </div>
         <label class="check">
           <input class="check__box" id="m-active" type="checkbox" checked />
@@ -138,44 +160,51 @@
     </dialog>
 
     <!-- Category editor -->
-    <dialog class="sap-dialog" id="category-dialog" aria-labelledby="category-dialog-title" tabindex="-1">
+    <dialog
+      class="sap-dialog"
+      id="category-dialog"
+      aria-labelledby="category-dialog-title"
+      tabindex="-1"
+    >
       <form id="category-form" method="dialog">
         <h2 class="sap-dialog__title" id="category-dialog-title">Edit category</h2>
         <input type="hidden" id="c-id" />
         <div class="sap-dialog__row">
           <div class="field">
             <label class="field__label" for="c-order-type">Order type</label>
-            <input class="input field__control" id="c-order-type" />
+            <input type="text" class="input field__control" id="c-order-type" />
           </div>
           <div class="field">
             <label class="field__label" for="c-spart">SPART (division)</label>
-            <input class="input field__control" id="c-spart" />
+            <input type="text" class="input field__control" id="c-spart" />
           </div>
         </div>
         <div class="sap-dialog__row">
           <div class="field">
             <label class="field__label" for="c-vkorg">VKORG</label>
-            <input class="input field__control" id="c-vkorg" />
+            <input type="text" class="input field__control" id="c-vkorg" />
           </div>
           <div class="field">
             <label class="field__label" for="c-vtweg">VTWEG</label>
-            <input class="input field__control" id="c-vtweg" />
+            <input type="text" class="input field__control" id="c-vtweg" />
           </div>
         </div>
         <div class="sap-dialog__row">
           <div class="field">
             <label class="field__label" for="c-sheet">Sheet name</label>
-            <input class="input field__control" id="c-sheet" />
+            <input type="text" class="input field__control" id="c-sheet" />
           </div>
           <div class="field">
             <label class="field__label" for="c-filename">File name</label>
-            <input class="input field__control" id="c-filename" />
+            <input type="text" class="input field__control" id="c-filename" />
           </div>
         </div>
         <div class="field">
           <label class="field__label" for="c-columns">Material-code columns</label>
           <textarea class="input field__control" id="c-columns" rows="3"></textarea>
-          <p class="field__hint">Comma or newline separated, in order — the quantity columns of this file</p>
+          <p class="field__hint">
+            Comma or newline separated, in order — the quantity columns of this file
+          </p>
         </div>
         <div class="sap-dialog__actions">
           <button class="btn" type="button" id="category-cancel">Cancel</button>

@@ -42,26 +42,135 @@
   font-size: var(--text-label);
 }
 
-/* Evidence dialog: three stacked panels — photos, why, verdict. */
-.verif__grid {
-  display: grid;
-  gap: var(--space-5);
+/* --- the evidence dialog ------------------------------------------------------------------
+   The portal's `.queue` dialog supplies the frame and the bar; what is added here is the body.
+   The bar stays put and only the body scrolls, padded on all four sides, so nothing meets the
+   dialog's edge and a long duplicate list never pushes the verdict form out of reach.
+
+   Inside, the portal's own `.panel` cards in three columns, in the order a reviewer works:
+   the evidence, what the checks found, then the decision. */
+.verif__head {
+  flex: 1;
+  min-width: 0;
 }
 
-@media (min-width: 900px) {
+.verif__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.verif__score {
+  font-family: var(--font-body);
+  font-size: var(--text-label);
+  font-weight: 600;
+  color: var(--color-text-muted);
+}
+
+.verif__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-5);
+  background: var(--color-background);
+}
+
+.verif__body > .alert {
+  margin-bottom: var(--space-4);
+}
+
+.verif__grid {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.verif__col {
+  display: grid;
+  gap: var(--space-4);
+  align-content: start;
+  min-width: 0;
+}
+
+/* Cards in a column are spaced by the column's gap, not by the panel's own bottom margin. */
+.verif__col > .panel {
+  margin-bottom: 0;
+  min-width: 0;
+}
+
+.verif__col > .panel > .panel__head {
+  margin-bottom: var(--space-3);
+}
+
+/* Two columns on a laptop-width dialog, the decision running full width beneath; three once
+   there is room for the photos to be read side by side. */
+@media (min-width: 720px) {
   .verif__grid {
-    grid-template-columns: 1.1fr 1fr 1fr;
-    align-items: start;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .verif__col--decide {
+    grid-column: 1 / -1;
   }
 }
 
-.verif__panel h3 {
-  font-size: var(--text-h3);
-  margin: var(--space-4) 0 var(--space-2);
+@media (min-width: 1100px) {
+  .verif__grid {
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  /* The verdict stays in view while the reviewer scrolls the evidence beside it — the form
+     is what they came to fill in, and the duplicate list can run long. */
+  .verif__col--decide {
+    grid-column: auto;
+    position: sticky;
+    top: 0;
+    align-self: start;
+  }
 }
 
-.verif__panel h3:first-child {
-  margin-top: 0;
+@media (max-width: 560px) {
+  .verif__body {
+    padding: var(--space-4);
+  }
+}
+
+/* The event's facts, as label-and-value rows — the same construction as the AI event page's
+   `.facts`, so a reviewer reads them the same way on both screens. */
+.verif__facts {
+  margin: var(--space-3) 0 0;
+}
+
+.verif__fact {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.verif__fact dt {
+  flex: none;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+.verif__fact dd {
+  margin: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+  font-size: var(--text-label);
+  color: var(--color-ink);
+}
+
+.verif__fact dd.is-missing {
+  color: var(--color-text-muted);
+  font-style: italic;
 }
 
 .verif__photos {
@@ -199,4 +308,15 @@
 .verif__form-actions {
   display: flex;
   justify-content: flex-end;
+}
+
+/* A card whose body is a single line of muted text sits it straight under the head. */
+.verif__col .panel__head + .verif__muted,
+.verif__col .panel__head + .verif__detection > p:first-child {
+  margin-top: 0;
+}
+
+.verif__history li:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
 }

@@ -47,10 +47,13 @@ jobs:
 
       # The palette must stay in tokens.css. A hex literal scattered through a stylesheet
       # is what makes a rebrand a week of grep instead of one edit (docs/DESIGN_SYSTEM.md).
+      # Not checked: assets/vendor (third-party libraries, kept byte-for-byte as released) and
+      # go-live (a separate standalone page that carries its own palette in go-live/css).
       - name: Reject hardcoded hex colours outside tokens.css
         run: |
           offenders=$(grep -rniE '#[0-9a-f]{6}\b' \
-            --include='*.css' --include='*.js' --include='*.html' . \
+            --include='*.css' --include='*.js' --include='*.html' \
+            --exclude-dir=vendor --exclude-dir=go-live --exclude-dir=node_modules . \
             | grep -v 'assets/css/tokens.css' || true)
           if [ -n "$offenders" ]; then
             echo "::error::Hardcoded colours found. Use a var(--color-*) token instead."

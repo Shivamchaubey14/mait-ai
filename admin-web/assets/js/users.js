@@ -1110,7 +1110,7 @@
     }
     // Only when the select is actually on screen (an office account) and the role moved. Both
     // roles are section-scoped, so the account keeps the pages it already had.
-    if ((user.role === 'admin' || user.role === 'normal_user')) {
+    if (user.role === 'admin' || user.role === 'normal_user') {
       const role = $('#dx-role-select').val();
       if (role !== user.role) {
         body.role = role;

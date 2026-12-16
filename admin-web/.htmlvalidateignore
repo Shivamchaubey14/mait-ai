@@ -1,0 +1,2 @@
+# Third-party packages ship their own example pages; only the portal is validated.
+node_modules/

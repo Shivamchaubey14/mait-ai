@@ -19,7 +19,11 @@
 
   /** Demand + a member master (uploaded here OR already on record) + the order date. */
   function ready() {
-    return !!(files.demand_files && (files.member_file || memberOnRecord) && $('#order-date').val());
+    return !!(
+      files.demand_files &&
+      (files.member_file || memberOnRecord) &&
+      $('#order-date').val()
+    );
   }
 
   function setChosen(field, fileList) {
@@ -30,7 +34,9 @@
       $card.removeClass('is-set');
     } else {
       $card.addClass('is-set');
-      $meta.text(files[field].length > 1 ? files[field].length + ' files chosen' : files[field][0].name);
+      $meta.text(
+        files[field].length > 1 ? files[field].length + ' files chosen' : files[field][0].name
+      );
     }
     $('#generate').prop('disabled', !ready());
   }

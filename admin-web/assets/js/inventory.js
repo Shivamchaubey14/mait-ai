@@ -520,14 +520,13 @@
     if (item && qty !== null && !isNaN(qty)) {
       if (Math.floor(qty) !== qty || qty < 0) {
         tone = 'bad';
-        text = removing ? 'A whole number, zero or more.' : 'A whole number of at least one, please.';
+        text = removing
+          ? 'A whole number, zero or more.'
+          : 'A whole number of at least one, please.';
       } else if (removing) {
         if (qty > now) {
           tone = 'bad';
-          text =
-            'They hold only ' +
-            ui.number(now) +
-            '. To add more, switch to Add stock.';
+          text = 'They hold only ' + ui.number(now) + '. To add more, switch to Add stock.';
         } else if (qty === now) {
           tone = 'quiet';
           text = 'That is the quantity already held — nothing to change.';
