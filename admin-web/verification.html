@@ -140,8 +140,8 @@
          page behind goes inert. Photos open in the shared lightbox. -->
     <dialog class="queue" id="detail" aria-labelledby="detail-title" tabindex="-1">
       <div class="queue__bar">
-        <div>
-          <h2 class="queue__title" id="detail-title">Evidence</h2>
+        <div class="verif__head">
+          <h2 class="queue__title verif__title" id="detail-title">Evidence</h2>
           <p class="queue__sub" id="detail-sub"></p>
         </div>
         <button class="queue__close" id="detail-close" type="button" aria-label="Close">
@@ -157,7 +157,9 @@
           </svg>
         </button>
       </div>
-      <div class="queue__window" id="detail-body"></div>
+      <!-- The bar stays put; only this scrolls, so a long duplicate list never pushes the verdict
+           form out of the dialog. -->
+      <div class="verif__body" id="detail-body"></div>
     </dialog>
 
     <script src="assets/vendor/jquery-3.7.1.min.js"></script>

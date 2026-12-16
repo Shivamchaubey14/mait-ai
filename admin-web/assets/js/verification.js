@@ -258,9 +258,10 @@
       return '';
     }
     if (det.status === 'not_run') {
+      const note = det.note || 'Object detection is not run in this build.';
       return (
-        '<p class="verif__muted">Object detection: ' +
-        escape(det.note || 'not run in this build') +
+        '<p class="verif__muted">' +
+        escape(/^object detection/i.test(note) ? note : 'Object detection: ' + note) +
         (det.low_light === true ? ' · captured in low light (evening/night).' : '') +
         '</p>'
       );
@@ -380,12 +381,66 @@
     return event.gps_lat + ', ' + event.gps_lng + source;
   }
 
+  // The panel-head glyphs, drawn the way the portal's other panel icons are (24-unit box,
+  // 1.7 stroke, currentColor) so the tone class colours them.
+  const ICON = {
+    photos: 'M4 8h3l2-3h6l2 3h3v11H4zM12 16.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7',
+    flag: 'M5 21V4M5 4h12l-2.5 4L17 12H5',
+    detect: 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6',
+    dupes: 'M9 9h11v11H9zM5 15H4V4h11v1',
+    verdict: 'M12 3a9 9 0 1 0 9 9M8.5 12.5l2.5 2.5L21 5',
+    history: 'M3 12a9 9 0 1 0 2.6-6.4L3 8M3 3v5h5M12 7.5V12l3.5 2',
+  };
+
+  /**
+   * One evidence card in the portal's own `.panel` construction: a head with the tone chip and
+   * the title, an optional count on the right, then the body. `tone` tints the whole card
+   * (`panel--tinted`) for the one card whose colour is a state — why it was flagged.
+   */
+  function panel(opts) {
+    const tinted = opts.tone ? ' panel--tinted panel--' + opts.tone : '';
+    const count =
+      opts.count === undefined || opts.count === null
+        ? ''
+        : '<span class="panel__count">' + escape(opts.count) + '</span>';
+    return (
+      '<section class="panel' +
+      tinted +
+      '" aria-label="' +
+      escape(opts.title) +
+      '">' +
+      '<div class="panel__head"><h3 class="panel__title">' +
+      '<span class="panel__icon" aria-hidden="true">' +
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" ' +
+      'stroke-linecap="round" stroke-linejoin="round"><path d="' +
+      ICON[opts.icon] +
+      '"/></svg></span>' +
+      escape(opts.title) +
+      '</h3>' +
+      count +
+      '</div>' +
+      opts.body +
+      '</section>'
+    );
+  }
+
+  function fact(label, value, missingText) {
+    const missing = value === null || value === undefined || value === '';
+    return (
+      '<div class="verif__fact"><dt>' +
+      escape(label) +
+      '</dt><dd' +
+      (missing ? ' class="is-missing">' + escape(missingText) : '>' + escape(value)) +
+      '</dd></div>'
+    );
+  }
+
   function renderDetail(data) {
     const event = data.event;
     const score =
       data.risk_score === null || data.risk_score === undefined
         ? ''
-        : ' · score ' + data.risk_score;
+        : '<span class="verif__score">Score ' + escape(data.risk_score) + '</span>';
     $('#detail-title').html('Evidence ' + riskBadge(data.risk_level) + score);
     $('#detail-sub').text(
       (event.mait_name || '—') +
@@ -406,44 +461,76 @@
           '</ul>'
         : '<p class="verif__muted">No risk reasons on file.</p>';
 
-    $('#detail-body').html(
-      '<div class="verif__grid">' +
-        '<section class="verif__panel">' +
-        '<h3>Photos</h3>' +
+    const located = event.gps_lat === null || event.gps_lat === undefined ? null : gpsLine(event);
+    const evidence = panel({
+      title: 'Photos',
+      icon: 'photos',
+      body:
         '<div class="verif__photos">' +
         photoFigure(event.proof_photo_url, 'AI proof photo', 'Proof photo') +
         photoFigure(event.animal_photo_url, 'Animal at registration', 'Registration photo') +
         '</div>' +
-        '<p class="verif__muted">Farmer: ' +
-        escape(event.owner_name || '—') +
-        ' · Straw: ' +
-        escape(event.straw_unique_no || '—') +
-        '</p>' +
-        '<p class="verif__muted">Location: ' +
-        escape(gpsLine(event)) +
-        '</p>' +
-        '</section>' +
-        '<section class="verif__panel">' +
-        '<h3>Why it was flagged</h3>' +
-        reasons +
-        '<h3>Lighting &amp; detection</h3>' +
-        renderDetection(data.checks) +
-        '<h3>Duplicate photos</h3>' +
-        renderDuplicates(data.duplicates) +
-        '</section>' +
-        '<section class="verif__panel">' +
-        '<h3>Record a verdict</h3>' +
-        renderReviewForm(data) +
-        '<h3>Review history</h3>' +
-        renderHistory(data.reviews) +
-        '</section>' +
+        '<dl class="verif__facts">' +
+        fact('Farmer', event.owner_name, 'Not recorded') +
+        fact('Straw', event.straw_unique_no, 'Not recorded') +
+        fact('Location', located, 'No location recorded') +
+        '</dl>',
+    });
+
+    const duplicates = data.duplicates || [];
+    const checks =
+      panel({
+        title: 'Why it was flagged',
+        icon: 'flag',
+        tone: RISK_TONE[data.risk_level] || 'info',
+        count: data.reasons && data.reasons.length ? data.reasons.length : null,
+        body: reasons,
+      }) +
+      panel({ title: 'Lighting & detection', icon: 'detect', body: renderDetection(data.checks) }) +
+      panel({
+        title: 'Duplicate photos',
+        icon: 'dupes',
+        count: duplicates.length ? duplicates.length : null,
+        body: renderDuplicates(duplicates),
+      });
+
+    const reviews = data.reviews || [];
+    const decide =
+      panel({ title: 'Record a verdict', icon: 'verdict', body: renderReviewForm(data) }) +
+      panel({
+        title: 'Review history',
+        icon: 'history',
+        count: reviews.length ? reviews.length : null,
+        body: renderHistory(reviews),
+      });
+
+    const $body = $('#detail-body');
+    $body.html(
+      '<div class="verif__grid">' +
+        '<div class="verif__col">' +
+        evidence +
+        '</div>' +
+        '<div class="verif__col">' +
+        checks +
+        '</div>' +
+        '<div class="verif__col verif__col--decide">' +
+        decide +
+        '</div>' +
         '</div>'
     );
+
+    // A photo whose file is gone shows the same blank tile as one never taken, never the
+    // browser's broken-image box. `error` does not bubble, so it is bound per image.
+    $body.find('img').one('error', function () {
+      $(this)
+        .removeAttr('data-photo')
+        .replaceWith('<div class="verif__photo-blank">Photo not available</div>');
+    });
   }
 
   function openDetail(eventId) {
     detailEventId = eventId;
-    $('#detail-body').html('<p class="verif__muted">Loading evidence…</p>');
+    $('#detail-body').scrollTop(0).html('<p class="verif__muted">Loading evidence…</p>');
     if (detail && !detail.open) {
       detail.showModal();
     }
@@ -481,9 +568,14 @@
       })
       .fail(function (problem) {
         $btn.prop('disabled', false).text('Record verdict');
-        $('#detail-body').prepend(
-          '<p class="alert alert--error">' + escape(api.problemToLines(problem)[0]) + '</p>'
-        );
+        $('#detail-body')
+          .find('> .alert')
+          .remove()
+          .end()
+          .prepend(
+            '<p class="alert alert--error">' + escape(api.problemToLines(problem)[0]) + '</p>'
+          )
+          .scrollTop(0);
       });
   }
 
