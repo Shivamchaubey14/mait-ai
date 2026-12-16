@@ -127,6 +127,13 @@
       '<td class="table__num">' +
       quantity(item.ai_performed) +
       '</td>' +
+      // The same AIs split by straw: the two add up to the column on their left.
+      '<td class="table__num">' +
+      quantity(item.conventional_ai_performed) +
+      '</td>' +
+      '<td class="table__num">' +
+      quantity(item.sexed_ai_performed) +
+      '</td>' +
       '<td class="table__num">' +
       money(item.commission) +
       '</td>' +
@@ -178,6 +185,8 @@
       '<td class="payout__pin payout__pin--2"></td>',
       '<td class="payout__pin payout__pin--3">Total</td>',
       '<td class="table__num">' + ui.number(totals.ai_performed) + '</td>',
+      '<td class="table__num">' + ui.number(totals.conventional_ai_performed) + '</td>',
+      '<td class="table__num">' + ui.number(totals.sexed_ai_performed) + '</td>',
       '<td class="table__num">' + money(totals.commission) + '</td>',
       '<td class="table__num">' + money(totals.fixed_amount) + '</td>',
       '<td class="table__num payout__rule">' + money(totals.gross) + '</td>',

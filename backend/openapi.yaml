@@ -325,7 +325,7 @@ paths:
         Restore onto any database with the migrations applied:
         `python manage.py loaddata data/maitai-data.json`
 
-        **Super Admin only, and the taking of it is itself recorded** in the audit trail before the file is built — this archive carries every farmer's Aadhaar, every Mait's bank details, and every password hash in the system.
+        **Super Admin, or an admin given the Backup section.** Taking it is recorded in the audit trail before the file is built — this archive carries every farmer's Aadhaar, every Mait's bank details, and every password hash in the system.
       summary: Download the whole database as a backup ZIP
       tags:
       - core
@@ -5959,7 +5959,7 @@ paths:
     get:
       operationId: reports_mait_payment_retrieve
       description: |-
-        One row per Mait: inseminations completed, the commission and retainer they earn, the straws and consumables issued to them recovered at catalogue rates, and what is left to pay.
+        One row per Mait: inseminations completed (with how many were conventional and how many sex-sorted), the commission and retainer they earn, the straws and consumables issued to them recovered at catalogue rates, and what is left to pay.
 
         `?month=YYYY-MM`, defaulting to the current month. `in_progress` says whether the month is still accumulating, so a running total is never read as a settled one.
 
@@ -11551,7 +11551,11 @@ components:
       enum:
       - dashboard
       - uploads
+      - sugam-compile
+      - sap-sale
+      - sap-mappings
       - ai-events
+      - ai-service-requests
       - verification
       - maits
       - mpps
@@ -11567,17 +11571,23 @@ components:
       - pregnancy
       - exceptions
       - reports
+      - sugam
       - mait-payment
       - users
       - super-otp
       - otp-pipeline
       - zones
       - logs
+      - backup
       type: string
       description: |-
         * `dashboard` - Dashboard
         * `uploads` - SAP upload
+        * `sugam-compile` - SUGAM Compiler
+        * `sap-sale` - SAP Sale Generator
+        * `sap-mappings` - SAP Mappings
         * `ai-events` - AI events
+        * `ai-service-requests` - AI service requests
         * `verification` - AI verification
         * `maits` - Maits
         * `mpps` - MPPs
@@ -11593,12 +11603,14 @@ components:
         * `pregnancy` - Pregnancy
         * `exceptions` - Exceptions
         * `reports` - Reports
+        * `sugam` - Download SUGAM Format
         * `mait-payment` - Mait payment
         * `users` - Users & roles
         * `super-otp` - Super OTP
         * `otp-pipeline` - OTP pipeline
         * `zones` - Zones
         * `logs` - Audit log
+        * `backup` - Backup
     PregnancyCheck:
       type: object
       properties:
