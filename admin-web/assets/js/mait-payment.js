@@ -222,9 +222,15 @@
 
     $('[data-kpi="ai"]').text(ui.number(totals.ai_performed));
     $('[data-kpi="ai-foot"]').text(
-      'across ' + ui.number(totals.maits) + ' Maits · ' + money(scheme.commission_per_ai) + ' each' +
+      'across ' +
+        ui.number(totals.maits) +
+        ' Maits · ' +
+        money(scheme.commission_per_ai) +
+        ' each' +
         (totals.sexed_ai_performed
-          ? ' · ' + ui.number(totals.sexed_ai_performed) + ' sex-sorted at ' +
+          ? ' · ' +
+            ui.number(totals.sexed_ai_performed) +
+            ' sex-sorted at ' +
             money(scheme.sex_sorted_commission_per_ai)
           : '')
     );

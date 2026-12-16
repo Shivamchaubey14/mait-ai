@@ -65,6 +65,14 @@
   --ink-800: #15232d;
   --ink-900: #0c151b;
 
+  /* --- Dashboard map ------------------------------------------------------------------ */
+  /* Leaflet draws on a canvas and takes colours as values, so map.js reads these at runtime
+     rather than holding its own hex — the palette stays in this one file. */
+  --map-backdrop: #e4eaef; /* the sea around UP, a hair darker than the land */
+  --map-border: #9fb2c0; /* the faint district outlines — context, not the subject */
+  --map-land: #f3f6f8; /* the land under the dots, barely tinted so the dots own the eye */
+  --map-point: #d6453d; /* the AI dots — a warm red that reads clearly over the pale land */
+
   /* --- Roles ------------------------------------------------------------------------ */
   /* One green screen-owning action per view — green never competes with a second green. */
   --color-primary: var(--green-500);

@@ -50,14 +50,30 @@
       '<td>' +
       ui.escapeHtml(c.category_display || CATEGORY_LABEL[c.category] || c.category) +
       '</td>' +
-      '<td><span class="table__code">' + ui.escapeHtml(c.order_type || '—') + '</span></td>' +
-      '<td>' + ui.escapeHtml(c.vkorg || '—') + '</td>' +
-      '<td>' + ui.escapeHtml(c.vtweg || '—') + '</td>' +
-      '<td>' + ui.escapeHtml(c.spart || '—') + '</td>' +
-      '<td>' + ui.escapeHtml(c.sheet_name || '—') + '</td>' +
-      '<td>' + ui.escapeHtml(c.filename || '—') + '</td>' +
-      '<td class="table__num">' + (c.columns ? c.columns.length : 0) + '</td>' +
-      '<td><button class="btn btn--soft" type="button" data-edit-category="' + c.id + '">Edit</button></td>' +
+      '<td><span class="table__code">' +
+      ui.escapeHtml(c.order_type || '—') +
+      '</span></td>' +
+      '<td>' +
+      ui.escapeHtml(c.vkorg || '—') +
+      '</td>' +
+      '<td>' +
+      ui.escapeHtml(c.vtweg || '—') +
+      '</td>' +
+      '<td>' +
+      ui.escapeHtml(c.spart || '—') +
+      '</td>' +
+      '<td>' +
+      ui.escapeHtml(c.sheet_name || '—') +
+      '</td>' +
+      '<td>' +
+      ui.escapeHtml(c.filename || '—') +
+      '</td>' +
+      '<td class="table__num">' +
+      (c.columns ? c.columns.length : 0) +
+      '</td>' +
+      '<td><button class="btn btn--soft" type="button" data-edit-category="' +
+      c.id +
+      '">Edit</button></td>' +
       '</tr>'
     );
   }
@@ -86,20 +102,38 @@
     const flagged = isFlagged(m);
     const status = m.is_active ? ui.pill('Active', 'good') : ui.pill('Off', null);
     const flag = flagged ? ' ' + ui.pill('Verify', 'warn') : '';
-    const note = m.notes
-      ? '<span class="table__sub">' + ui.escapeHtml(m.notes) + '</span>'
-      : '';
+    const note = m.notes ? '<span class="table__sub">' + ui.escapeHtml(m.notes) + '</span>' : '';
     return (
-      '<tr' + (flagged ? ' class="is-waiting"' : '') + '>' +
-      '<td>' + ui.escapeHtml(m.indent_product_name) + note + '</td>' +
-      '<td><span class="table__code">' + ui.escapeHtml(m.indent_product_code || '—') + '</span></td>' +
-      '<td>' + ui.escapeHtml(CATEGORY_LABEL[m.category] || m.category) + '</td>' +
-      '<td><span class="table__code">' + ui.escapeHtml(m.sap_material_code) + '</span></td>' +
-      '<td>' + ui.escapeHtml(m.sap_material_desc || '—') + '</td>' +
-      '<td>' + status + flag + '</td>' +
+      '<tr' +
+      (flagged ? ' class="is-waiting"' : '') +
+      '>' +
+      '<td>' +
+      ui.escapeHtml(m.indent_product_name) +
+      note +
+      '</td>' +
+      '<td><span class="table__code">' +
+      ui.escapeHtml(m.indent_product_code || '—') +
+      '</span></td>' +
+      '<td>' +
+      ui.escapeHtml(CATEGORY_LABEL[m.category] || m.category) +
+      '</td>' +
+      '<td><span class="table__code">' +
+      ui.escapeHtml(m.sap_material_code) +
+      '</span></td>' +
+      '<td>' +
+      ui.escapeHtml(m.sap_material_desc || '—') +
+      '</td>' +
+      '<td>' +
+      status +
+      flag +
+      '</td>' +
       '<td class="sap-actions">' +
-      '<button class="btn btn--soft" type="button" data-edit="' + m.id + '">Edit</button> ' +
-      '<button class="btn" type="button" data-delete="' + m.id + '">Delete</button>' +
+      '<button class="btn btn--soft" type="button" data-edit="' +
+      m.id +
+      '">Edit</button> ' +
+      '<button class="btn" type="button" data-delete="' +
+      m.id +
+      '">Delete</button>' +
       '</td>' +
       '</tr>'
     );
@@ -254,18 +288,22 @@
 
     $('#mapping-rows').on('click', '[data-edit]', function () {
       const id = $(this).data('edit');
-      openMapping(state.mappings.filter(function (m) {
-        return String(m.id) === String(id);
-      })[0]);
+      openMapping(
+        state.mappings.filter(function (m) {
+          return String(m.id) === String(id);
+        })[0]
+      );
     });
     $('#mapping-rows').on('click', '[data-delete]', function () {
       deleteMapping($(this).data('delete'));
     });
     $('#category-rows').on('click', '[data-edit-category]', function () {
       const id = $(this).data('edit-category');
-      openCategory(state.categories.filter(function (c) {
-        return String(c.id) === String(id);
-      })[0]);
+      openCategory(
+        state.categories.filter(function (c) {
+          return String(c.id) === String(id);
+        })[0]
+      );
     });
   });
 })(window.MaitAI, window.jQuery);

@@ -13,32 +13,35 @@
  * assets/vendor. If it failed to load, or the outline could not be fetched, or there are simply no
  * points yet, the panel says so in a line rather than throwing and taking the dashboard down.
  */
-(function (MaitAI, $) {
+/* global L */
+(function (MaitAI) {
   'use strict';
 
-  var BORDER = '#9fb2c0'; // a soft ink for the faint district outlines — context, not the subject
-  var FILL = '#f3f6f8'; // the land under the dots, barely tinted so the dots own the eye
-  var POINT = '#d6453d'; // the belt dots — a warm red that reads clearly over the pale land
+  // The map's colours are design tokens (tokens.css: --map-*). Leaflet paints a canvas and needs
+  // them as values, so they are read from the stylesheet when the map is drawn.
+  function token(name) {
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  }
 
   // Uttar Pradesh, roughly, so the map opens framed on the state even before the outline lands.
-  var UP_BOUNDS = [
+  const UP_BOUNDS = [
     [23.8, 77.0],
     [30.5, 84.8],
   ];
 
-  var map = null;
-  var outlineLayer = null;
-  var pointLayer = null;
-  var geo = null; // the loaded FeatureCollection of district outlines
-  var geoPromise = null;
-  var lastPoints = [];
+  let map = null;
+  let outlineLayer = null;
+  let pointLayer = null;
+  let geo = null; // the loaded FeatureCollection of district outlines
+  let geoPromise = null;
+  let lastPoints = [];
 
   function el(id) {
     return document.getElementById(id);
   }
 
   function say(message) {
-    var note = el('ai-map-note');
+    const note = el('ai-map-note');
     if (note) {
       note.textContent = message || '';
       note.hidden = !message;
@@ -55,15 +58,15 @@
     outlineLayer = L.geoJSON(geo, {
       style: function () {
         return {
-          fillColor: FILL,
+          fillColor: token('--map-land'),
           fillOpacity: 1,
-          color: BORDER,
+          color: token('--map-border'),
           weight: 1,
           opacity: 0.7,
         };
       },
       onEachFeature: function (feature, layer) {
-        var name = titleCase(feature.properties && feature.properties.d);
+        const name = titleCase(feature.properties && feature.properties.d);
         if (name) {
           layer.bindTooltip(name, { sticky: true });
         }
@@ -83,7 +86,7 @@
       L.circleMarker([pt[0], pt[1]], {
         radius: 4,
         stroke: false,
-        fillColor: POINT,
+        fillColor: token('--map-point'),
         fillOpacity: 0.5,
       }).addTo(pointLayer);
     });
@@ -91,11 +94,9 @@
   }
 
   function titleCase(name) {
-    return (name || '')
-      .toLowerCase()
-      .replace(/\b\w/g, function (c) {
-        return c.toUpperCase();
-      });
+    return (name || '').toLowerCase().replace(/\b\w/g, function (c) {
+      return c.toUpperCase();
+    });
   }
 
   // ----------------------------------------------------------------------------------
@@ -105,7 +106,7 @@
     if (map || typeof L === 'undefined') {
       return map;
     }
-    var container = el('ai-map');
+    const container = el('ai-map');
     if (!container) {
       return null;
     }
@@ -156,7 +157,7 @@
    * `payload.points` is `[[lat, lng], …]`, exactly as `/dashboard/ai-geo/` returns them.
    */
   function update(payload) {
-    var points = (payload && payload.points) || [];
+    const points = (payload && payload.points) || [];
     lastPoints = points;
 
     if (typeof L === 'undefined') {
@@ -202,4 +203,4 @@
   }
 
   MaitAI.dashboardMap = { update: update };
-})(window.MaitAI, jQuery);
+})(window.MaitAI);

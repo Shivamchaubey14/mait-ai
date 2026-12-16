@@ -241,9 +241,7 @@ window.MaitAI = window.MaitAI || {};
 
   /** Whether this MPP is currently covered by a Mait other than the one being edited. */
   function heldByOther(mpp) {
-    return (
-      !!mpp.mait_code && !(state.mait && mpp.mait_code === state.mait.sahayak_vendor_code)
-    );
+    return !!mpp.mait_code && !(state.mait && mpp.mait_code === state.mait.sahayak_vendor_code);
   }
 
   /** Which Mait holds this MPP today, as a pill — the reason to read the row. */

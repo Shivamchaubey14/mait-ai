@@ -880,7 +880,7 @@ a.btn:hover {
 }
 
 /* `--green-100`, not `--color-primary-wash`. The wash is `--green-50`, which is a paler colour
-   than the neutral tile it sits beside — #eaf7f1 against #eef1f3 — so the green tile came out
+   than the neutral tile it sits beside — `--green-50` against `--ink-50` — so the green tile came out
    *lighter* than the grey one and read as the card that had failed to load. The wash is the
    right green behind small text, where it carries a 4.6:1 pill; it is simply too thin to tint
    a card. One step along the ramp puts this level with the blue tile next to it, and the
@@ -1003,6 +1003,14 @@ a.btn:hover {
    panel's edges. */
 .panel__head--flush {
   padding: var(--space-4) var(--space-4) 0;
+}
+
+/* The right-hand side of a panel head when it holds more than one thing — a count beside a
+   button — kept on one line and spaced like the head itself. */
+.panel__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
 }
 
 .panel__title {
@@ -1771,7 +1779,7 @@ a.btn:hover {
 
 .lightbox__count,
 .lightbox__hint {
-  color: var(--ink-300, #8b9ba5);
+  color: var(--ink-300);
 }
 
 .lightbox__hint:empty,

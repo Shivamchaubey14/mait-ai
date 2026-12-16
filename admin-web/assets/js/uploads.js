@@ -810,7 +810,11 @@
     resetFileProgress();
 
     MaitAI.api
-      .download('/admin/uploads/' + encodeURIComponent(fileDl.id) + '/file/', name, showFileProgress)
+      .download(
+        '/admin/uploads/' + encodeURIComponent(fileDl.id) + '/file/',
+        name,
+        showFileProgress
+      )
       .then(function () {
         // Left on screen for a beat so the operator sees it finish, then the dialog closes.
         window.setTimeout(closeFileDialog, 1000);
