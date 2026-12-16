@@ -52,7 +52,9 @@
       (cycle.is_current ? ' ' + ui.pill('Current', 'info') : '') +
       (cycle.pouring_days
         ? '<span class="cycle-row__days">' +
-          ui.escapeHtml(cycle.pouring_days + (cycle.pouring_days === 1 ? ' pouring day' : ' pouring days')) +
+          ui.escapeHtml(
+            cycle.pouring_days + (cycle.pouring_days === 1 ? ' pouring day' : ' pouring days')
+          ) +
           '</span>'
         : '') +
       '</td>' +
@@ -133,7 +135,10 @@
       $('#current-qty').text(ui.number(Number(current.qty)) + ' L');
       $('#current-ai').text(moneyOrDash(current.ai_taken));
       $('#current-foot').text(
-        ui.date(current.from_date) + ' – ' + ui.date(current.to_date) + ' · milk left to recover from'
+        ui.date(current.from_date) +
+          ' – ' +
+          ui.date(current.to_date) +
+          ' · milk left to recover from'
       );
       $('#current-tile').removeClass('tile--info').addClass('tile--good');
     } else {
@@ -274,7 +279,11 @@
       $('#member-search').val('');
       hideResults();
       if (window.history && window.history.replaceState) {
-        window.history.replaceState(null, '', 'member-procurement.html?code=' + encodeURIComponent(code));
+        window.history.replaceState(
+          null,
+          '',
+          'member-procurement.html?code=' + encodeURIComponent(code)
+        );
       }
       load(String(code));
     });

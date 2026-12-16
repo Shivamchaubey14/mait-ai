@@ -362,9 +362,17 @@
       const c2y = pts[i + 1].y - (m[i + 1] * dx[i]) / 3;
       d +=
         ' C ' +
-        c1x.toFixed(2) + ' ' + c1y.toFixed(2) + ', ' +
-        c2x.toFixed(2) + ' ' + c2y.toFixed(2) + ', ' +
-        pts[i + 1].x.toFixed(2) + ' ' + pts[i + 1].y.toFixed(2);
+        c1x.toFixed(2) +
+        ' ' +
+        c1y.toFixed(2) +
+        ', ' +
+        c2x.toFixed(2) +
+        ' ' +
+        c2y.toFixed(2) +
+        ', ' +
+        pts[i + 1].x.toFixed(2) +
+        ' ' +
+        pts[i + 1].y.toFixed(2);
     }
     return d;
   }
@@ -1016,7 +1024,7 @@
     MaitAI.ui.queueLink('carry-forward', payload.count);
 
     const owed =
-      payload.total != null
+      payload.total !== null && payload.total !== undefined
         ? '₹' + Number(payload.total).toLocaleString('en-IN', { maximumFractionDigits: 0 })
         : '₹0';
     const n = payload.count || 0;
@@ -1306,7 +1314,7 @@
     // indeterminate stripe while the server assembles the workbook, then a real fraction once
     // bytes arrive against a known length, then green when the file is saved or red if it failed.
     function carrySetFraction(fraction) {
-      var $bar = $('#carry-bar');
+      const $bar = $('#carry-bar');
       if (fraction === null || fraction === undefined) {
         $bar.addClass('is-indeterminate');
         $('#carry-fill').css('width', '30%');
@@ -1317,9 +1325,9 @@
     }
 
     $('#carry-export').on('click', function () {
-      var $btn = $('#carry-export');
-      var $label = $('#carry-export-label');
-      var $status = $('#carry-status');
+      const $btn = $('#carry-export');
+      const $label = $('#carry-export-label');
+      const $status = $('#carry-status');
 
       if ($btn.prop('disabled')) {
         return;
@@ -1344,7 +1352,7 @@
               $status.text('Downloading…');
               $label.text('Downloading…');
             } else {
-              var pct = Math.round(progress.fraction * 100);
+              const pct = Math.round(progress.fraction * 100);
               $status.text('Downloading… ' + pct + '%');
               $label.text(pct + '%');
             }

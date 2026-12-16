@@ -39,7 +39,9 @@
       $card.removeClass('is-set');
     } else {
       $card.addClass('is-set');
-      $meta.text(files[field].length > 1 ? files[field].length + ' files chosen' : files[field][0].name);
+      $meta.text(
+        files[field].length > 1 ? files[field].length + ' files chosen' : files[field][0].name
+      );
     }
     $('#compile').prop('disabled', !allChosen());
   }
@@ -81,7 +83,9 @@
   function actionRow(a) {
     const chips = (a.remove || [])
       .map(function (r) {
-        return '<span class="chip">' + ui.escapeHtml(r.product) + ' · ' + rupees(r.value) + '</span>';
+        return (
+          '<span class="chip">' + ui.escapeHtml(r.product) + ' · ' + rupees(r.value) + '</span>'
+        );
       })
       .join('');
     // "No milk on record" members have their whole demand removed (nothing to deduct from);
@@ -131,7 +135,11 @@
         })
         .join(', ');
       bits.push(
-        '<strong>' + s.unmatched_total + ' product(s) had no rate</strong> and were not valued: ' + names + '.'
+        '<strong>' +
+          s.unmatched_total +
+          ' product(s) had no rate</strong> and were not valued: ' +
+          names +
+          '.'
       );
     }
     if (s.skipped_status) {

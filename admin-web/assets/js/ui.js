@@ -450,15 +450,25 @@ window.MaitAI = window.MaitAI || {};
         const label = [hover.title, hover.detail].filter(Boolean).join(', ');
         codeAttrs =
           ' class="table__sub table__sub--hover" tabindex="0"' +
-          ' data-hovercard-title="' + escapeAttr(hover.title || '') + '"' +
-          ' data-hovercard-detail="' + escapeAttr(hover.detail || '') + '"' +
-          ' aria-label="' + escapeAttr(code + ' — ' + label) + '"';
+          ' data-hovercard-title="' +
+          escapeAttr(hover.title || '') +
+          '"' +
+          ' data-hovercard-detail="' +
+          escapeAttr(hover.detail || '') +
+          '"' +
+          ' aria-label="' +
+          escapeAttr(code + ' — ' + label) +
+          '"';
       }
       return (
         '<span class="table__name">' +
         escapeHtml(name || '—') +
         '</span>' +
-        '<span' + codeAttrs + '>' + escapeHtml(code) + '</span>'
+        '<span' +
+        codeAttrs +
+        '>' +
+        escapeHtml(code) +
+        '</span>'
       );
     },
 

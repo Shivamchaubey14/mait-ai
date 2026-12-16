@@ -270,13 +270,7 @@
         $('#procurement-count').text(
           cycles.length ? cycles.length + (cycles.length === 1 ? ' cycle' : ' cycles') : ''
         );
-        ui.rows(
-          $('#procurement-rows'),
-          shown,
-          cycleRow,
-          'No milk procurement on record yet.',
-          6
-        );
+        ui.rows($('#procurement-rows'), shown, cycleRow, 'No milk procurement on record yet.', 6);
       })
       .fail(function () {
         ui.rows($('#procurement-rows'), [], cycleRow, 'Could not load her milk procurement.', 6);

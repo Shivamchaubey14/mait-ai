@@ -39,7 +39,6 @@
   background: var(--color-warning);
 }
 
-
 /* --- bar chart ------------------------------------------------------------------------
    Plain CSS rather than a charting library. Two grouped series over a fortnight does not
    justify 200KB of vendor script on a page that renders member PII — Chart.js earns its
@@ -63,14 +62,14 @@
   overflow: hidden;
   /* A soft neutral — no raster basemap, so this is the "outside UP" backdrop the faint
      district outlines sit on. */
-  background: #eef1f4;
+  background: var(--ink-50);
   isolation: isolate;
 }
 
 .ai-map .leaflet-container {
   font: inherit;
   /* A hair darker than the district land-fill, so the outline of UP reads against it. */
-  background: #e4eaef;
+  background: var(--map-backdrop);
 }
 
 /* Legend styles — kept for any future keyed overlay; the points-only map uses no legend. */
@@ -1085,7 +1084,6 @@ button.panel__link {
       opacity: 0;
     }
   }
-
 }
 
 /* The day being read gets its faint vertical band from `.chart__col--active`; the band eases
