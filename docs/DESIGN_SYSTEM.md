@@ -273,15 +273,31 @@ secondary (`Export`) and at most one green primary. Never two greens.
   blocked. Full width, above the content it qualifies.
 - **Progress bar** — for a proportion that has a target: coverage, leaderboard standing.
   Green when on track, yellow when behind.
+- **Detail dialog**: a record opened over its list (the verification evidence, for one). The
+  bar holds the title, the record's pill and the close button at the far right; it never
+  scrolls. Below it a padded body (`--space-5`, `--space-4` on phones) scrolls on its own, so
+  nothing meets the dialog's edge or is cut off. The body is panel cards: three columns from
+  1100px with the decision column staying in view, two on tablets with the decision full width
+  below, one on phones.
 
 **Empty and partial states** are written out, not left blank: `No Mait assigned`,
 `Cannot record events`, `Waiting — phone offline`. A blank cell in an admin table reads as a
 bug in the portal rather than a fact about the row.
+A photo whose file is gone gets the same treatment: a pale tile reading `Photo not available`
+where the image would be, never the browser's broken-image icon.
+
+When a panel head carries more than one thing on its right, such as a count beside a button,
+wrap them in `.panel__actions` so they share one line and the head's spacing.
 
 **Charts** — themed from the chart tokens, in order: `--chart-1` green, `--chart-2` ink,
 `--chart-3` blue, `--chart-4` pale green, `--chart-5` pale ink. `--chart-alert` is yellow and is
 reserved for alerts and highlighted series, so a yellow line always means "look here" — which is
 also why yellow is never used as an ordinary series colour.
+
+**The dashboard map** takes its colours from tokens too: `--map-backdrop` around the state,
+`--map-land` for the districts, `--map-border` for their outlines and `--map-point` for the AI
+dots. Leaflet paints a canvas and needs plain values, so `map.js` reads the tokens with
+`getComputedStyle` when it draws. A colour written into the script would escape the palette.
 
 ## Coloured screen pattern (zonal manager and store keeper apps)
 

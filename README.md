@@ -76,6 +76,11 @@ python manage.py migrate
 python manage.py runserver
 ```
 
+No Redis on the machine? Set `DEV_LOCMEM_CACHE=1` before starting (PowerShell:
+`$env:DEV_LOCMEM_CACHE='1'`). The cache, login throttling and OTP pacing then live in the
+process's memory: fine for one developer, never for a server. On Windows,
+`dev_start_all.ps1` does this for you when nothing is listening on port 6379.
+
 ## Branching
 
 `main` is production and always deployable. `develop` is the integration branch. Nothing

@@ -59,6 +59,18 @@ develop ──●────●───────●────────
    granularity. Tag `vX.Y.Z`. Back-merge into `develop`.
 6. Production deploy runs from the tag behind a manual approval gate.
 
+### Release checklist
+
+1. Merge the feature PRs into `develop`.
+2. Push `release/x.y.z` from `develop` and open a PR into `main`.
+3. Merge it with **Create a merge commit**. Both protected branches ask for one approving
+   review, and GitHub does not let you approve your own PR, so a sole maintainer ticks
+   *Merge without waiting for requirements to be met*.
+4. *Actions -> Deploy live* updates the office server (`docs/DEPLOY_LIVE.md`). It waits for the
+   backend tests when `backend/` changed, then checks out, migrates and health-checks.
+5. Tag the merge commit: `git tag -a vX.Y.Z origin/main -m "Release X.Y.Z"`, then
+   `git push origin vX.Y.Z`.
+
 ### Hotfixes
 
 Cut from `main`, PR back into `main`, tag a patch version, then immediately back-merge into
