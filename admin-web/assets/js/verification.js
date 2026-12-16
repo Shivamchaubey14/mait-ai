@@ -73,6 +73,10 @@
         $('[data-kpi="duplicates-foot"]').text(
           ui.number(data.exact_duplicate_events) + ' exact match'
         );
+        // Nothing to open when nothing collides: the line stays, quieter, and the card stops
+        // reacting (verification.css).
+        $('#open-dupes').prop('disabled', !data.duplicate_events);
+        $('#open-dupes-label').text(data.duplicate_events ? 'See the photos' : 'None on file');
 
         // The tile is the whole recorded value behind flagged bands; the exposure dict is keyed by
         // band for anyone who wants the split later.
@@ -584,6 +588,326 @@
   // ------------------------------------------------------------------------------------
   let searchTimer = null;
 
+  // ------------------------------------------------------------------------------------
+  // Duplicate photos — the list behind the tile
+  // ------------------------------------------------------------------------------------
+  // One row per event whose proof photo collides with another event's. Opening a row puts the
+  // photo beside the ones it matches: a count on a tile says something is wrong, the pictures
+  // say what. Same shape as the dashboard's queues (queue-modal.js): rows that open in place,
+  // one at a time, and nothing left loaded once the dialog closes.
+  const dupesDialog = document.getElementById('dupes');
+  const dupes = { kind: '', offset: 0, total: 0, exact: 0, rows: [] };
+
+  const CHEVRON =
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" ' +
+    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<path d="M9 6l6 6-6 6" /></svg>';
+
+  const MATCH_KIND = {
+    exact: { label: 'Exact copy', tone: 'bad' },
+    near: { label: 'Near-identical', tone: 'warn' },
+  };
+
+  function plural(n, one, many) {
+    return ui.number(n) + ' ' + (n === 1 ? one : many);
+  }
+
+  function dupesQuery() {
+    const params = ['limit=' + PAGE, 'offset=' + dupes.offset];
+    if (dupes.kind) {
+      params.push('kind=' + dupes.kind);
+    }
+    return '/admin/ai-verification/duplicates/?' + params.join('&');
+  }
+
+  function loadDupes(reset) {
+    const $list = $('#dupes-list');
+    if (reset) {
+      dupes.offset = 0;
+      dupes.rows = [];
+      $list.attr('aria-busy', 'true').html('<p class="queue__empty">Loading duplicate photos…</p>');
+    }
+    return api
+      .request({ path: dupesQuery() })
+      .done(function (data) {
+        dupes.total = data.count;
+        dupes.exact = data.exact_events;
+        dupes.rows = dupes.rows.concat(data.results || []);
+        renderDupes();
+      })
+      .fail(function (problem) {
+        $list
+          .removeAttr('aria-busy')
+          .html('<p class="queue__empty">' + escape(api.problemToLines(problem)[0]) + '</p>');
+      });
+  }
+
+  function dupeThumb(url, alt) {
+    const src = api.mediaUrl(url);
+    return src
+      ? '<img src="' + escape(src) + '" alt="' + escape(alt) + '" loading="lazy">'
+      : '<span class="verif__photo-blank">No photo</span>';
+  }
+
+  function dupeRow(row, index) {
+    const exact = row.exact_count
+      ? '<small>' + plural(row.exact_count, 'exact copy', 'exact copies') + '</small>'
+      : '';
+    return (
+      '<article class="queue__entry" data-index="' +
+      index +
+      '">' +
+      '<button class="queue__summary verif__dupe-summary" type="button" aria-expanded="false">' +
+      '<span class="queue__chevron" aria-hidden="true">' +
+      CHEVRON +
+      '</span>' +
+      '<span class="verif__dupe-thumb">' +
+      dupeThumb(row.thumbnail_url || row.photo_url, 'Proof photo') +
+      '</span>' +
+      '<span class="queue__who">' +
+      ui.identity(row.mait_name || '—', row.mpp_name || row.mpp_code) +
+      '</span>' +
+      '<span class="verif__dupe-owner">' +
+      escape(row.owner_name || '') +
+      '</span>' +
+      '<span class="queue__when">' +
+      escape(row.performed_at ? ui.dateTime(row.performed_at) : '') +
+      '</span>' +
+      '<span>' +
+      riskBadge(row.risk_level) +
+      '</span>' +
+      '<span class="verif__dupe-count">' +
+      plural(row.matches.length, 'match', 'matches') +
+      exact +
+      '</span>' +
+      '</button></article>'
+    );
+  }
+
+  function renderDupes() {
+    const $list = $('#dupes-list').removeAttr('aria-busy');
+    const scope = {
+      '': ' with a matching photo · ' + ui.number(dupes.exact) + ' with an exact copy',
+      exact: ' with an exact copy on another event',
+      near: ' with a near-identical photo on another event',
+    };
+    $('#dupes-tally').text(plural(dupes.total, 'event', 'events') + scope[dupes.kind]);
+    if (!dupes.rows.length) {
+      $list.html(
+        '<p class="queue__empty">' +
+          (dupes.kind ? 'No events with this kind of match.' : 'No duplicate photos on file.') +
+          '</p>'
+      );
+      return;
+    }
+    let html = dupes.rows.map(dupeRow).join('');
+    if (dupes.rows.length < dupes.total) {
+      html +=
+        '<div class="verif__dupe-more"><button class="btn btn--soft" type="button" ' +
+        'id="dupes-more">Show more</button></div>';
+    }
+    $list.html(html);
+  }
+
+  /** This photo, then every photo it matches: the order the lightbox steps through them. */
+  function dupeGallery(row) {
+    const items = [
+      {
+        src: api.mediaUrl(row.photo_url),
+        alt: 'Proof photo',
+        caption: 'This event · ' + (row.mait_name || '') + ' · ' + ui.dateTime(row.performed_at),
+      },
+    ];
+    row.matches.forEach(function (m) {
+      items.push({
+        src: api.mediaUrl(m.photo_url),
+        alt: 'Matching photo',
+        caption:
+          (MATCH_KIND[m.kind] || MATCH_KIND.near).label +
+          ' · event #' +
+          m.matched_event_id +
+          ' · ' +
+          (m.mait_name || '') +
+          ' · ' +
+          ui.dateTime(m.performed_at),
+      });
+    });
+    return items;
+  }
+
+  function dupeFigure(url, index, alt, caption) {
+    return (
+      '<figure class="verif__dupe-figure">' +
+      '<button class="verif__dupe-photo" type="button" data-dupe-photo="' +
+      index +
+      '" aria-label="Open ' +
+      escape(alt.toLowerCase()) +
+      ' full size">' +
+      dupeThumb(url, alt) +
+      '</button>' +
+      '<figcaption>' +
+      caption +
+      '</figcaption>' +
+      '</figure>'
+    );
+  }
+
+  function dupeDetail(row) {
+    const self = dupeFigure(
+      row.photo_url || row.thumbnail_url,
+      0,
+      'Proof photo',
+      '<strong>Event #' +
+        row.event_id +
+        '</strong>' +
+        '<span>' +
+        escape(row.owner_name || '') +
+        '</span>' +
+        '<span>' +
+        escape(ui.dateTime(row.performed_at)) +
+        '</span>'
+    );
+    const matches = row.matches
+      .map(function (m, i) {
+        const kind = MATCH_KIND[m.kind] || MATCH_KIND.near;
+        return (
+          '<li>' +
+          dupeFigure(
+            m.thumbnail_url || m.photo_url,
+            i + 1,
+            'Matching photo',
+            '<span class="verif__dupe-tags">' +
+              ui.pill(kind.label, kind.tone) +
+              (m.kind === 'near' ? '<span>distance ' + escape(m.distance) + '</span>' : '') +
+              '</span>' +
+              '<strong>Event #' +
+              m.matched_event_id +
+              '</strong>' +
+              '<span>' +
+              escape(m.mait_name || '') +
+              '</span>' +
+              '<span>' +
+              escape(ui.dateTime(m.performed_at)) +
+              '</span>'
+          ) +
+          '</li>'
+        );
+      })
+      .join('');
+    return (
+      '<div class="queue__detail verif__dupe-detail">' +
+      '<div>' +
+      '<p class="verif__dupe-heading">This photo</p>' +
+      self +
+      '<button class="btn btn--soft btn--sm verif__dupe-evidence" type="button" ' +
+      'data-dupe-evidence="' +
+      row.event_id +
+      '">Open evidence</button>' +
+      '</div>' +
+      '<div>' +
+      '<p class="verif__dupe-heading">Matches ' +
+      plural(row.matches.length, 'photo', 'photos') +
+      ' on other events</p>' +
+      '<ul class="verif__dupe-grid">' +
+      matches +
+      '</ul>' +
+      '</div>' +
+      '</div>'
+    );
+  }
+
+  function toggleDupe($entry) {
+    const open = $entry.hasClass('is-open');
+    // One at a time, as on the dashboard: two open rows is two answers to a question about one.
+    $('#dupes-list')
+      .find('.queue__entry')
+      .removeClass('is-open')
+      .find('.queue__summary')
+      .attr('aria-expanded', 'false');
+    $('#dupes-list').find('.queue__detail').remove();
+    if (open) {
+      return;
+    }
+    const row = dupes.rows[Number($entry.data('index'))];
+    if (!row) {
+      return;
+    }
+    $entry.addClass('is-open').find('.queue__summary').attr('aria-expanded', 'true');
+    const $detail = $(dupeDetail(row)).appendTo($entry);
+    // A file that is gone gets the portal's blank tile, not a broken-image icon.
+    $detail.find('img').one('error', function () {
+      $(this).replaceWith('<span class="verif__photo-blank">Photo not available</span>');
+    });
+  }
+
+  function openDupes() {
+    dupes.kind = '';
+    $('[data-dupes-kind]')
+      .removeClass('is-active')
+      .filter('[data-dupes-kind=""]')
+      .addClass('is-active');
+    if (dupesDialog && !dupesDialog.open) {
+      dupesDialog.showModal();
+    }
+    loadDupes(true);
+  }
+
+  function wireDupes() {
+    const $dialog = $(dupesDialog);
+
+    $('#open-dupes').on('click', openDupes);
+    $('#dupes-close').on('click', function () {
+      dupesDialog.close();
+    });
+
+    $dialog.on('click', '[data-dupes-kind]', function () {
+      $('[data-dupes-kind]').removeClass('is-active');
+      $(this).addClass('is-active');
+      dupes.kind = $(this).attr('data-dupes-kind') || '';
+      loadDupes(true);
+    });
+
+    $dialog.on('click', '.queue__summary', function () {
+      toggleDupe($(this).closest('.queue__entry'));
+    });
+
+    $dialog.on('click', '#dupes-more', function () {
+      $(this).prop('disabled', true).text('Loading…');
+      dupes.offset += PAGE;
+      loadDupes(false);
+    });
+
+    $dialog.on('click', '[data-dupe-photo]', function () {
+      const row = dupes.rows[Number($(this).closest('.queue__entry').data('index'))];
+      if (row && MaitAI.lightbox) {
+        MaitAI.lightbox.open(dupeGallery(row), Number($(this).data('dupe-photo')));
+      }
+    });
+
+    // Stacks the evidence view over this list, so closing it comes back here with the row
+    // still open.
+    $dialog.on('click', '[data-dupe-evidence]', function () {
+      openDetail($(this).data('dupe-evidence'));
+    });
+
+    // Clicking the dark area outside closes it, as on the dashboard's queues.
+    $dialog.on('click', function (e) {
+      if (e.target !== dupesDialog) {
+        return;
+      }
+      const r = dupesDialog.getBoundingClientRect();
+      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) {
+        dupesDialog.close();
+      }
+    });
+
+    // Nothing left loaded behind a closed dialog: these rows carry farmers' and Maits' names.
+    $dialog.on('close', function () {
+      $('#dupes-list').empty();
+      dupes.rows = [];
+    });
+  }
+
   function wire() {
     $('[data-chips="risk"]').on('click', '.chip', function () {
       $('[data-chips="risk"] .chip').removeClass('is-active');
@@ -660,6 +984,7 @@
     }
     MaitAI.shell.mount();
     wire();
+    wireDupes();
     loadSummary();
     loadList(true);
   });
