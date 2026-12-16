@@ -400,9 +400,7 @@ def _latest_ai_by_member(member_ids):
 
 def _unsettled_rows(ledgers, members, ai_facts):
     """One row per member carrying a balance, heaviest first — see the section note."""
-    ordered = sorted(
-        ledgers.items(), key=lambda item: outstanding_balance(item[1]), reverse=True
-    )
+    ordered = sorted(ledgers.items(), key=lambda item: outstanding_balance(item[1]), reverse=True)
     for member_id, ledger in ordered:
         member = members.get(member_id)
         if member is None:
@@ -447,10 +445,7 @@ def unsettled_export(request):
     from .exception_details import unsettled_ai_ledgers
 
     ledgers = unsettled_ai_ledgers()
-    members = {
-        m.id: m
-        for m in Member.objects.filter(id__in=list(ledgers)).select_related("mpp")
-    }
+    members = {m.id: m for m in Member.objects.filter(id__in=list(ledgers)).select_related("mpp")}
     ai_facts = _latest_ai_by_member(list(ledgers))
 
     record_audit(
@@ -994,16 +989,14 @@ def _carry_forward_rows(members, demand_date, carry_by_member):
     responses={200: bytes},
 )
 @api_view(["GET"])
-@permission_classes([IsAdmin, in_section(PortalSection.REPORTS, PortalSection.AI_EVENTS)])
+@permission_classes([IsAdmin, in_section(PortalSection.SUGAM)])
 def sugam_export(request):
     # Scoped at the source, like every export: the rows leave the building as a file, so the
     # network they cover is narrowed here and not trusted to a query parameter.
     queryset = apply_scope(
         AIEvent.objects.select_related(
             "mpp", "mait", "member", "non_member", "payment", "semen_batch"
-        ).order_by(
-            "id"
-        ),
+        ).order_by("id"),
         request,
     )
 
@@ -1016,9 +1009,7 @@ def sugam_export(request):
 
     # Only finalised demands belong in a SUGAM file — Approved or Rejected. The unfinished
     # statuses are captures still in flight, which the demand has no line for yet.
-    queryset = queryset.filter(
-        status__in=[AIEvent.Status.COMPLETED, AIEvent.Status.CANCELLED]
-    )
+    queryset = queryset.filter(status__in=[AIEvent.Status.COMPLETED, AIEvent.Status.CANCELLED])
 
     # Dated on the event *day* (completion for a finished capture, else when it was started), the
     # same window the AI-event export and the dashboard use, with instants to clear the MySQL
@@ -1054,11 +1045,9 @@ def sugam_export(request):
     balance_by_member = {mid: outstanding_balance(led) for mid, led in ledgers.items()}
     carry_by_member = {mid: carried_into(led, demand_cycle) for mid, led in ledgers.items()}
 
-    carry_members = (
-        Member.objects.filter(
-            id__in=[mid for mid, bal in carry_by_member.items() if bal > 0]
-        ).select_related("mpp")
-    )
+    carry_members = Member.objects.filter(
+        id__in=[mid for mid, bal in carry_by_member.items() if bal > 0]
+    ).select_related("mpp")
     rows = _carry_forward_rows(carry_members, demand_date, carry_by_member) + _sugam_rows(
         events, demand_date, eligible_ids, balance_by_member
     )

@@ -19,11 +19,10 @@ not matter — but *splitting* them across files that are then loaded separately
 because a members file loaded before the MPPs it points at would fail on a half-loaded restore.
 So the rows are one file, and the manifest beside it is what makes the archive legible.
 
-**Super Admin alone.** Every other export here is gated by a portal section; this one is not,
-because it is not a section — it is the keys to the whole building. ``IsSuperAdmin`` is the
-same gate that guards nothing-else-comes-close actions, and it is the right height for a file
-that carries every farmer's Aadhaar, every Mait's bank account, and every password hash in the
-system.
+**Super Admin, or an admin given the Backup section.** It is the keys to the whole building: a
+file that carries every farmer's Aadhaar, every Mait's bank account, and every password hash in
+the system. A Super Admin holds it by role; anyone else only by an explicit grant on Users &
+roles, and it is never part of a default (``PortalSection.defaults``).
 
 **Taking it is recorded before it is built**, exactly as the audit export is and for the same
 reason: a backup that only logs the downloads which finished is a log with a gap precisely
@@ -45,8 +44,9 @@ from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework.decorators import api_view, permission_classes
 
+from apps.accounts.models import PortalSection
 from apps.core.models import AuditLog
-from apps.core.permissions import IsSuperAdmin
+from apps.core.permissions import IsAdmin, in_section
 from apps.core.services import record_audit
 
 #: Only the application's own tables. Django's machinery — content types, the permission rows,
@@ -114,14 +114,14 @@ def _dump_to(path: Path, app_labels: list[str]) -> None:
         "a row count per table) and `RESTORE.txt`.\n\n"
         "Restore onto any database with the migrations applied:\n"
         "`python manage.py loaddata data/maitai-data.json`\n\n"
-        "**Super Admin only, and the taking of it is itself recorded** in the audit trail "
-        "before the file is built — this archive carries every farmer's Aadhaar, every Mait's "
-        "bank details, and every password hash in the system."
+        "**Super Admin, or an admin given the Backup section.** Taking it is recorded in the "
+        "audit trail before the file is built — this archive carries every farmer's Aadhaar, "
+        "every Mait's bank details, and every password hash in the system."
     ),
     responses={200: bytes},
 )
 @api_view(["GET"])
-@permission_classes([IsSuperAdmin])
+@permission_classes([IsAdmin, in_section(PortalSection.BACKUP)])
 def database_backup(request):
     """Record that the backup was taken, then build and return it."""
     app_labels = _project_app_labels()

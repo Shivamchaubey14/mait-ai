@@ -72,7 +72,16 @@ class PortalSection(models.TextChoices):
 
     DASHBOARD = "dashboard", "Dashboard"
     UPLOADS = "uploads", "SAP upload"
+    # The three SAP tools under SAP upload, each its own grant: compiling SUGAM files, generating
+    # the SAP sale order, and editing the product -> material mappings that order is built from.
+    # They used to ride on `uploads`, so whoever ran imports also wrote sale orders.
+    SUGAM_COMPILE = "sugam-compile", "SUGAM Compiler"
+    SAP_SALE = "sap-sale", "SAP Sale Generator"
+    SAP_MAPPINGS = "sap-mappings", "SAP Mappings"
     AI_EVENTS = "ai-events", "AI events"
+    # The office's requests for an AI at a farmer's door. Its own grant rather than a corner of
+    # AI events: raising and following up requests is a call-desk job, not reading inseminations.
+    AI_SERVICE_REQUESTS = "ai-service-requests", "AI service requests"
     # The fraud-monitoring desk: who reviews flagged proof photos (duplicates, suspicious captures)
     # and records a verdict. Its own grant rather than a corner of AI events, because deciding that
     # a Mait's evidence is suspect is a different and more sensitive job than reading inseminations —
@@ -94,6 +103,9 @@ class PortalSection(models.TextChoices):
     PREGNANCY = "pregnancy", "Pregnancy"
     EXCEPTIONS = "exceptions", "Exceptions"
     REPORTS = "reports", "Reports"
+    # The SUGAM-format download, directly under Reports. Its own grant so the export a dairy files
+    # with can be handed to the person who files it without the rest of Reports.
+    SUGAM = "sugam", "Download SUGAM Format"
     # Its own section rather than a corner of Reports. Reports answers questions about the
     # work and carries no personal data; this one is a payment instruction, it leaves the
     # building with bank account numbers on it, and the account allowed to produce it is not
@@ -115,6 +127,20 @@ class PortalSection(models.TextChoices):
     # record of who did what, including who read a farmer's identity document, and the desk
     # that administers accounts is the one that answers for it.
     LOGS = "logs", "Audit log"
+    # A cold copy of the whole database: every farmer's Aadhaar, every Mait's bank account, every
+    # password hash. Grantable, so a trusted admin can take the nightly copy, but never part of a
+    # default — see DEFAULT_EXCLUDED — and a Super Admin has it by role.
+    BACKUP = "backup", "Backup"
+
+    @classmethod
+    def defaults(cls) -> list[str]:
+        """What an office account gets when nobody said which pages: everything but the backup."""
+        return [value for value in cls.values if value not in DEFAULT_EXCLUDED]
+
+
+# Sections never handed out implicitly. A new admin created without a word about access gets every
+# page — except the one that walks out of the building with the whole database.
+DEFAULT_EXCLUDED = frozenset({"backup"})
 
 
 class UserManager(BaseUserManager):
@@ -126,7 +152,7 @@ class UserManager(BaseUserManager):
         # the migration backfilled with. A caller that means "none" passes an empty list and
         # is left alone; silently creating a locked-out admin is what this avoids.
         if extra.get("role") in (Role.ADMIN, Role.NORMAL_USER) and "portal_sections" not in extra:
-            extra["portal_sections"] = list(PortalSection.values)
+            extra["portal_sections"] = PortalSection.defaults()
         user = self.model(username=username, **extra)
         if password:
             user.set_password(password)

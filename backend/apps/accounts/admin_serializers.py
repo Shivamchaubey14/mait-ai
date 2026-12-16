@@ -181,7 +181,7 @@ class AdminUserCreateSerializer(serializers.Serializer):
             attrs["portal_sections"] = []
         else:
             attrs["portal_sections"] = normalise_sections(
-                attrs.get("portal_sections", PortalSection.values)
+                attrs.get("portal_sections", PortalSection.defaults())
             )
         return attrs
 

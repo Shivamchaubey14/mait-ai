@@ -248,9 +248,7 @@ class MasterUploadViewSet(
     )
     @action(detail=False, methods=["post"], url_path="procurement-final")
     def procurement_final(self, request):
-        return self._accept(
-            request, DataUploadLog.UploadType.PROCUREMENT, is_final_payment=True
-        )
+        return self._accept(request, DataUploadLog.UploadType.PROCUREMENT, is_final_payment=True)
 
     @extend_schema(
         summary="Download the assignment sheet, already filled in",
@@ -657,9 +655,7 @@ class MemberViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.G
             # A Mait only ever works with their own MPPs' *active* members. An inactive ("No")
             # member has left the rolls; the office still needs her, so the portal (admins)
             # keeps seeing everyone, but the field app's search never surfaces her.
-            queryset = queryset.filter(
-                mpp__mait=mait, activation_status=Member.ACTIVE_STATUS
-            )
+            queryset = queryset.filter(mpp__mait=mait, activation_status=Member.ACTIVE_STATUS)
         # The members who cannot authorise a payment, asked for by name. `?mobile_no=` cannot
         # say it: the filter backend treats an empty value as no filter at all, so the screen
         # asking for "no number" was handed every member.
@@ -1547,7 +1543,7 @@ class SugamCompileView(APIView):
     download. Mirrors the SAP order generator's upload/stream shape.
     """
 
-    permission_classes = [IsAdmin, in_section(PortalSection.UPLOADS)]
+    permission_classes = [IsAdmin, in_section(PortalSection.SUGAM_COMPILE)]
     parser_classes = [MultiPartParser, FormParser]
 
     @extend_schema(
@@ -1559,7 +1555,12 @@ class SugamCompileView(APIView):
         demand_files = request.FILES.getlist("demand_files") or request.FILES.getlist("demand_file")
         rate_file = request.FILES.get("rate_file")
         money_file = request.FILES.get("money_file")
-        approved_only = str(request.data.get("approved_only", "1")) not in ("0", "false", "False", "")
+        approved_only = str(request.data.get("approved_only", "1")) not in (
+            "0",
+            "false",
+            "False",
+            "",
+        )
         dry_run = str(request.data.get("dry_run", "0")) not in ("0", "false", "False", "")
 
         if not demand_files:
@@ -1698,7 +1699,7 @@ class SapMemberMasterView(APIView):
     """What member master the SAP Sale Generator will reuse if none is uploaded — the latest one
     imported on the SAP upload page. The page shows this so the office need not re-upload it."""
 
-    permission_classes = [IsAdmin, in_section(PortalSection.UPLOADS)]
+    permission_classes = [IsAdmin, in_section(PortalSection.SAP_SALE)]
 
     def get(self, request):
         log = _latest_member_master_log()
@@ -1724,7 +1725,7 @@ class SapOrderGenerateView(APIView):
     ``dry_run`` request returns that summary as JSON only.
     """
 
-    permission_classes = [IsAdmin, in_section(PortalSection.UPLOADS)]
+    permission_classes = [IsAdmin, in_section(PortalSection.SAP_SALE)]
     parser_classes = [MultiPartParser, FormParser]
 
     @extend_schema(
@@ -1741,7 +1742,12 @@ class SapOrderGenerateView(APIView):
         member_file = request.FILES.get("member_file")
         material_file = request.FILES.get("material_file")  # optional
         order_date = (request.data.get("order_date") or "").strip()
-        approved_only = str(request.data.get("approved_only", "1")) not in ("0", "false", "False", "")
+        approved_only = str(request.data.get("approved_only", "1")) not in (
+            "0",
+            "false",
+            "False",
+            "",
+        )
         dry_run = str(request.data.get("dry_run", "0")) not in ("0", "false", "False", "")
 
         if not demand_files:
@@ -1770,8 +1776,11 @@ class SapOrderGenerateView(APIView):
 
         try:
             zip_bytes, summary = sap_order.generate(
-                demand_files, member_file, material_file,
-                approved_only=approved_only, order_date=order_date,
+                demand_files,
+                member_file,
+                material_file,
+                approved_only=approved_only,
+                order_date=order_date,
             )
         except ValueError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
@@ -1818,7 +1827,7 @@ class SapMappingViewSet(viewsets.ModelViewSet):
     (one flagged for the admin to confirm — the Ghee pack); fully editable here.
     """
 
-    permission_classes = [IsAdmin, in_section(PortalSection.UPLOADS)]
+    permission_classes = [IsAdmin, in_section(PortalSection.SAP_MAPPINGS)]
 
     def get_queryset(self):
         from .models import SapMaterialMapping
@@ -1840,7 +1849,7 @@ class SapCategoryViewSet(
     """Read + edit the three SAP category files' constants and column layout. No create/delete —
     the three categories (Cattle Feed / Ghee / AI) are fixed; only their fields are editable."""
 
-    permission_classes = [IsAdmin, in_section(PortalSection.UPLOADS)]
+    permission_classes = [IsAdmin, in_section(PortalSection.SAP_MAPPINGS)]
 
     def get_queryset(self):
         from .models import SapCategoryConfig
