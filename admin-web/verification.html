@@ -33,7 +33,19 @@
         <section class="tiles" aria-label="Summary">
           <article class="tile tile--info">
             <p class="tile__label">
-              <span class="tile__icon" aria-hidden="true"></span>
+              <span class="tile__icon" aria-hidden="true">
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M4 8h3l2-3h6l2 3h3v11H4z" />
+                  <circle cx="12" cy="13" r="3.5" />
+                </svg>
+              </span>
               Proofs on file
             </p>
             <p class="tile__value" data-kpi="total">—</p>
@@ -41,7 +53,18 @@
           </article>
           <article class="tile tile--warn">
             <p class="tile__label">
-              <span class="tile__icon" aria-hidden="true"></span>
+              <span class="tile__icon" aria-hidden="true">
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M5 21V4M5 4h11l-2 4 2 4H5" />
+                </svg>
+              </span>
               Flagged
             </p>
             <p class="tile__value" data-kpi="flagged">—</p>
@@ -49,23 +72,79 @@
           </article>
           <article class="tile tile--bad">
             <p class="tile__label">
-              <span class="tile__icon" aria-hidden="true"></span>
+              <span class="tile__icon" aria-hidden="true">
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M12 7v5l3 2" />
+                </svg>
+              </span>
               Waiting for review
             </p>
             <p class="tile__value" data-kpi="pending-review">—</p>
             <p class="tile__foot" data-kpi="pending-review-foot">Flagged, no verdict yet</p>
           </article>
-          <article class="tile tile--bad">
+          <article class="tile tile--bad verif__tile-opens">
             <p class="tile__label">
-              <span class="tile__icon" aria-hidden="true"></span>
+              <span class="tile__icon" aria-hidden="true">
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M9 9h11v11H9zM5 15H4V4h11v1" />
+                </svg>
+              </span>
               Duplicate photos
             </p>
             <p class="tile__value" data-kpi="duplicates">—</p>
             <p class="tile__foot" data-kpi="duplicates-foot"></p>
+            <!-- The whole card opens the list: this button's ::after covers it, so a click
+                 anywhere lands on a real button, keyboard and screen readers included. -->
+            <button
+              class="verif__tile-open"
+              id="open-dupes"
+              type="button"
+              aria-haspopup="dialog"
+              disabled
+            >
+              <span id="open-dupes-label">See the photos</span>
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M9 6l6 6-6 6" />
+              </svg>
+            </button>
           </article>
           <article class="tile tile--warn">
             <p class="tile__label">
-              <span class="tile__icon" aria-hidden="true"></span>
+              <span class="tile__icon" aria-hidden="true">
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M6 4h12M6 9h12M9 4c3.3 0 5 1.7 5 5s-1.7 5-5 5H6l7 7" />
+                </svg>
+              </span>
               Recorded value at risk
             </p>
             <p class="tile__value" data-kpi="exposure">—</p>
@@ -102,7 +181,18 @@
         <section class="panel" aria-labelledby="queue-title">
           <div class="panel__head">
             <h2 class="panel__title" id="queue-title">
-              <span class="panel__icon" aria-hidden="true"></span>
+              <span class="panel__icon" aria-hidden="true">
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M10 6h10M10 12h10M10 18h10M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2" />
+                </svg>
+              </span>
               Review queue
             </h2>
             <span class="panel__count" data-count="rows">—</span>
@@ -160,6 +250,40 @@
       <!-- The bar stays put; only this scrolls, so a long duplicate list never pushes the verdict
            form out of the dialog. -->
       <div class="verif__body" id="detail-body"></div>
+    </dialog>
+
+    <!-- Every proof photo that matches another event's, opened from the Duplicate photos tile. The
+         dashboard's queue pattern: a row per event, opened in place to show this photo beside the
+         ones it matches. "Open evidence" stacks the evidence view on top, so closing it comes back
+         here. -->
+    <dialog class="queue" id="dupes" aria-labelledby="dupes-title">
+      <div class="queue__bar">
+        <div class="verif__head">
+          <h2 class="queue__title" id="dupes-title">Duplicate photos</h2>
+          <p class="queue__sub">
+            Proof photos that match the photo on another AI event. Open a row to compare them.
+          </p>
+        </div>
+        <button class="queue__close" id="dupes-close" type="button" aria-label="Close">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M6 6l12 12M18 6L6 18" />
+          </svg>
+        </button>
+      </div>
+      <p class="queue__tally" id="dupes-tally"></p>
+      <div class="queue__chips chips" role="group" aria-label="Kind of match">
+        <button class="chip is-active" type="button" data-dupes-kind="">All matches</button>
+        <button class="chip chip--bad" type="button" data-dupes-kind="exact">Exact copies</button>
+        <button class="chip chip--warn" type="button" data-dupes-kind="near">Near-identical</button>
+      </div>
+      <div class="queue__list" id="dupes-list" aria-busy="true"></div>
     </dialog>
 
     <script src="assets/vendor/jquery-3.7.1.min.js"></script>

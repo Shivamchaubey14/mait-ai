@@ -57,6 +57,20 @@ What is **not** deployed by this pipeline: the mobile app (build an APK with
 `npx eas-cli build --platform android --profile preview`), Caddy's own configuration (a change
 to `infra/caddy/Caddyfile` takes effect when `start_all` is next run), and anything in `.env`.
 
+## Updating without the pipeline (paste and start)
+
+If GitHub is unreachable, a newer copy of the folder can be pasted over `D:\mait-ai` and
+started with `start_all`. Close the Mait tabs first, since Windows will not overwrite files
+a running server holds open. `start-https.ps1` then brings the server up to date before
+Django starts:
+
+1. **Packages:** if `backend\requirements\*.txt` changed since the last start, it reinstalls
+   them once (the hash is kept in `backend\.venv\requirements.sha256`).
+2. **Database:** if the code has migrations the database lacks, it dumps the database to
+   `D:\mait-ai-backups\before-update-<time>.sql` and then applies them.
+
+If either step fails, Django is not started and the window says why.
+
 ## Safety
 
 * The repository is public. The deploy workflow has **no `pull_request` trigger** and the job
@@ -95,3 +109,19 @@ Running it again is safe.
 
 **Going back to the old way:** restore `D:\start_all.ps1.before-cicd.bak`, disable the two
 scheduled tasks, and run `start_all`.
+
+## Troubleshooting the set-up
+
+* **`iwr : 404: Not Found`, then `ver.ps1` or the token "is not recognized":** the long command
+  wrapped when pasted and PowerShell ran the pieces separately. Paste one short line at a time:
+  `$b = 'https://raw.githubusercontent.com/Shivamchaubey14/mait-ai/main'`, then
+  `iwr "$b/scripts/deploy/setup-live-server.ps1" -OutFile $env:TEMP\s.ps1`, then
+  `powershell -ExecutionPolicy Bypass -File $env:TEMP\s.ps1 -RunnerToken <token>`.
+* **`Http response code: NotFound` while registering the runner:** the token has expired (they
+  last one hour). Take a new one from *New self-hosted runner* and run the last line again. The
+  set-up skips what it already did.
+* **"Destination Folder Access Denied" while pasting the folder:** the running server holds its
+  files open. Do not paste at all: the set-up fetches the code itself. Close the Mait tabs and
+  run it.
+* **"Access is denied" from the set-up itself:** the folder was created by an administrator.
+  Run PowerShell as administrator and run it again.

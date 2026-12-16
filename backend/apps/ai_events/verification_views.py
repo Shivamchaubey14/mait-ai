@@ -1,12 +1,14 @@
 """
 AI Service Verification & Fraud Monitoring — the admin surface over the verification results.
 
-Four endpoints, all admin-only and behind the ``verification`` portal section:
+Five endpoints, all admin-only and behind the ``verification`` portal section:
 
 * ``summary``  — the headline tiles: how many proofs, how many at each risk band, how many still
   unreviewed, duplicate/anomaly counts, and the recorded payment value sitting behind each band.
 * ``list``     — the queue itself: flagged events, filterable by band, status, review state, Mait,
   MPP and date, newest first.
+* ``duplicates`` — every event whose proof photo collides with another event's, each with the
+  photos it collides with, so the duplicate tile opens onto the pictures rather than a number.
 * ``detail``   — one event's whole evidence picture: both photos, the duplicate collisions, the
   GPS, the reasons, and the trail of review verdicts.
 * ``review``   — record a reviewer's verdict (approve / reject / recapture / escalate /
@@ -20,7 +22,7 @@ not an estimate — "do not fabricate financial numbers".
 from __future__ import annotations
 
 import django_filters
-from django.db.models import Count, Q, Sum
+from django.db.models import Count, Prefetch, Q, Sum
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
@@ -82,12 +84,10 @@ def summary(request):
     results = _scoped_results(request)
 
     by_risk = {
-        row["risk_level"]: row["n"]
-        for row in results.values("risk_level").annotate(n=Count("id"))
+        row["risk_level"]: row["n"] for row in results.values("risk_level").annotate(n=Count("id"))
     }
     by_status = {
-        row["status"]: row["n"]
-        for row in results.values("status").annotate(n=Count("id"))
+        row["status"]: row["n"] for row in results.values("status").annotate(n=Count("id"))
     }
 
     flagged = results.filter(risk_level__in=FLAGGED_BANDS)
@@ -217,6 +217,90 @@ class VerificationListView(ListAPIView):
 
 
 # --------------------------------------------------------------------------------------
+# Duplicates
+# --------------------------------------------------------------------------------------
+DUPLICATES_PAGE_MAX = 100
+
+
+def _match_row(m: DuplicateMatch) -> dict:
+    other = m.matched_event
+    return {
+        "matched_event_id": m.matched_event_id,
+        "kind": m.kind,
+        "distance": m.distance,
+        "mait_name": other.mait.name if other.mait_id else "",
+        "performed_at": other.performed_at,
+        # Root-relative, like every proof photo here; the portal builds the URL.
+        "thumbnail_url": other.ai_photo_thumbnail_url,
+        "photo_url": other.ai_photo_url,
+    }
+
+
+@extend_schema(
+    summary="Events whose proof photo matches another event's",
+    description="The rows behind the duplicate tile: each event with a duplicate collision, newest "
+    "first, with the photos it collides with. `kind=exact` keeps only events with an identical "
+    "photo on file. Paged with `limit` (at most 100) and `offset`.",
+    responses={200: dict},
+)
+@api_view(["GET"])
+@permission_classes(VERIFICATION_PERMS)
+def duplicates(request):
+    kind = request.query_params.get("kind", "")
+    if kind not in ("", DuplicateMatch.Kind.EXACT, DuplicateMatch.Kind.NEAR):
+        raise ValidationError({"kind": "Use exact or near."})
+    try:
+        limit = min(max(int(request.query_params.get("limit", 50)), 1), DUPLICATES_PAGE_MAX)
+        offset = max(int(request.query_params.get("offset", 0)), 0)
+    except ValueError:
+        raise ValidationError({"limit": "limit and offset must be whole numbers."}) from None
+
+    results = _scoped_results(request).filter(event__duplicate_matches__isnull=False)
+    if kind:
+        results = results.filter(event__duplicate_matches__kind=kind)
+    results = results.distinct().order_by("-event__performed_at", "-id")
+
+    total = results.count()
+    exact = (
+        _scoped_results(request)
+        .filter(event__duplicate_matches__kind=DuplicateMatch.Kind.EXACT)
+        .values("event_id")
+        .distinct()
+        .count()
+    )
+    page = results.prefetch_related(
+        Prefetch(
+            "event__duplicate_matches",
+            queryset=DuplicateMatch.objects.select_related(
+                "matched_event", "matched_event__mait"
+            ).order_by("distance", "id"),
+        )
+    )[offset : offset + limit]
+
+    rows = []
+    for result in page:
+        event = result.event
+        matches = [_match_row(m) for m in event.duplicate_matches.all()]
+        rows.append(
+            {
+                "event_id": event.id,
+                "risk_level": result.risk_level,
+                "review_decision": result.review_decision,
+                "performed_at": event.performed_at,
+                "mait_name": event.mait.name if event.mait_id else "",
+                "mpp_code": event.mpp.mpp_code if event.mpp_id else "",
+                "mpp_name": event.mpp.mpp_name if event.mpp_id else "",
+                "owner_name": _owner_name(event),
+                "thumbnail_url": event.ai_photo_thumbnail_url,
+                "photo_url": event.ai_photo_url,
+                "exact_count": sum(1 for m in matches if m["kind"] == DuplicateMatch.Kind.EXACT),
+                "matches": matches,
+            }
+        )
+    return Response({"count": total, "exact_events": exact, "results": rows})
+
+
+# --------------------------------------------------------------------------------------
 # Detail
 # --------------------------------------------------------------------------------------
 @extend_schema(
@@ -238,21 +322,7 @@ def detail(request, event_id: int):
         .select_related("matched_event", "matched_event__mait")
         .order_by("distance", "id")
     )
-    duplicates = [
-        {
-            "matched_event_id": m.matched_event_id,
-            "kind": m.kind,
-            "distance": m.distance,
-            "mait_name": m.matched_event.mait.name if m.matched_event.mait_id else "",
-            "performed_at": m.matched_event.performed_at,
-            # Root-relative stored paths; the portal turns them into URLs with api.mediaUrl(),
-            # the same as every other proof photo it shows — absolutising here would bake in the
-            # wrong origin on the tunnel/dev path.
-            "thumbnail_url": m.matched_event.ai_photo_thumbnail_url,
-            "photo_url": m.matched_event.ai_photo_url,
-        }
-        for m in matches
-    ]
+    duplicates = [_match_row(m) for m in matches]
 
     reviews = [
         {
@@ -349,8 +419,9 @@ def review(request, event_id: int):
     result.review_note = note
     result.reviewed_by = request.user
     result.reviewed_at = timezone.now()
-    result.save(update_fields=["review_decision", "review_note", "reviewed_by", "reviewed_at",
-                               "updated_at"])
+    result.save(
+        update_fields=["review_decision", "review_note", "reviewed_by", "reviewed_at", "updated_at"]
+    )
 
     # STATE_CHANGE: the verdict changes the evidence's review state. The decision and band go in
     # meta so the trail says what was decided and against what risk, without a new action verb.

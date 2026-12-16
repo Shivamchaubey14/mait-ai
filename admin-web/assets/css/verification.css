@@ -320,3 +320,219 @@
   padding-bottom: 0;
   border-bottom: 0;
 }
+
+/* --- the Duplicate photos tile opens the list ---------------------------------------------
+   `.tile--linked` without the anchor: the card is an <article>, and the button inside it carries
+   the click. Its ::after is stretched over the whole card, so a click anywhere on the tile lands
+   on a real button and Enter, Space and screen readers come free. The lift on hover says it is
+   clickable, as on the dashboard's linked tile; the "See the photos" line says what it opens. */
+.verif__tile-opens {
+  position: relative;
+  transition:
+    transform 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.verif__tile-opens:has(.verif__tile-open:not([disabled])):hover,
+.verif__tile-opens:has(.verif__tile-open:focus-visible) {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-card);
+}
+
+.verif__tile-open {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--color-error);
+  cursor: pointer;
+}
+
+.verif__tile-open::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.verif__tile-open svg {
+  width: 14px;
+  height: 14px;
+}
+
+.verif__tile-open:focus-visible {
+  outline: none;
+}
+
+.verif__tile-open:focus-visible::after {
+  outline: 2px solid var(--color-error);
+  outline-offset: 2px;
+}
+
+/* Nothing on file: the line stays, quieter, and the card no longer reacts. */
+.verif__tile-open[disabled] {
+  color: var(--color-text-muted);
+  font-weight: 400;
+  cursor: default;
+}
+
+.verif__tile-open[disabled] svg {
+  display: none;
+}
+
+/* --- the duplicates list ------------------------------------------------------------------ */
+/* The queue's row, with a thumbnail in it: chevron, photo, who, farmer, when, risk, matches. */
+.verif__dupe-summary {
+  grid-template-columns: 16px 48px minmax(0, 1.6fr) minmax(0, 1.2fr) 8.5rem 5.5rem 6.5rem;
+}
+
+@media (max-width: 900px) {
+  .verif__dupe-summary {
+    grid-template-columns: 16px 48px minmax(0, 1fr);
+  }
+
+  /* Everything after the photo stacks in the third column. The dashboard's queue rule sends
+     these to column 2, which here is the 48px thumbnail column. */
+  .verif__dupe-summary > *:nth-child(n + 3) {
+    grid-column: 3;
+  }
+
+  .verif__dupe-summary .verif__dupe-count {
+    text-align: left;
+  }
+}
+
+.verif__dupe-thumb {
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--ink-50);
+}
+
+.verif__dupe-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.verif__dupe-owner {
+  font-size: var(--text-label);
+  color: var(--color-text);
+}
+
+.verif__dupe-count {
+  font-family: var(--font-heading);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--color-ink);
+}
+
+.verif__dupe-count small {
+  display: block;
+  font-family: var(--font-body);
+  font-size: var(--text-caption);
+  color: var(--color-error);
+}
+
+.verif__dupe-more {
+  display: flex;
+  justify-content: center;
+  padding-top: var(--space-3);
+}
+
+/* Opened: this photo on the left, the photos it matches on the right — the comparison the
+   reviewer came for, side by side. */
+.verif__dupe-detail {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  align-items: start;
+}
+
+.verif__dupe-heading {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-text-muted);
+}
+
+.verif__dupe-figure {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  min-width: 0;
+}
+
+.verif__dupe-photo {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--ink-50);
+  cursor: zoom-in;
+}
+
+.verif__dupe-photo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.verif__dupe-photo:focus-visible {
+  outline: 2px solid var(--color-info);
+  outline-offset: 2px;
+}
+
+.verif__dupe-photo .verif__photo-blank {
+  height: 100%;
+}
+
+.verif__dupe-figure figcaption {
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--text-caption);
+  color: var(--color-text-muted);
+}
+
+.verif__dupe-figure figcaption strong {
+  font-size: var(--text-label);
+  color: var(--color-ink);
+}
+
+.verif__dupe-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.verif__dupe-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.verif__dupe-figure .btn {
+  justify-self: start;
+}
+
+@media (max-width: 900px) {
+  .verif__dupe-detail {
+    grid-template-columns: 1fr;
+  }
+}

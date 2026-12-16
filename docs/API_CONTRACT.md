@@ -580,7 +580,7 @@ say which bundle it came out of. Validate then answers `reason: "breed_required"
 | GET | `/admin/exceptions/{queue}/` | The detail behind any other Exceptions card, in one shared row shape (§9.9) | Admin |
 | GET | `/reports/export/` | Excel workbook (`.xlsx`) of AI events, query-filtered as the list is (`search` matches the SAP vendor too). Codes are text cells, so member, MPP and straw codes keep their leading zeros; carries `SAP vendor` beside `Member code` | Admin |
 | GET | `/reports/pregnancy/` | Excel workbook (`.xlsx`) of every pregnancy check: who agreed, who refused, who has not been visited (§9.11) | Admin |
-| GET | `/reports/sugam/` | Excel workbook (`.xlsx`) in the dairy's SUGAM demand format — one row per finalised AI event in the window (`date_from`/`date_to`). The demand date on every row is the window's last day; eligible members sort first, then members below the milk bar and non-members. Completed is **Approved**, cancelled is **Rejected** | Admin |
+| GET | `/reports/sugam/` | Excel workbook (`.xlsx`) in the dairy's SUGAM demand format — one row per finalised AI event in the window (`date_from`/`date_to`). The demand date on every row is the window's last day; eligible members sort first, then members below the milk bar and non-members. Completed is **Approved**, cancelled is **Rejected** | Admin · `sugam` |
 | GET | `/reports/unsettled/` | Excel workbook (`.xlsx`) of every member carrying an unrecovered AI (carry-forward) balance — the whole list behind the dashboard's Unsettled AI panel, heaviest first, with the cycles still carrying and the ₹ owed. Global (unscoped), like the panel | Admin |
 | GET | `/reports/mait-payment/` | A month's Mait payout, one row per Mait, for the preview on W18 (`?month=YYYY-MM`, default this month) | Admin |
 | GET | `/reports/mait-payment/export/` | The same month as the two-tab workbook the office reads | Admin |
@@ -622,6 +622,7 @@ has not been.
 | --- | --- | --- | --- |
 | GET | `/admin/ai-verification/summary/` | Headline tiles: proofs on file, counts by risk band (`low`/`medium`/`high`/`critical`) and processing status, how many flagged proofs still await a verdict, duplicate-photo and gallery-source totals, and `exposure` — the **recorded** verified-`Payment` value behind each flagged band (not an estimate). Zone-scoped | Admin · `verification` |
 | GET | `/admin/ai-verification/` | The review queue: one row per verification result, newest first. Filters: `risk_level`, `status`, `review_decision`, `reviewed` (bool), `flagged` (bool — medium and up), `mait`, `mpp_code`, `district_code`, `village_code`, `from_date`/`to_date` (on `performed_at`), `search` (Mait / MPP / farmer / straw no.). Paginated (`limit`/`offset`). Zone-scoped | Admin · `verification` |
+| GET | `/admin/ai-verification/duplicates/` | The rows behind the duplicate tile: each event whose proof photo collides with another event's, newest first, with `exact_count` and the `matches` it collides with (closest first: kind, distance, the matched event's Mait, date and photo, root-relative). `kind=exact\|near` narrows to events with that kind of match. Returns `{count, exact_events, results}`. Paginated (`limit` ≤ 100, `offset`). Zone-scoped | Admin · `verification` |
 | GET | `/admin/ai-verification/{event_id}/` | One event's whole evidence picture: proof photo + animal registration photo (root-relative, via `api.mediaUrl`), the per-check results and risk reasons, GPS, the duplicate collisions (exact/near, with the matched event's photo and Mait), and the append-only trail of review verdicts. 404 if out of scope or not yet verified | Admin · `verification` |
 | POST | `/admin/ai-verification/{event_id}/review/` | Record a verdict — `{decision: approved\|rejected\|recapture\|escalated\|inconclusive, note}`. `note` is required (the audit reason). Appends a `VerificationReview` and mirrors the latest verdict onto the result; audited as `state_change`. **Moves no money and does not reopen the event** — the verdict is evidence for a decision, not the action | Admin · `verification` |
 
@@ -911,7 +912,7 @@ identity document is the same question as who may administer accounts.
 | GET | `/admin/users/pending-maits/` | Sahayaks with no login yet | Admin |
 | POST | `/admin/users/activate-mait/` | Give a Sahayak a mobile number and a login | Admin |
 | PATCH | `/admin/users/maits/{vendor_code}/` | Correct one Mait's name, mobile or MPP coverage | Admin |
-| GET | `/admin/users/portal-sections/` | The catalogue of portal sections an Admin account can be given | Admin |
+| GET | `/admin/users/portal-sections/` | The catalogue of portal sections an Admin account can be given: one per sidebar link, 30 in all. SUGAM Compiler (`sugam-compile`), SAP Sale Generator (`sap-sale`), SAP Mappings (`sap-mappings`), AI service requests (`ai-service-requests`), Download SUGAM Format (`sugam`) and Backup (`backup`) are sections of their own; each endpoint behind them checks its own section. `backup` is never part of a default: an account created without a list gets every section but it | Admin |
 
 ### Portal access
 

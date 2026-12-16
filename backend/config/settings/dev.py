@@ -84,3 +84,15 @@ CELERY_TASK_EAGER_PROPAGATES = True
 CACHES["default"]["OPTIONS"]["CONNECTION_POOL_KWARGS"] = {
     "protocol": env.int("REDIS_PROTOCOL", default=3),
 }
+
+# A laptop with no Redis at all. Every request reads the cache (login throttling, OTP pacing),
+# so without Redis even signing in fails with a 500. dev_start_all.ps1 sets DEV_LOCMEM_CACHE=1
+# when nothing listens on 6379, and the cache becomes per-process memory: fine for one
+# developer, wrong for a server, which is why it is opt-in and the office server never sets it.
+if env.bool("DEV_LOCMEM_CACHE", default=False):
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": "mait-ai-dev",
+        }
+    }

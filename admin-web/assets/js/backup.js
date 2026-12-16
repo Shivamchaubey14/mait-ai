@@ -1,5 +1,5 @@
 /**
- * Backup (Super Admin only).
+ * Backup (a Super Admin, or an admin given the Backup section on Users & roles).
  *
  * One action on its own screen: take a cold copy of the whole database as a ZIP. It is a screen
  * rather than a corner of another one for the same reason Mait payment is — the file leaves the

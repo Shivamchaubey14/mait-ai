@@ -75,13 +75,266 @@
     );
   }
 
+  /* --- the portal access picker ----------------------------------------------------------
+   * Thirty pages are too many for one flat grid, so they are grouped the way the sidebar
+   * runs, top to bottom. Each group says how many of its pages are on and has its own
+   * select-all; each page says in a line what it is for, and the ones that hand out reach or
+   * carry personal or bank data say so before they are ticked.
+   */
+  const SECTION_GROUPS = [
+    { key: 'overview', label: 'Overview', keys: ['dashboard'] },
+    {
+      key: 'sap',
+      label: 'SAP & SUGAM',
+      keys: ['uploads', 'sugam-compile', 'sap-sale', 'sap-mappings'],
+    },
+    { key: 'ai', label: 'AI work', keys: ['ai-events', 'ai-service-requests', 'verification'] },
+    {
+      key: 'people',
+      label: 'People & places',
+      keys: ['maits', 'mpps', 'assignments', 'members', 'non-members'],
+    },
+    {
+      key: 'stock',
+      label: 'Stock & supply',
+      keys: ['inventory', 'products', 'rates', 'indents', 'stores'],
+    },
+    {
+      key: 'performance',
+      label: 'Performance & follow-up',
+      keys: ['leaderboard', 'pregnancy', 'exceptions'],
+    },
+    { key: 'reports', label: 'Reports & payments', keys: ['reports', 'sugam', 'mait-payment'] },
+    {
+      key: 'admin',
+      label: 'Administration',
+      keys: ['users', 'super-otp', 'otp-pipeline', 'zones', 'logs', 'backup'],
+    },
+  ];
+
+  /* One line each: what the page is for, in the words of its own subtitle where it has one. */
+  const SECTION_HINT = {
+    dashboard: "Today's AI work, payments and queues at a glance",
+    uploads: 'Import the member, Mait and MPP master data',
+    'sugam-compile': "Check each member's demand against the milk the dairy can deduct",
+    'sap-sale': 'Turn the SUGAM demand into the SAP sales-order files',
+    'sap-mappings': 'How each demand product becomes a SAP material',
+    'ai-events': 'Every insemination, with its photos and timeline',
+    'ai-service-requests': 'Requests raised for the Mait who covers a member',
+    verification: 'Review flagged proof photos and record a verdict',
+    maits: 'The Mait roster, their coverage and details',
+    mpps: 'Collection points and the villages they serve',
+    assignments: 'Which Mait covers which MPP',
+    members: 'Farmers from the SAP member master',
+    'non-members': 'Farmers registered by Maits in the field',
+    inventory: 'Stock in the hands of Maits and stores',
+    products: 'Semen, consumables and their codes',
+    rates: 'What an insemination and a pregnancy check cost',
+    indents: "Maits' requests for stock",
+    stores: 'Depots, the centres they serve and their staff',
+    leaderboard: 'Maits ranked by AI count and collections',
+    pregnancy: 'Pregnancy checks ninety days after the straw',
+    exceptions: 'Everything that needs a human today',
+    reports: 'Build a query, preview it, export it',
+    sugam: 'Download the SUGAM demand workbook',
+    'mait-payment': 'What the month owes each Mait',
+    users: 'Accounts, roles and the pages they open',
+    'super-otp': 'Codes that sign somebody in without their SMS',
+    'otp-pipeline': 'Whether a code reached the phone',
+    zones: 'How much of the network an account sees',
+    logs: 'Who did what, when and from where',
+    backup: 'A copy of the whole database, as a ZIP',
+  };
+
+  /* Pages that hand out reach or carry personal or bank data: why, as the tag's tooltip. */
+  const SENSITIVE = {
+    'mait-payment': 'Carries Mait bank account numbers',
+    users: 'Can change what every other account opens',
+    'super-otp': 'Signs somebody in without their SMS',
+    zones: 'Can widen how much of the network an account sees',
+    logs: "Shows who read a farmer's identity document",
+    backup: "Every farmer's Aadhaar, every bank account and every password hash",
+  };
+
+  /* Never ticked by a select-all, in the picker or in a group: it is ticked on its own. */
+  const NEVER_IN_BULK = ['backup'];
+
+  /** The catalogue cut into the sidebar's groups; anything new and unplaced goes last. */
+  function groupsOf(sections) {
+    const placed = {};
+    const groups = SECTION_GROUPS.map(function (group) {
+      const members = sections.filter(function (section) {
+        return group.keys.indexOf(section.key) >= 0;
+      });
+      members.forEach(function (section) {
+        placed[section.key] = true;
+      });
+      return { key: group.key, label: group.label, sections: members };
+    });
+    const rest = sections.filter(function (section) {
+      return !placed[section.key];
+    });
+    if (rest.length) {
+      groups.push({ key: 'other', label: 'Other', sections: rest });
+    }
+    return groups.filter(function (group) {
+      return group.sections.length;
+    });
+  }
+
+  function portalItem(section, isOn) {
+    const hint = SECTION_HINT[section.key] || '';
+    const why = SENSITIVE[section.key];
+    return (
+      '<label class="access__item access__item--rich' +
+      (isOn ? ' is-on' : '') +
+      '" data-search="' +
+      ui.escapeHtml((section.label + ' ' + hint).toLowerCase()) +
+      '"' +
+      (hint ? ' title="' + ui.escapeHtml(hint) + '"' : '') +
+      '>' +
+      '<input class="access__check" type="checkbox" value="' +
+      ui.escapeHtml(section.key) +
+      '"' +
+      (isOn ? ' checked' : '') +
+      ' />' +
+      '<span class="access__mark" aria-hidden="true">' +
+      MaitAI.shell.icon(section.key) +
+      '</span>' +
+      '<span class="access__text">' +
+      '<span class="access__name">' +
+      ui.escapeHtml(section.label) +
+      '</span>' +
+      (hint ? '<span class="access__meta">' + ui.escapeHtml(hint) + '</span>' : '') +
+      '</span>' +
+      (why
+        ? '<span class="access__flag" title="' + ui.escapeHtml(why) + '">Sensitive</span>'
+        : '') +
+      '<span class="access__state" aria-hidden="true">' +
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" ' +
+      'stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5" />' +
+      '</svg></span>' +
+      '</label>'
+    );
+  }
+
   function accessGrid(selected) {
     const held = selected || [];
+    return (
+      groupsOf(catalogue)
+        .map(function (group) {
+          return (
+            '<section class="access-group" data-group="' +
+            group.key +
+            '">' +
+            '<div class="access-group__head">' +
+            '<h3 class="access-group__title">' +
+            ui.escapeHtml(group.label) +
+            '</h3>' +
+            '<span class="access-group__count"></span>' +
+            '<button class="access-group__toggle" type="button" data-group-toggle></button>' +
+            '</div>' +
+            '<div class="access" role="group" aria-label="' +
+            ui.escapeHtml(group.label) +
+            '">' +
+            group.sections
+              .map(function (section) {
+                return portalItem(section, held.indexOf(section.key) >= 0);
+              })
+              .join('') +
+            '</div>' +
+            '</section>'
+          );
+        })
+        .join('') + '<p class="access__nomatch" hidden>No page matches that search.</p>'
+    );
+  }
+
+  /** Recount every group in one picker and set each group's toggle to what it would do. */
+  function refreshGroups($root) {
+    $root.find('.access-group').each(function () {
+      const $group = $(this);
+      const $checks = $group.find('.access__check');
+      const on = $checks.filter(':checked').length;
+      const bulk = $checks.filter(function () {
+        return NEVER_IN_BULK.indexOf(this.value) < 0;
+      });
+      const full = bulk.length > 0 && bulk.filter(':checked').length === bulk.length;
+      $group.toggleClass('is-full', on === $checks.length);
+      $group.find('.access-group__count').text(on + ' of ' + $checks.length);
+      $group
+        .find('[data-group-toggle]')
+        .text(full ? 'Clear' : 'Select all')
+        .attr('aria-label', (full ? 'Clear ' : 'Select all in ') + $group.find('h3').text());
+    });
+  }
+
+  /** Show only the pages whose name or line matches; hide groups left empty. */
+  function filterPicker($root, query) {
+    const q = (query || '').trim().toLowerCase();
+    let shown = 0;
+    $root.find('.access-group').each(function () {
+      const $group = $(this);
+      let inGroup = 0;
+      $group.find('.access__item').each(function () {
+        const hit = !q || String($(this).data('search')).indexOf(q) >= 0;
+        $(this).prop('hidden', !hit);
+        inGroup += hit ? 1 : 0;
+      });
+      $group.prop('hidden', !inGroup);
+      shown += inGroup;
+    });
+    $root.find('.access__nomatch').prop('hidden', shown > 0);
+  }
+
+  /** Tick exactly `keys` in one picker, keeping its search as it was. */
+  function setTicks($root, keys) {
+    $root.find('.access__check').each(function () {
+      const on = keys.indexOf(this.value) >= 0;
+      this.checked = on;
+      $(this).closest('.access__item').toggleClass('is-on', on);
+    });
+    refreshGroups($root);
+  }
+
+  /** Every page a select-all may tick: all of them but the ones ticked only by hand. */
+  function bulkKeys() {
+    return allKeys().filter(function (key) {
+      return NEVER_IN_BULK.indexOf(key) < 0;
+    });
+  }
+
+  /** The other section-scoped accounts on this page, as "copy access from" choices. */
+  function copyOptions(excludeId) {
+    const others = state.page.filter(function (user) {
+      return SECTION_SCOPED[user.role] && user.id !== excludeId;
+    });
+    return (
+      '<option value="">Copy access from…</option>' +
+      others
+        .map(function (user) {
+          const held = (user.portal_sections || []).length;
+          return (
+            '<option value="' +
+            user.id +
+            '">' +
+            ui.escapeHtml((user.full_name || user.username) + ' · ' + held + ' pages') +
+            '</option>'
+          );
+        })
+        .join('')
+    );
+  }
+
+  /** Sensitive pages among `keys`, by label. */
+  function sensitiveLabels(keys) {
     return catalogue
-      .map(function (section) {
-        return accessItem(section, held.indexOf(section.key) >= 0);
+      .filter(function (section) {
+        return keys.indexOf(section.key) >= 0 && SENSITIVE[section.key];
       })
-      .join('');
+      .map(function (section) {
+        return section.label;
+      });
   }
 
   /** What is ticked in one grid, in sidebar order rather than in click order. */
@@ -461,12 +714,19 @@
       '</span>Pages in their sidebar',
       '<span class="field__count" id="ax-count">—</span></span>',
 
-      '<div class="access__quick">',
+      '<div class="access__tools">',
+      '<input class="input access__find" type="search" data-access-find="ax-grid" ',
+      'placeholder="Find a page" aria-label="Find a page" />',
+      '<select class="input access__copy" id="ax-copy" aria-label="Copy access from another account">',
+      '</select>',
+      '<span class="access__quick">',
       '<button class="btn btn--good-outline" type="button" id="ax-all">Select all</button>',
       '<button class="btn" type="button" id="ax-none">Clear</button>',
+      '</span>',
       '</div>',
+      '<p class="access__note">Select all leaves out Backup: tick it on its own.</p>',
 
-      '<div class="access" id="ax-grid" role="group" aria-label="Pages"></div>',
+      '<div class="access-groups" id="ax-grid" data-access-root role="group" aria-label="Pages"></div>',
       // Removals are named rather than counted, the same way coverage is: taking Rates away
       // is the direction that stops someone working, and "removing Rates" is a sentence an
       // operator can check before they press save.
@@ -606,9 +866,17 @@
     if (!now.length) {
       parts.push('They will sign in to an empty sidebar');
     }
+    const risky = sensitiveLabels(
+      added.map(function (section) {
+        return section.key;
+      })
+    );
+    if (risky.length) {
+      parts.push('Sensitive: ' + risky.join(', ') + '. Check before saving');
+    }
     $('#ax-diff')
       .text(parts.length ? parts.join(' · ') : 'Nothing changed yet.')
-      .toggleClass('field__hint--warn', !now.length || removed.length > 0);
+      .toggleClass('field__hint--warn', !now.length || removed.length > 0 || risky.length > 0);
   }
 
   /**
@@ -625,6 +893,15 @@
     $('[data-user="' + user.id + '"]').replaceWith(row(user));
   }
 
+  /** The new-account picker as a fresh form shows it: every page but Backup, no search. */
+  function resetNewAccess() {
+    $('#new-access').html(accessGrid(bulkKeys()));
+    refreshGroups($('#new-access'));
+    $('[data-access-find="new-access"]').val('');
+    $('#new-copy').html(copyOptions(null)).val('');
+    $('#new-access-count').text(countLabel(bulkKeys()));
+  }
+
   function openEditor(user) {
     state.editing = user;
     state.chosen = (user.portal_sections || []).slice();
@@ -634,6 +911,9 @@
     $('#ax-username').text(user.username);
     $('#ax-role').html(rolePill(user));
     $('#ax-grid').html(accessGrid(state.chosen));
+    refreshGroups($('#ax-grid'));
+    $('[data-access-find="ax-grid"]').val('');
+    $('#ax-copy').html(copyOptions(user.id)).val('');
     $('#ax-status').text('—');
     renderDiff();
 
@@ -1561,8 +1841,7 @@
         detailEditorMarkup() +
         credentialsEditorMarkup()
     );
-    $('#new-access').html(accessGrid(allKeys()));
-    $('#new-access-count').text(countLabel(allKeys()));
+    resetNewAccess();
     load();
 
     // Debounced: every keystroke is a round trip otherwise, and the list is paged.
@@ -1581,6 +1860,8 @@
     });
 
     $('#create').on('click', function () {
+      // The accounts to copy from are this page's, which have loaded by now.
+      $('#new-copy').html(copyOptions(null)).val('');
       $('#create-panel').prop('hidden', false);
       $('#new-username').trigger('focus');
     });
@@ -1592,7 +1873,12 @@
       const $item = $(this).closest('.access__item');
       $item.toggleClass('is-on', this.checked);
 
-      const $grid = $item.closest('.access');
+      // A portal picker holds several group grids; the mobile-app grid is a single one.
+      const $root = $item.closest('[data-access-root]');
+      if ($root.length) {
+        refreshGroups($root);
+      }
+      const $grid = $root.length ? $root : $item.closest('.access');
       if ($grid.attr('id') === 'ax-grid') {
         state.chosen = ticked($grid);
         renderDiff();
@@ -1609,13 +1895,54 @@
     }
 
     $('#new-access-all').on('click', function () {
-      setAll($('#new-access'), true);
-      $('#new-access-count').text(countLabel(allKeys()));
+      setTicks($('#new-access'), bulkKeys());
+      $('#new-access-count').text(countLabel(bulkKeys()));
     });
 
     $('#new-access-none').on('click', function () {
-      setAll($('#new-access'), false);
+      setTicks($('#new-access'), []);
       $('#new-access-count').text(countLabel([]));
+    });
+
+    /* One group's own select-all. Backup stays as it was: it is only ever ticked by hand. */
+    $(document).on('click', '[data-group-toggle]', function () {
+      const $group = $(this).closest('.access-group');
+      const $root = $group.closest('[data-access-root]');
+      const $bulk = $group.find('.access__check').filter(function () {
+        return NEVER_IN_BULK.indexOf(this.value) < 0;
+      });
+      const on = $bulk.filter(':checked').length < $bulk.length;
+      // Through each box's own change, so the card, the counts and the diff all follow.
+      $bulk.prop('checked', on).trigger('change');
+      if (!$bulk.length) {
+        refreshGroups($root);
+      }
+    });
+
+    $(document).on('input', '[data-access-find]', function () {
+      filterPicker($('#' + $(this).attr('data-access-find')), $(this).val());
+    });
+
+    /* Copy another account's pages in. Nothing is saved until Save; the diff says what moved. */
+    $(document).on('change', '#ax-copy, #new-copy', function () {
+      const id = String($(this).val());
+      const source = state.page.filter(function (user) {
+        return String(user.id) === id;
+      })[0];
+      if (!source) {
+        return;
+      }
+      const keys = (source.portal_sections || []).filter(function (key) {
+        return allKeys().indexOf(key) >= 0;
+      });
+      if (this.id === 'ax-copy') {
+        setTicks($('#ax-grid'), keys);
+        state.chosen = ticked($('#ax-grid'));
+        renderDiff();
+      } else {
+        setTicks($('#new-access'), keys);
+        $('#new-access-count').text(countLabel(keys));
+      }
     });
 
     // A Super Admin reaches every page by role, so there is nothing on this form to decide
@@ -1649,13 +1976,13 @@
     });
 
     $('#ax-all').on('click', function () {
-      setAll($('#ax-grid'), true);
-      state.chosen = allKeys();
+      setTicks($('#ax-grid'), bulkKeys());
+      state.chosen = ticked($('#ax-grid'));
       renderDiff();
     });
 
     $('#ax-none').on('click', function () {
-      setAll($('#ax-grid'), false);
+      setTicks($('#ax-grid'), []);
       state.chosen = [];
       renderDiff();
     });
@@ -1821,8 +2148,7 @@
         })
         .done(function () {
           $('#create-form')[0].reset();
-          $('#new-access').html(accessGrid(allKeys()));
-          $('#new-access-count').text(countLabel(allKeys()));
+          resetNewAccess();
           $('#new-access-field').prop('hidden', false);
           $('#create-panel').prop('hidden', true);
           state.offset = 0;

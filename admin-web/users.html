@@ -229,8 +229,8 @@
               <p class="field__hint">They are asked to change it on first sign-in</p>
             </div>
 
-            <!-- Full width, under the five short fields: it is seventeen ticks, and it is
-                 the field that decides what this account is for. -->
+            <!-- Full width, under the five short fields: it is every page in the sidebar, grouped
+                 as the sidebar runs, and it is the field that decides what this account is for. -->
             <div class="field field--iconed field--wide" id="new-access-field">
               <label class="field__label" for="new-access">
                 <span class="field__icon field__icon--pages" aria-hidden="true">
@@ -248,13 +248,34 @@
                 Pages they can open
                 <span class="field__count" id="new-access-count">—</span>
               </label>
-              <div class="access__quick">
-                <button class="btn btn--good-outline" type="button" id="new-access-all">
-                  Select all
-                </button>
-                <button class="btn" type="button" id="new-access-none">Clear</button>
+              <div class="access__tools">
+                <input
+                  class="input access__find"
+                  type="search"
+                  data-access-find="new-access"
+                  placeholder="Find a page"
+                  aria-label="Find a page"
+                />
+                <select
+                  class="input access__copy"
+                  id="new-copy"
+                  aria-label="Copy access from another account"
+                ></select>
+                <span class="access__quick">
+                  <button class="btn btn--good-outline" type="button" id="new-access-all">
+                    Select all
+                  </button>
+                  <button class="btn" type="button" id="new-access-none">Clear</button>
+                </span>
               </div>
-              <div class="access" id="new-access" role="group" aria-label="Pages"></div>
+              <p class="access__note">Select all leaves out Backup: tick it on its own.</p>
+              <div
+                class="access-groups"
+                id="new-access"
+                data-access-root
+                role="group"
+                aria-label="Pages"
+              ></div>
               <p class="field__hint" id="new-access-hint">
                 This is the whole sidebar they will see. It can be changed afterwards.
               </p>

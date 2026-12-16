@@ -73,7 +73,7 @@ class TestWhatAnAccountReaches:
         sections must not sign in to an empty sidebar — that reads as a broken portal rather
         than as a decision somebody made.
         """
-        assert full_admin.allowed_sections == list(PortalSection.values)
+        assert full_admin.allowed_sections == PortalSection.defaults()
 
     def test_a_super_admin_is_never_restricted(self, super_admin):
         """They are the accounts that hand access out; one bad save must not lock them out."""
@@ -228,7 +228,7 @@ class TestAssigningAccess:
             format="json",
         )
         assert response.status_code == 201, response.json()
-        assert response.json()["portal_sections"] == list(PortalSection.values)
+        assert response.json()["portal_sections"] == PortalSection.defaults()
 
     def test_the_change_is_audit_logged(self, api_client, super_admin, full_admin):
         """Handing out access is the most privileged thing the portal does."""
@@ -240,7 +240,7 @@ class TestAssigningAccess:
             format="json",
         )
         entry = AuditLog.objects.filter(entity_type="user", entity_id=full_admin.id).latest("id")
-        assert entry.meta_json["before"]["portal_sections"] == list(PortalSection.values)
+        assert entry.meta_json["before"]["portal_sections"] == PortalSection.defaults()
         assert entry.meta_json["after"]["portal_sections"] == [PortalSection.DASHBOARD]
 
 

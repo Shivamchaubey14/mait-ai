@@ -116,6 +116,58 @@ if ($otpFixed -eq '*') {
     Write-Host "OTP mode : console ($otpProvider) -- codes print in the Mait Django tab, no SMS." -ForegroundColor Yellow
 }
 
+# --- Bring the server up to date with the code in this folder ------------------------
+# This folder is updated by pasting a newer copy over it. Before Django starts, make the
+# Python packages and the database match the new code, so a paste is all an update needs.
+#   1. packages: reinstalled only when backend\requirements changed since the last start
+#   2. database: if the new code has migrations the database lacks, back the database up to
+#      D:\mait-ai-backups first, then apply them
+function Invoke-Checked([string]$what, [scriptblock]$cmd) {
+    & $cmd
+    if ($LASTEXITCODE -ne 0) { Write-Error "$what failed (exit code $LASTEXITCODE). Django was not started."; exit 1 }
+}
+$env:DJANGO_SETTINGS_MODULE = 'config.settings.dev'
+Push-Location $backend
+try {
+    $reqFiles = Get-ChildItem (Join-Path $backend 'requirements') -Filter *.txt | Sort-Object Name
+    $reqHash = ($reqFiles | ForEach-Object { (Get-FileHash $_.FullName -Algorithm SHA256).Hash }) -join ''
+    $stamp = Join-Path $backend '.venv\requirements.sha256'
+    if (-not (Test-Path $stamp) -or (Get-Content $stamp -Raw).Trim() -ne $reqHash) {
+        Write-Host "Packages : requirements changed -- installing (needs internet, once)..." -ForegroundColor Magenta
+        Invoke-Checked 'Installing Python packages' { & $py -m pip install --disable-pip-version-check -q -r requirements\dev.txt }
+        Set-Content -Path $stamp -Value $reqHash -Encoding ascii
+    }
+
+    cmd.exe /c "`"$py`" manage.py migrate --check >nul 2>&1"
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "Database : the new code has database changes -- backing up, then applying them." -ForegroundColor Magenta
+        $dbLine = Get-Content $envFile | Where-Object { $_ -match '^\s*DATABASE_URL\s*=' } | Select-Object -First 1
+        if ($dbLine -match 'mysql://([^:]+):([^@]*)@([^:/]+)(?::(\d+))?/([^?\s]+)') {
+            $dbUser = [uri]::UnescapeDataString($Matches[1]); $dbPass = [uri]::UnescapeDataString($Matches[2])
+            $dbHost = $Matches[3]; $dbPort = if ($Matches[4]) { $Matches[4] } else { '3306' }; $dbName = $Matches[5]
+            $dumpExe = (Get-Command mysqldump -ErrorAction SilentlyContinue).Source
+            if (-not $dumpExe) {
+                $dumpExe = Get-ChildItem 'C:\Program Files\MySQL' -Recurse -Filter mysqldump.exe -ErrorAction SilentlyContinue |
+                           Select-Object -First 1 -ExpandProperty FullName
+            }
+            if (-not $dumpExe) { Write-Error 'mysqldump not found, so the database cannot be backed up before the update. Django was not started.'; exit 1 }
+            New-Item -ItemType Directory -Force 'D:\mait-ai-backups' | Out-Null
+            $dumpFile = "D:\mait-ai-backups\before-update-$(Get-Date -Format 'yyyyMMdd-HHmmss').sql"
+            $env:MYSQL_PWD = $dbPass
+            try {
+                Invoke-Checked 'Database backup' { & $dumpExe "--host=$dbHost" "--port=$dbPort" "--user=$dbUser" '--single-transaction' '--routines' '--default-character-set=utf8mb4' "--result-file=$dumpFile" $dbName }
+            } finally { Remove-Item Env:MYSQL_PWD -ErrorAction SilentlyContinue }
+            Write-Host "           backup: $dumpFile"
+        } else {
+            Write-Error 'DATABASE_URL in backend\.env is not a mysql:// URL, so it cannot be backed up. Django was not started.'; exit 1
+        }
+        Invoke-Checked 'Applying database changes' { & $py manage.py migrate --noinput }
+        Write-Host "Database : up to date." -ForegroundColor Green
+    } else {
+        Write-Host "Database : up to date."
+    }
+} finally { Pop-Location }
+
 # --- Tabs -----------------------------------------------------------------------------
 # Tab 1: Django, served by waitress (loopback only). waitress rather than `runserver`: it has a
 # real connection queue and a thread pool, so a burst of simultaneous sign-ins is handled instead
