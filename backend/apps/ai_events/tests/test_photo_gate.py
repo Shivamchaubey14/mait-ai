@@ -634,7 +634,8 @@ class TestTheModelInstallsItself:
         monkeypatch.setattr(requests, "post", lambda *a, **k: Stream())
         monkeypatch.setattr(photo_gate, "load_model", lambda: True)
 
-        assert photo_gate.pull_model(progress=lambda text, pct: seen.append(pct)) is True
+        downloaded = photo_gate.pull_model(progress=lambda text, pct: seen.append(pct))
+        assert downloaded is True
         assert 25 in seen and 100 in seen
         from django.core.cache import cache
 
