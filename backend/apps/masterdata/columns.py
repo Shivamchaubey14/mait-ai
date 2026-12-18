@@ -48,17 +48,52 @@ def build_header_index(raw_headers) -> list[str]:
     ``["Mobile No", ..., "Mobile No"]`` becomes ``["mobile no", ..., "mobile no__2"]``.
     Without this, a dict built from the row would keep only the last one — which in
     ``Sahyak.xlsx`` means every MPP silently inherits the Sahayak's phone number.
+
+    A blank header cell becomes ``__unnamed_<n>`` (``n`` its 1-based column), not ``""``.
+    SAP's vendor ``EXPORT_*`` ships its PAN column with no heading at all, and when every blank
+    heading collapsed to the same empty key a row dict kept only the last of them — the PAN was
+    read, then thrown away. Distinct keys keep each one reachable; see ``infer_unnamed``.
     """
     seen: dict[str, int] = {}
     result: list[str] = []
-    for raw in raw_headers:
+    for position, raw in enumerate(raw_headers, start=1):
         key = normalise(raw)
         if not key:
-            result.append("")
+            result.append(f"{UNNAMED_PREFIX}{position}")
             continue
         seen[key] = seen.get(key, 0) + 1
         result.append(key if seen[key] == 1 else f"{key}__{seen[key]}")
     return result
+
+
+#: The key a header cell with no text is given, followed by its 1-based column number.
+UNNAMED_PREFIX = "__unnamed_"
+
+
+def is_unnamed(header: str) -> bool:
+    return header.startswith(UNNAMED_PREFIX)
+
+
+#: A PAN: five letters, four digits, a letter. Exact, so an IFSC (four letters, ``0``, six
+#: characters) or a GSTIN (fifteen characters, a PAN inside it) can never be mistaken for one.
+PAN_PATTERN = re.compile(r"^[A-Z]{5}[0-9]{4}[A-Z]$")
+
+
+def infer_unnamed(row: dict, pattern: re.Pattern):
+    """
+    The value of a column that carries no heading but whose content says what it is.
+
+    Only headless columns are searched, and only a value matching ``pattern`` in full is taken:
+    a named column already means something else, and a loose match would put the wrong number
+    into a bank file. Used for the vendor export's PAN column (see ``VENDOR``).
+    """
+    for header, value in row.items():
+        if not is_unnamed(header) or value in (None, ""):
+            continue
+        text = str(value).strip().upper()
+        if pattern.match(text):
+            return text
+    return None
 
 
 def pick(row: dict, *aliases: str):
@@ -179,7 +214,10 @@ VENDOR = {
         "name",
     ),
     "mobile_no": ("customer contact number", "contact no", "contact number", "mobile no"),
-    "pan_no": ("pan number", "pan no"),
+    # The EXPORT_* sheet carries the PAN in a column with no heading at all (column S, between
+    # ACCOUNT HOLDER and GST NUMBER). When none of these names is present the importer falls
+    # back to a headless column whose value is PAN-shaped — `columns.infer_unnamed`.
+    "pan_no": ("pan number", "pan no", "pan", "pan card", "pan card no", "pan card number"),
     "aadhar_no": ("aadhar number", "aadhar no", "aadhaar number"),
     "gst_no": ("gst number", "gst no"),
     "bank_account_no": ("account number", "bank account"),

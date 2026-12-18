@@ -48,6 +48,14 @@ class Mait(TimeStampedModel):
 
     is_active = models.BooleanField(default=True, db_index=True)
 
+    #: A training / demo account rather than a Mait the dairy pays — the office's own login for
+    #: showing the app (SHIVAM KUMAR CHAUBEY, 5500000054). Its inseminations are practice, so it
+    #: is kept off the Mait payment report and its workbook entirely, not shown as a zero row.
+    exclude_from_payout = models.BooleanField(
+        default=False,
+        help_text="Training / demo account: left out of the Mait payment report.",
+    )
+
     class Meta:
         db_table = "mait"
         ordering = ["name"]

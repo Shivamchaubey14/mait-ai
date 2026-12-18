@@ -2815,6 +2815,8 @@ paths:
         `mpp_codes` is the complete set this Mait covers, not an addition: MPPs missing from it are unassigned. Every field is optional and absence leaves it alone.
 
         The assignment is what scopes a Mait's whole app, so this moves MPPs and their members between Maits (SRS §6.2.2–6.2.3).
+
+        `exclude_from_payout` marks a training / demo account, which the Mait payment report and its workbook leave out.
       summary: Correct one Mait's number or coverage
       parameters:
       - in: path
@@ -11105,6 +11107,10 @@ components:
             maxLength: 15
           description: The complete set this Mait covers. An empty list clears their
             coverage.
+        exclude_from_payout:
+          type: boolean
+          description: 'Training / demo account: true keeps it off the Mait payment
+            report.'
     PatchedNonMemberAadhaarRequest:
       type: object
       description: |-

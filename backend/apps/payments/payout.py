@@ -393,13 +393,17 @@ def _roster(ai_counts: dict, issued: dict, admin_added: dict | None = None) -> d
     technician rather than one of the several thousand Sahayaks the SAP master carries. That
     last group is why the sheet has rows reading zero all the way across: a Mait who did nothing
     in March is a fact the office needs on the page, not an absence it has to notice.
+
+    Less any account flagged ``exclude_from_payout`` — the office's training login. It is
+    activated and its practice inseminations are real events, so without the flag it reads as a
+    Mait to be paid; it is nobody to pay, and is left off the sheet rather than shown as a row.
     """
     active = set(ai_counts) | set(issued) | set(admin_added or {})
     return {
         mait.id: mait
-        for mait in Mait.objects.filter(
-            Q(id__in=active) | Q(user__isnull=False, is_active=True)
-        ).order_by("name")
+        for mait in Mait.objects.filter(Q(id__in=active) | Q(user__isnull=False, is_active=True))
+        .exclude(exclude_from_payout=True)
+        .order_by("name")
     }
 
 
@@ -520,6 +524,8 @@ def deductions_by_mcc(first: date, last: date) -> list[dict]:
             payment__status=Payment.Status.VERIFIED,
         )
         .exclude(mpp__plant_name="")
+        # A training account's practice inseminations are not recovered from anybody's milk.
+        .exclude(mait__exclude_from_payout=True)
         .values("mpp__plant_name")
         .annotate(ai_count=Count("id"))
         .order_by("mpp__plant_name")

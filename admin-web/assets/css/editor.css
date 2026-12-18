@@ -330,3 +330,25 @@
   min-width: 0;
   font-family: ui-monospace, 'SF Mono', 'Cascadia Mono', 'Roboto Mono', monospace;
 }
+
+/* The training-account tick: one boolean, a tick rather than a yes/no dropdown. */
+.editor .check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 42px;
+  cursor: pointer;
+}
+
+.editor .check__box {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  accent-color: var(--color-info);
+  cursor: pointer;
+}
+
+.editor .check__label {
+  font-size: 0.95rem;
+  color: var(--color-ink);
+}
