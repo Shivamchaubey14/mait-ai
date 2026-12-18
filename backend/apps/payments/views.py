@@ -24,6 +24,7 @@ from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.ai_events import photo_gate
 from apps.ai_events.models import AIEvent
 from apps.ai_events.serializers import AIEventSerializer
 from apps.core.exceptions import DomainError
@@ -94,6 +95,10 @@ class PaymentInitiateView(_EventScoped):
         event = self.event(request, ai_event_id)
         serializer = PaymentInitiateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        # The installed app moves on to payment even when the proof photo was refused as a
+        # selfie. No code goes to the farmer for a capture with no accepted photo: the Mait is
+        # told in Hindi to go back and take it again.
+        photo_gate.assert_photo_not_refused(event)
         amount = self.amount_for(event)
 
         if event.owner_type == AIEvent.OwnerType.MEMBER:

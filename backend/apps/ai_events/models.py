@@ -494,6 +494,55 @@ class DuplicateMatch(models.Model):
         return f"{self.event_id}~{self.matched_event_id} {self.kind}({self.distance})"
 
 
+class ProofPhotoCheck(models.Model):
+    """
+    A proof photo that failed the selfie check (``apps.ai_events.photo_gate``).
+
+    One row per failed photo: the picture itself (kept under ``ai-photos/rejected/`` — the proof
+    on file is never replaced by it), what the model saw, and what was done with it. The admin's
+    AI Verification screen lists these under *Selfie taken*: who keeps trying it, where, and how
+    often. A photo that passes leaves no row; the table is the record of the attempts.
+    """
+
+    class Outcome(models.TextChoices):
+        #: Refused: the Mait was told "सेल्फ़ी न लें" and asked for another photo.
+        REJECTED = "rejected", "Refused"
+        #: Accepted because the capture had already been refused the maximum number of times.
+        #: Flagged high-risk for a reviewer instead of blocking a real insemination for good.
+        ACCEPTED_AFTER_LIMIT = "accepted_after_limit", "Accepted after repeated refusals"
+        #: Accepted because the gate is in ``flag`` mode (recording, not refusing).
+        FLAGGED = "flagged", "Recorded only (flag mode)"
+
+    event = models.ForeignKey(AIEvent, on_delete=models.CASCADE, related_name="photo_checks")
+    mait = models.ForeignKey(
+        "masterdata.Mait",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="proof_photo_checks",
+    )
+    photo_url = models.CharField(max_length=500, blank=True)
+    thumbnail_url = models.CharField(max_length=500, blank=True)
+    checksum = models.CharField(max_length=64, blank=True)
+    outcome = models.CharField(max_length=24, choices=Outcome.choices, db_index=True)
+    is_selfie = models.BooleanField(default=False)
+    #: Which of ``photo_gate.REQUIRED`` the model could not see, e.g. ``["gloves", "ai_gun"]``.
+    missing = models.JSONField(default=list, blank=True)
+    #: The whole verdict as the model gave it, for a reviewer who wants the detail.
+    verdict = models.JSONField(default=dict, blank=True)
+    #: The Hindi sentence the Mait was shown, exactly.
+    message = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        db_table = "ai_proof_photo_check"
+        ordering = ["-created_at", "-id"]
+        indexes = [models.Index(fields=["event", "outcome"], name="photocheck_event_idx")]
+
+    def __str__(self) -> str:
+        return f"photo check #{self.pk} event {self.event_id} {self.outcome}"
+
+
 class VerificationReview(models.Model):
     """
     One reviewer's verdict on an event's evidence — append-only, so the trail of who decided what,

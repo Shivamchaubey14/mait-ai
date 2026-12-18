@@ -39,6 +39,11 @@ app.conf.beat_schedule = {
         "task": "apps.ai_events.tasks.reconcile_near_duplicates",
         "schedule": crontab(hour=2, minute=30),
     },
+    # Refused selfie photos are faces: kept PHOTO_GATE_RETENTION_DAYS, then deleted.
+    "purge-refused-proof-photos": {
+        "task": "apps.ai_events.tasks.purge_refused_photos",
+        "schedule": crontab(hour=3, minute=30),
+    },
 }
 
 

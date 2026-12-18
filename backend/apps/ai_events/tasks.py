@@ -47,3 +47,11 @@ def reconcile_near_duplicates() -> dict:
     from .verification import reconcile_near_duplicates as _reconcile
 
     return _reconcile()
+
+
+@shared_task(name="apps.ai_events.tasks.purge_refused_photos")
+def purge_refused_photos() -> dict:
+    """Delete refused selfie photos past ``PHOTO_GATE_RETENTION_DAYS``."""
+    from .photo_gate import purge_expired
+
+    return {"removed": purge_expired()}
