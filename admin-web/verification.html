@@ -8,7 +8,7 @@
     <link rel="icon" href="assets/favicon.png" />
     <link rel="stylesheet" href="assets/css/portal.css" />
     <link rel="stylesheet" href="assets/css/dashboard.css" />
-    <link rel="stylesheet" href="assets/css/verification.css?v=20261218d" />
+    <link rel="stylesheet" href="assets/css/verification.css?v=20261218e" />
     <link rel="stylesheet" href="assets/css/ai-scan.css?v=20261218c" />
   </head>
 
@@ -157,7 +157,7 @@
               class="verif__tile-open"
               id="open-selfies"
               type="button"
-              aria-controls="selfies"
+              aria-controls="queue"
               disabled
             >
               <span id="open-selfies-label">See the photos</span>
@@ -195,172 +195,9 @@
           </article>
         </section>
 
-        <!-- The AI photo check, shown at work: a face-mesh scan (an original SVG, drawn from the
-             portal's tokens) beside the gate's live state from the summary, and the way in to
-             check a photo (camera or file) with the full AI analysis (assets/js/ai-scan/). It animates only
-             while the check is actually running on the server; otherwise it stands still and
-             says why. -->
-        <section class="verif-scan" id="gate-scan" data-gate="unknown" aria-label="AI photo check">
-          <div class="verif-scan__stage" aria-hidden="true">
-            <svg class="verif-scan__svg" viewBox="0 0 200 220">
-              <path
-                class="verif-scan__head"
-                d="M100 40c30 0 52 24 52 62 0 40-22 74-52 74s-52-34-52-74c0-38 22-62 52-62zM40 220c4-30 30-44 60-44s56 14 60 44"
-              />
-              <path
-                class="verif-scan__mesh"
-                d="M100.0 44.0L117.1 47.9 M100.0 44.0L82.9 47.9 M100.0 44.0L100 62 M100.0 44.0L82 68 M117.1 47.9L132.1 59.0 M117.1 47.9L100 62 M117.1 47.9L118 68 M132.1 59.0L143.3 76.0 M132.1 59.0L118 68 M132.1 59.0L130 86 M143.3 76.0L149.2 96.9 M143.3 76.0L118 68 M143.3 76.0L130 86 M149.2 96.9L148.8 119.1 M149.2 96.9L130 86 M149.2 96.9L122 98 M148.8 119.1L140.3 140.0 M148.8 119.1L122 98 M148.8 119.1L130 118 M140.3 140.0L126.9 157.0 M140.3 140.0L130 118 M140.3 140.0L116 146 M126.9 157.0L112.9 168.1 M126.9 157.0L116 146 M126.9 157.0L120 160 M112.9 168.1L100.0 172.0 M112.9 168.1L100 172 M112.9 168.1L120 160 M100.0 172.0L87.1 168.1 M100.0 172.0L100 154 M100.0 172.0L100 172 M87.1 168.1L73.1 157.0 M87.1 168.1L100 172 M87.1 168.1L80 160 M73.1 157.0L59.7 140.0 M73.1 157.0L84 146 M73.1 157.0L80 160 M59.7 140.0L51.2 119.1 M59.7 140.0L70 118 M59.7 140.0L84 146 M51.2 119.1L50.8 96.9 M51.2 119.1L78 98 M51.2 119.1L70 118 M50.8 96.9L56.7 76.0 M50.8 96.9L70 86 M50.8 96.9L78 98 M56.7 76.0L67.9 59.0 M56.7 76.0L82 68 M56.7 76.0L70 86 M67.9 59.0L82.9 47.9 M67.9 59.0L82 68 M67.9 59.0L70 86 M82.9 47.9L100 62 M82.9 47.9L82 68 M100 62L82 68 M100 62L118 68 M82 68L70 86 M82 68L86 82 M118 68L114 82 M118 68L130 86 M70 86L86 82 M70 86L78 98 M86 82L78 98 M86 82L92 99 M114 82L130 86 M114 82L108 99 M114 82L122 98 M130 86L122 98 M78 98L92 99 M78 98L100 104 M78 98L70 118 M92 99L108 99 M92 99L100 104 M108 99L122 98 M108 99L100 104 M122 98L130 118 M100 104L100 122 M100 122L91 128 M100 122L109 128 M100 122L100 142 M91 128L109 128 M91 128L70 118 M91 128L84 146 M91 128L100 142 M109 128L130 118 M109 128L100 142 M109 128L116 146 M84 146L100 142 M84 146L100 154 M84 146L80 160 M100 142L116 146 M100 142L100 154 M116 146L100 154 M116 146L120 160 M100 154L100 172 M100 154L80 160 M100 154L120 160"
-              />
-              <circle class="verif-scan__node" cx="100.0" cy="44.0" r="1.8" />
-              <circle class="verif-scan__node" cx="117.1" cy="47.9" r="1.8" />
-              <circle class="verif-scan__node" cx="132.1" cy="59.0" r="1.8" />
-              <circle class="verif-scan__node" cx="143.3" cy="76.0" r="1.8" />
-              <circle class="verif-scan__node" cx="149.2" cy="96.9" r="1.8" />
-              <circle class="verif-scan__node" cx="148.8" cy="119.1" r="1.8" />
-              <circle class="verif-scan__node" cx="140.3" cy="140.0" r="1.8" />
-              <circle class="verif-scan__node" cx="126.9" cy="157.0" r="1.8" />
-              <circle class="verif-scan__node" cx="112.9" cy="168.1" r="1.8" />
-              <circle class="verif-scan__node" cx="100.0" cy="172.0" r="1.8" />
-              <circle class="verif-scan__node" cx="87.1" cy="168.1" r="1.8" />
-              <circle class="verif-scan__node" cx="73.1" cy="157.0" r="1.8" />
-              <circle class="verif-scan__node" cx="59.7" cy="140.0" r="1.8" />
-              <circle class="verif-scan__node" cx="51.2" cy="119.1" r="1.8" />
-              <circle class="verif-scan__node" cx="50.8" cy="96.9" r="1.8" />
-              <circle class="verif-scan__node" cx="56.7" cy="76.0" r="1.8" />
-              <circle class="verif-scan__node" cx="67.9" cy="59.0" r="1.8" />
-              <circle class="verif-scan__node" cx="82.9" cy="47.9" r="1.8" />
-              <circle class="verif-scan__node" cx="100" cy="62" r="1.8" />
-              <circle class="verif-scan__node" cx="82" cy="68" r="1.8" />
-              <circle class="verif-scan__node" cx="118" cy="68" r="1.8" />
-              <circle class="verif-scan__node" cx="70" cy="86" r="1.8" />
-              <circle class="verif-scan__node" cx="86" cy="82" r="1.8" />
-              <circle class="verif-scan__node" cx="114" cy="82" r="1.8" />
-              <circle class="verif-scan__node" cx="130" cy="86" r="1.8" />
-              <circle class="verif-scan__node" cx="78" cy="98" r="1.8" />
-              <circle class="verif-scan__node" cx="92" cy="99" r="1.8" />
-              <circle class="verif-scan__node" cx="108" cy="99" r="1.8" />
-              <circle class="verif-scan__node" cx="122" cy="98" r="1.8" />
-              <circle class="verif-scan__node" cx="100" cy="104" r="1.8" />
-              <circle class="verif-scan__node" cx="100" cy="122" r="1.8" />
-              <circle class="verif-scan__node" cx="91" cy="128" r="1.8" />
-              <circle class="verif-scan__node" cx="109" cy="128" r="1.8" />
-              <circle class="verif-scan__node" cx="70" cy="118" r="1.8" />
-              <circle class="verif-scan__node" cx="130" cy="118" r="1.8" />
-              <circle class="verif-scan__node" cx="84" cy="146" r="1.8" />
-              <circle class="verif-scan__node" cx="100" cy="142" r="1.8" />
-              <circle class="verif-scan__node" cx="116" cy="146" r="1.8" />
-              <circle class="verif-scan__node" cx="100" cy="154" r="1.8" />
-              <circle class="verif-scan__node" cx="100" cy="172" r="1.8" />
-              <circle class="verif-scan__node" cx="80" cy="160" r="1.8" />
-              <circle class="verif-scan__node" cx="120" cy="160" r="1.8" />
-              <g class="verif-scan__beam">
-                <rect x="20" y="0" width="160" height="2" />
-                <rect class="verif-scan__glow" x="20" y="-18" width="160" height="18" />
-              </g>
-              <path
-                class="verif-scan__corner"
-                d="M24 46V24h22M154 24h22v22M176 174v22h-22M46 196H24v-22"
-              />
-            </svg>
-            <span class="verif-scan__ai">AI</span>
-          </div>
-          <div class="verif-scan__body">
-            <p class="verif-scan__eyebrow">Server-side photo check</p>
-            <h3 class="verif-scan__title">
-              <span class="verif-scan__dot" aria-hidden="true"></span>
-              <span id="gate-state">Checking the AI model…</span>
-            </h3>
-            <p class="verif-scan__note" id="gate-note">
-              Every proof photo is checked on the server the moment it arrives.
-            </p>
-            <p class="visually-hidden">What every photo must show:</p>
-            <ul class="verif-scan__checks">
-              <li class="verif-scan__check verif-scan__check--0">
-                <span class="verif-scan__tick" aria-hidden="true"></span>Mait
-              </li>
-              <li class="verif-scan__check verif-scan__check--1">
-                <span class="verif-scan__tick" aria-hidden="true"></span>Gloves
-              </li>
-              <li class="verif-scan__check verif-scan__check--2">
-                <span class="verif-scan__tick" aria-hidden="true"></span>AI gun
-              </li>
-              <li class="verif-scan__check verif-scan__check--3">
-                <span class="verif-scan__tick" aria-hidden="true"></span>Animal
-              </li>
-            </ul>
-            <div class="verif-scan__actions">
-              <button class="btn verif-scan__btn" type="button" id="scan-camera">
-                Take a photo
-              </button>
-              <button
-                class="btn verif-scan__btn verif-scan__btn--ghost"
-                type="button"
-                id="scan-upload"
-              >
-                Choose a photo
-              </button>
-            </div>
-          </div>
-        </section>
-
-        <!-- Selfie taken: every proof photo the AI check failed — a selfie, or a frame missing
-             the Mait, gloves, the AI gun or the animal. The photo is accepted and the AI goes
-             ahead; it waits here ("To verify") until someone in the office verifies it in the
-             evidence view. Clicking a photo replays the AI analysis over it. -->
-        <section class="panel verif__selfies" id="selfies" aria-labelledby="selfies-title">
-          <div class="panel__head">
-            <h2 class="panel__title" id="selfies-title">
-              <span class="panel__icon" aria-hidden="true">
-                <svg
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.7"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                >
-                  <circle cx="12" cy="9" r="4" />
-                  <path d="M5 21a7 7 0 0 1 14 0M4 4l16 16" />
-                </svg>
-              </span>
-              Selfie taken
-            </h2>
-            <span class="panel__count" id="selfies-count">—</span>
-          </div>
-          <div class="verif__selfies-filters">
-            <div class="chips" role="group" aria-label="Show" data-chips="selfie">
-              <button
-                class="chip chip--warn is-active"
-                type="button"
-                data-selfie-review="pending"
-                aria-pressed="true"
-              >
-                To verify <span class="chip__count" data-selfie-count="pending"></span>
-              </button>
-              <button class="chip" type="button" data-selfie-review="done">Verified</button>
-              <button class="chip" type="button" data-selfie-review="" data-selfie-outcome="">
-                All
-              </button>
-              <button class="chip chip--bad" type="button" data-selfie-outcome="rejected">
-                Refused at upload
-              </button>
-            </div>
-            <input
-              class="input"
-              id="selfie-search"
-              type="search"
-              placeholder="Mait, code, MPP or farmer"
-              aria-label="Search selfies"
-            />
-          </div>
-          <ul class="verif__selfie-grid" id="selfie-grid" aria-busy="true"></ul>
-          <div class="pager" id="selfies-pager" hidden>
-            <button class="btn btn--soft" id="selfies-more" type="button">Show more</button>
-          </div>
-        </section>
-
-        <!-- Risk chips narrow the queue to a band; the selects and search narrow it further. The
-             default is the working view: flagged and not yet reviewed, newest first. -->
+        <!-- Risk chips narrow the queue to a band, or "Selfie taken" switches it to the photos the
+             AI check failed; the selects and search narrow either further. The default is the
+             working view: flagged and not yet reviewed, newest first. -->
         <section class="filters" aria-label="Filters">
           <div class="chips" role="group" aria-label="Risk band" data-chips="risk">
             <button class="chip is-active" type="button" data-risk="">All flagged</button>
@@ -368,6 +205,11 @@
             <button class="chip chip--bad" type="button" data-risk="high">High</button>
             <button class="chip chip--warn" type="button" data-risk="medium">Medium</button>
             <button class="chip" type="button" data-risk="low">Low</button>
+            <!-- Proof photos the AI check failed (a selfie, or missing the Mait, gloves, the AI
+                 gun or the animal): accepted, and listed here for the office to verify. -->
+            <button class="chip chip--warn" type="button" data-view="selfies">
+              Selfie taken <span class="chip__count" data-selfie-count="pending"></span>
+            </button>
           </div>
           <select class="input" id="reviewed" aria-label="Review state">
             <option value="false">Not yet reviewed</option>
@@ -385,7 +227,7 @@
           <input class="input" id="to-date" type="date" aria-label="To date" />
         </section>
 
-        <section class="panel" aria-labelledby="queue-title">
+        <section class="panel" id="queue" aria-labelledby="queue-title">
           <div class="panel__head">
             <h2 class="panel__title" id="queue-title">
               <span class="panel__icon" aria-hidden="true">
@@ -400,7 +242,7 @@
                   <path d="M10 6h10M10 12h10M10 18h10M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2" />
                 </svg>
               </span>
-              Review queue
+              <span id="queue-name">Review queue</span>
             </h2>
             <span class="panel__count" data-count="rows">—</span>
           </div>
@@ -505,6 +347,6 @@
     <script src="assets/js/ai-scan/stages.js?v=20261218c"></script>
     <script src="assets/js/ai-scan/camera.js?v=20261218c"></script>
     <script src="assets/js/ai-scan/scan-dialog.js?v=20261218d"></script>
-    <script src="assets/js/verification.js?v=20261218d"></script>
+    <script src="assets/js/verification.js?v=20261218e"></script>
   </body>
 </html>
