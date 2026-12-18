@@ -65,6 +65,7 @@ class AdminUserViewSet(
     # Assignment — so the section is a property of the action rather than of the class.
     SECTION_BY_ACTION = {
         "maits": (PortalSection.MAITS, PortalSection.ASSIGNMENTS),
+        "maits_export": (PortalSection.MAITS, PortalSection.ASSIGNMENTS),
         "update_mait": (PortalSection.MAITS, PortalSection.ASSIGNMENTS),
         "pending_maits": (PortalSection.MAITS,),
         "activate_mait": (PortalSection.MAITS,),
@@ -365,25 +366,13 @@ class AdminUserViewSet(
             }
         )
 
-    @extend_schema(
-        summary="The Mait roster",
-        description=(
-            "Every Mait on the current roster, activated or not — the list the admin "
-            "portal's Maits screen works from.\n\n"
-            "Separate from `/admin/users/` because much of the roster has no login yet, and "
-            "a user-only list would show the handful already activated and silently omit "
-            "everyone still waiting.\n\n"
-            "Filter with `?needs_mobile=true`, `?activated=false`, "
-            "`?account_active=false` (activated but since deactivated), `?mpp=<code>` or "
-            "`?search=<name or code>`.\n\n"
-            "Retired records are excluded unless `?include_retired=true`. Those are the "
-            "pseudo-Maits the MPP master used to mint from its Sahayak column, kept so old "
-            "AI events still name somebody (SRS §18.2)."
-        ),
-        responses={200: dict},
-    )
-    @action(detail=False, methods=["get"], url_path="maits")
-    def maits(self, request):
+    def _filtered_roster(self, request):
+        """
+        The roster narrowed by the screen's filters — one place, so the Maits table and the
+        export of it (`maits_export`) can never disagree about who is on it.
+
+        Returns ``(roster, include_retired)``; the roster is ordered by name.
+        """
         roster = Mait.objects.select_related("user").prefetch_related("mpps")
 
         # Retired records are out by default. The MPP master used to mint a Mait per village
@@ -426,7 +415,28 @@ class AdminUserViewSet(
         if mpp_code:
             roster = roster.filter(mpps__mpp_code=mpp_code)
 
-        roster = roster.order_by("name")
+        return roster.order_by("name"), include_retired
+
+    @extend_schema(
+        summary="The Mait roster",
+        description=(
+            "Every Mait on the current roster, activated or not — the list the admin "
+            "portal's Maits screen works from.\n\n"
+            "Separate from `/admin/users/` because much of the roster has no login yet, and "
+            "a user-only list would show the handful already activated and silently omit "
+            "everyone still waiting.\n\n"
+            "Filter with `?needs_mobile=true`, `?activated=false`, "
+            "`?account_active=false` (activated but since deactivated), `?mpp=<code>` or "
+            "`?search=<name or code>`.\n\n"
+            "Retired records are excluded unless `?include_retired=true`. Those are the "
+            "pseudo-Maits the MPP master used to mint from its Sahayak column, kept so old "
+            "AI events still name somebody (SRS §18.2)."
+        ),
+        responses={200: dict},
+    )
+    @action(detail=False, methods=["get"], url_path="maits")
+    def maits(self, request):
+        roster, include_retired = self._filtered_roster(request)
         page = self.paginate_queryset(roster)
 
         # Counted over the whole roster rather than this page: the banner reports the size of
@@ -479,4 +489,46 @@ class AdminUserViewSet(
             "without_mobile": everyone.filter(mobile_no="").count(),
             "deactivated": everyone.filter(user__is_active=False).count(),
         }
+        return response
+
+    @extend_schema(
+        summary="Export Maits with their mapped MPPs (xlsx)",
+        description=(
+            "The Maits roster as an Excel workbook, narrowed by the same filters as "
+            "`/admin/users/maits/` (`search`, `needs_mobile`, `activated`, `account_active`, "
+            "`mpp`, `include_retired`).\n\n"
+            "Sheet *Maits & MPPs* has one row per Mait and mapped MPP (a Mait with no MPP still "
+            "gets one row, with the MPP cells empty), ready to filter. Sheet *Maits* has one row "
+            "per Mait with the count and the list of MPP codes. Codes are written as text so "
+            "Excel keeps leading zeros. Every export is written to the audit log."
+        ),
+        responses={
+            (200, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"): bytes
+        },
+    )
+    @action(detail=False, methods=["get"], url_path="maits-export")
+    def maits_export(self, request):
+        from .mait_export import maits_workbook_response
+
+        roster, include_retired = self._filtered_roster(request)
+        filters_used = {
+            key: request.query_params.get(key)
+            for key in (
+                "search",
+                "needs_mobile",
+                "activated",
+                "account_active",
+                "mpp",
+                "include_retired",
+            )
+            if request.query_params.get(key)
+        }
+        response, count = maits_workbook_response(roster)
+        record_audit(
+            action=AuditLog.Action.PII_ACCESS,
+            entity_type="mait_export",
+            entity_id="roster",
+            request=request,
+            meta={"rows": count, "filters": filters_used},
+        )
         return response

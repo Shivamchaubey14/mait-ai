@@ -2860,6 +2860,26 @@ paths:
                 type: object
                 additionalProperties: {}
           description: ''
+  /api/v1/admin/users/maits-export/:
+    get:
+      operationId: admin_users_maits_export_retrieve
+      description: |-
+        The Maits roster as an Excel workbook, narrowed by the same filters as `/admin/users/maits/` (`search`, `needs_mobile`, `activated`, `account_active`, `mpp`, `include_retired`).
+
+        Sheet *Maits & MPPs* has one row per Mait and mapped MPP (a Mait with no MPP still gets one row, with the MPP cells empty), ready to filter. Sheet *Maits* has one row per Mait with the count and the list of MPP codes. Codes are written as text so Excel keeps leading zeros. Every export is written to the audit log.
+      summary: Export Maits with their mapped MPPs (xlsx)
+      tags:
+      - auth
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema:
+                type: string
+                format: binary
+          description: ''
   /api/v1/admin/users/maits/{vendor_code}/:
     patch:
       operationId: admin_users_maits_partial_update

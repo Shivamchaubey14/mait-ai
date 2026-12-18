@@ -753,6 +753,18 @@ window.MaitAI = window.MaitAI || {};
     },
 
     /**
+     * The roster with each Mait's mapped MPPs, as an xlsx, narrowed by the same filters as
+     * `maitRoster` (paging is ignored: the file is the whole filtered roster).
+     */
+    maitRosterExport: function (query) {
+      const search = $.param(query || {});
+      return MaitAI.api.download(
+        '/admin/users/maits-export/' + (search ? '?' + search : ''),
+        'maits-with-mpps-' + new Date().toISOString().slice(0, 10) + '.xlsx'
+      );
+    },
+
+    /**
      * Correct one Mait's number or coverage.
      *
      * `mpp_codes` is the complete set they cover, not an addition — MPPs left out of it are
