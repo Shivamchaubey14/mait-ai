@@ -68,6 +68,12 @@ def a_photo(name="proof.jpg"):
     return buffer
 
 
+@pytest.fixture(autouse=True)
+def media_in_tmp(settings, tmp_path):
+    """Refused photos are written to a throwaway folder, never the real media root."""
+    settings.MEDIA_ROOT = str(tmp_path)
+
+
 @pytest.fixture
 def gate(settings, monkeypatch):
     """Turn the gate on with a fake model. Set ``gate.verdict`` (or ``gate.error``) per test."""
@@ -430,3 +436,101 @@ class TestTheMessage:
 
         monkeypatch.setattr(requests, "post", refused)
         assert photo_gate.check(a_photo().getvalue()).status == "unchecked"
+
+
+class TestCheckAPhoto:
+    """The admin's on-demand check: same model, nothing stored, never a fake pass."""
+
+    URL = f"{API}/admin/ai-verification/photo-check/"
+
+    @pytest.fixture
+    def reviewer_client(self):
+        reviewer = get_user_model().objects.create_user(
+            username="fraud-desk-2",
+            password="pw-for-tests-only",
+            full_name="Fraud Desk",
+            role=Role.ADMIN,
+            portal_sections=[PortalSection.VERIFICATION],
+        )
+        return auth(reviewer)
+
+    def post(self, client, photo=None):
+        return client.post(self.URL, {"photo": photo or a_photo()}, format="multipart")
+
+    def test_a_selfie_is_reported_as_a_fail_with_the_hindi_message(self, gate, reviewer_client):
+        body = self.post(reviewer_client).json()
+
+        assert body["status"] == "fail"
+        assert body["is_selfie"] is True
+        assert body["missing"] == ["gloves", "ai_gun", "animal"]
+        assert body["message"].startswith("सेल्फ़ी न लें")
+        assert "model" not in body, "the model's identity stays on the server"
+        assert not ProofPhotoCheck.objects.exists(), "nothing is stored"
+
+    def test_a_good_photo_passes(self, gate, reviewer_client):
+        gate.verdict = GOOD
+        assert self.post(reviewer_client).json()["status"] == "pass"
+
+    def test_a_dead_model_is_unavailable_never_a_pass(self, gate, reviewer_client):
+        gate.error = TimeoutError("ollama down")
+        body = self.post(reviewer_client).json()
+        assert body["status"] == "unavailable"
+        assert body["reason"]
+
+    def test_mode_off_is_unavailable(self, gate, settings, reviewer_client):
+        settings.PHOTO_GATE_MODE = "off"
+        assert self.post(reviewer_client).json()["status"] == "unavailable"
+
+    def test_not_an_image_is_refused(self, gate, reviewer_client):
+        junk = io.BytesIO(b"not an image at all")
+        junk.name = "x.jpg"
+        assert self.post(reviewer_client, junk).status_code == 400
+
+    def test_a_gif_is_refused(self, gate, reviewer_client):
+        from PIL import Image
+
+        buffer = io.BytesIO()
+        Image.new("RGB", (4, 4)).save(buffer, format="GIF")
+        buffer.seek(0)
+        buffer.name = "x.gif"
+        assert self.post(reviewer_client, buffer).status_code == 400
+
+    def test_a_mait_cannot_use_it(self, gate, mait_client):
+        assert self.post(mait_client).status_code == 403
+
+
+class TestRetention:
+    def test_old_refused_photos_are_deleted_with_their_files(
+        self, gate, settings, mait_client, event
+    ):
+        from datetime import timedelta
+
+        from django.core.files.storage import default_storage
+        from django.core.management import call_command
+        from django.utils import timezone
+
+        upload(mait_client, event)
+        upload(mait_client, event)
+        old, recent = ProofPhotoCheck.objects.order_by("id")
+        ProofPhotoCheck.objects.filter(pk=old.pk).update(
+            created_at=timezone.now() - timedelta(days=200)
+        )
+        old_name = photo_gate._storage_name(old.photo_url)
+        assert default_storage.exists(old_name)
+
+        settings.PHOTO_GATE_RETENTION_DAYS = 180
+        call_command("purge_refused_photos")
+
+        assert list(ProofPhotoCheck.objects.values_list("pk", flat=True)) == [recent.pk]
+        assert not default_storage.exists(old_name)
+
+    def test_zero_keeps_everything(self, gate, settings, mait_client, event):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        upload(mait_client, event)
+        ProofPhotoCheck.objects.update(created_at=timezone.now() - timedelta(days=999))
+        settings.PHOTO_GATE_RETENTION_DAYS = 0
+        assert photo_gate.purge_expired() == 0
+        assert ProofPhotoCheck.objects.count() == 1

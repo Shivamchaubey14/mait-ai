@@ -175,6 +175,38 @@ paths:
                 type: object
                 additionalProperties: {}
           description: ''
+  /api/v1/admin/ai-verification/photo-check/:
+    post:
+      operationId: admin_ai_verification_photo_check_create
+      description: Runs the same server-side check the Mait's upload goes through
+        (a selfie, or a frame missing the Mait, gloves, the AI gun or the animal)
+        on a photo sent as multipart `photo` (JPEG, PNG or WebP, at most 10 MB). Nothing
+        is stored. `status` is `pass`, `fail` or `unavailable` — the last when the
+        model is off or cannot be reached; it is never reported as a pass.
+      summary: Check a photo with the AI proof-photo check
+      tags:
+      - admin
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                photo:
+                  type: string
+                  format: binary
+              required:
+              - photo
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
   /api/v1/admin/ai-verification/selfies/:
     get:
       operationId: admin_ai_verification_selfies_retrieve

@@ -20,6 +20,9 @@ from apps.ai_events.verification_views import (
     duplicates as verification_duplicates,
 )
 from apps.ai_events.verification_views import (
+    photo_check as verification_photo_check,
+)
+from apps.ai_events.verification_views import (
     review as verification_review,
 )
 from apps.ai_events.verification_views import (
@@ -78,6 +81,11 @@ urlpatterns = [
     # the rest of the admin monitoring, so one file says what the dashboard surface is.
     path("admin/ai-verification/summary/", verification_summary, name="ai-verification-summary"),
     path("admin/ai-verification/", VerificationListView.as_view(), name="ai-verification-list"),
+    path(
+        "admin/ai-verification/photo-check/",
+        verification_photo_check,
+        name="ai-verification-photo-check",
+    ),
     path(
         "admin/ai-verification/selfies/",
         verification_selfies,

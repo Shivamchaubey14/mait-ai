@@ -23,6 +23,7 @@ not an estimate — "do not fabricate financial numbers".
 
 from __future__ import annotations
 
+import io
 from datetime import date, timedelta
 
 import django_filters
@@ -30,9 +31,10 @@ from django.db.models import Count, Prefetch, Q, Sum
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view, parser_classes, permission_classes
 from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.generics import ListAPIView
+from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
 
 from apps.accounts.models import PortalSection
@@ -422,6 +424,45 @@ def selfies(request):
     total = qs.count()
     rows = [_selfie_row(check) for check in qs[offset : offset + limit]]
     return Response({"count": total, "results": rows})
+
+
+@extend_schema(
+    summary="Check a photo with the AI proof-photo check",
+    description="Runs the same server-side check the Mait's upload goes through (a selfie, or a "
+    "frame missing the Mait, gloves, the AI gun or the animal) on a photo sent as multipart "
+    "`photo` (JPEG, PNG or WebP, at most 10 MB). Nothing is stored. `status` is `pass`, `fail` "
+    "or `unavailable` — the last when the model is off or cannot be reached; it is never "
+    "reported as a pass.",
+    request={
+        "multipart/form-data": {
+            "type": "object",
+            "properties": {"photo": {"type": "string", "format": "binary"}},
+            "required": ["photo"],
+        }
+    },
+    responses={200: dict},
+)
+@api_view(["POST"])
+@parser_classes([MultiPartParser])
+@permission_classes(VERIFICATION_PERMS)
+def photo_check(request):
+    upload = request.FILES.get("photo")
+    if upload is None:
+        raise ValidationError({"photo": "Attach a photo."})
+    if upload.size > photo_gate.ADMIN_CHECK_MAX_BYTES:
+        raise ValidationError({"photo": "The photo is larger than 10 MB."})
+    raw = upload.read()
+    try:
+        from PIL import Image
+
+        with Image.open(io.BytesIO(raw)) as image:
+            kind = image.format
+            image.verify()
+    except Exception:
+        raise ValidationError({"photo": "This file is not a photo that can be read."}) from None
+    if kind not in photo_gate.ADMIN_CHECK_FORMATS:
+        raise ValidationError({"photo": "Use a JPEG, PNG or WebP photo."})
+    return Response(photo_gate.admin_check(raw))
 
 
 # --------------------------------------------------------------------------------------

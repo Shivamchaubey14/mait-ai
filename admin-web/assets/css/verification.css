@@ -546,12 +546,6 @@
   margin-bottom: var(--space-4);
 }
 
-.verif__selfies-intro {
-  margin: 0 0 var(--space-3);
-  color: var(--color-text-muted);
-  font-size: var(--text-label);
-}
-
 .verif__selfies-filters {
   display: flex;
   flex-wrap: wrap;
@@ -695,17 +689,33 @@
   color: var(--ink-100);
 }
 
+.verif-scan__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.verif-scan__btn {
+  background: var(--color-info);
+  color: var(--color-surface);
+  border-color: transparent;
+}
+
+.verif-scan__btn:hover {
+  filter: brightness(1.08);
+}
+
+.verif-scan__btn--ghost {
+  background: transparent;
+  color: var(--ink-50);
+  border: 1px solid var(--ink-500);
+}
+
 .verif-scan__tick {
   width: 8px;
   height: 8px;
   border-radius: 50%;
   background: var(--ink-500);
-}
-
-.verif-scan__hi {
-  margin: 0;
-  color: var(--color-warning);
-  font-weight: 700;
 }
 
 /* Running: the beam sweeps, nodes pulse, the four checks light up one after another. */
@@ -734,7 +744,14 @@
 .verif-scan[data-gate='running'] .verif-scan__node,
 .verif-scan[data-gate='flag'] .verif-scan__node {
   animation: verif-scan-blink 2.4s ease-in-out infinite;
-  animation-delay: calc(var(--i) * 0.22s);
+}
+
+.verif-scan[data-gate] .verif-scan__node:nth-of-type(3n + 1) {
+  animation-delay: 0.6s;
+}
+
+.verif-scan[data-gate] .verif-scan__node:nth-of-type(3n + 2) {
+  animation-delay: 1.3s;
 }
 
 .verif-scan[data-gate='running'] .verif-scan__mesh,
@@ -746,7 +763,18 @@
 .verif-scan[data-gate='running'] .verif-scan__checks li,
 .verif-scan[data-gate='flag'] .verif-scan__checks li {
   animation: verif-scan-check 4s ease-in-out infinite;
-  animation-delay: calc(var(--step) * 0.6s);
+}
+
+.verif-scan[data-gate] .verif-scan__checks .verif-scan__check--1 {
+  animation-delay: 0.6s;
+}
+
+.verif-scan[data-gate] .verif-scan__checks .verif-scan__check--2 {
+  animation-delay: 1.2s;
+}
+
+.verif-scan[data-gate] .verif-scan__checks .verif-scan__check--3 {
+  animation-delay: 1.8s;
 }
 
 .verif-scan[data-gate='running'] .verif-scan__tick,

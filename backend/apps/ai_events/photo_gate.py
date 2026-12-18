@@ -520,3 +520,105 @@ def status() -> dict:
         logger.info("photo gate: Ollama status probe failed", exc_info=True)
     cache.set(key, probe, 60)
     return {**current, **probe}
+
+
+# --------------------------------------------------------------------------------------------
+# Retention: refused photos are evidence for a while, not forever
+# --------------------------------------------------------------------------------------------
+def _storage_name(url: str) -> str:
+    """The storage name behind a stored URL (as ``storage.open_stored_image`` recovers it)."""
+    media_url = getattr(settings, "MEDIA_URL", "") or ""
+    name = url[len(media_url) :] if media_url and url.startswith(media_url) else url
+    return name.lstrip("/")
+
+
+def purge_expired(days: int | None = None) -> int:
+    """
+    Delete refused photos (file, thumbnail and row) older than ``PHOTO_GATE_RETENTION_DAYS``.
+
+    A refused selfie is a picture of a person's face. It is kept only as long as it is useful
+    as a record of the attempt — 180 days by default — and then removed. ``0`` keeps them all.
+    Returns how many rows were removed.
+    """
+    from datetime import timedelta
+
+    from django.core.files.storage import default_storage
+    from django.utils import timezone
+
+    from .models import ProofPhotoCheck
+
+    days = int(getattr(settings, "PHOTO_GATE_RETENTION_DAYS", 180) if days is None else days)
+    if days <= 0:
+        return 0
+    cutoff = timezone.now() - timedelta(days=days)
+    expired = ProofPhotoCheck.objects.filter(created_at__lt=cutoff)
+    removed = 0
+    for check_row in expired.iterator():
+        for url in (check_row.photo_url, check_row.thumbnail_url):
+            path = _storage_name(url) if url else ""
+            if path:
+                try:
+                    default_storage.delete(path)
+                except Exception:
+                    logger.warning("photo gate: could not delete %s", path, exc_info=True)
+        check_row.delete()
+        removed += 1
+    return removed
+
+
+# --------------------------------------------------------------------------------------------
+# The admin's "Check a photo": the same check, on demand, nothing stored
+# --------------------------------------------------------------------------------------------
+ADMIN_CHECK_MAX_BYTES = 10 * 1024 * 1024
+ADMIN_CHECK_FORMATS = {"JPEG", "PNG", "WEBP"}
+
+
+def admin_check(raw: bytes) -> dict:
+    """
+    Run the proof-photo check on a photo an admin supplies, and say plainly what happened.
+
+    Unlike :func:`check` in the upload path, an unreachable model is *not* quietly treated as
+    a pass here: the answer is ``unavailable``, so the screen never shows a verified photo the
+    model never looked at. Nothing is stored. The model's name stays on the server.
+    """
+    import time
+
+    if mode() == MODE_OFF:
+        return {
+            "status": "unavailable",
+            "reason": "The AI photo check is turned off on the server.",
+        }
+    started = time.monotonic()
+    try:
+        data = classify(raw)
+    except Exception:
+        logger.warning("photo gate: admin check could not run", exc_info=True)
+        return {
+            "status": "unavailable",
+            "reason": "The AI model on the server could not be reached or did not answer in time.",
+            "elapsed_ms": int((time.monotonic() - started) * 1000),
+        }
+    verdict = Verdict(
+        status="pass",
+        is_selfie=bool(data.get("is_selfie")),
+        present={
+            "technician": bool(data.get("technician_visible")),
+            "gloves": bool(data.get("gloves_visible")),
+            "ai_gun": bool(data.get("ai_gun_visible")),
+            "animal": bool(data.get("animal_visible")),
+        },
+        too_dark_or_blurry=bool(data.get("too_dark_or_blurry")),
+        explanation=str(data.get("explanation") or "")[:500],
+    )
+    if verdict.is_selfie or verdict.missing:
+        verdict.status = "fail"
+    return {
+        "status": verdict.status,
+        "is_selfie": verdict.is_selfie,
+        "present": verdict.present,
+        "missing": verdict.missing,
+        "too_dark_or_blurry": verdict.too_dark_or_blurry,
+        "explanation": verdict.explanation,
+        "message": hindi_message(verdict) if verdict.failed else "",
+        "elapsed_ms": int((time.monotonic() - started) * 1000),
+    }

@@ -365,6 +365,9 @@ PHOTO_GATE_TIMEOUT_S = env.float("PHOTO_GATE_TIMEOUT_S", default=60.0)
 # After this many refused photos for one capture, the next is accepted and flagged high-risk, so a
 # genuine photo the model cannot read (a dark shed) never blocks a real insemination for good.
 PHOTO_GATE_MAX_REJECTIONS = env.int("PHOTO_GATE_MAX_REJECTIONS", default=3)
+# Refused photos (faces) are deleted after this many days; 0 keeps them. Nightly task, or run
+# `manage.py purge_refused_photos` from the scheduler where no Celery beat runs.
+PHOTO_GATE_RETENTION_DAYS = env.int("PHOTO_GATE_RETENTION_DAYS", default=180)
 
 # What a member is charged for one insemination with sex-sorted (sexed) semen. Sexed semen is
 # a premium service priced apart from the ordinary breed rate, so it is a flat charge applied to

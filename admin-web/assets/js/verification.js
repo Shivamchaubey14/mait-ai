@@ -1111,7 +1111,7 @@
       '<li class="verif__selfie">' +
       '<button class="verif__selfie-shot" type="button" data-selfie-photo="' +
       index +
-      '" aria-label="Open the refused photo"' +
+      '" aria-label="Analyse the refused photo with AI"' +
       (row.photo_url ? '' : ' disabled') +
       '>' +
       shot +
@@ -1235,26 +1235,26 @@
     $('#selfie-grid').on('click', '[data-detail]', function () {
       openDetail($(this).data('detail'));
     });
+    // A refused photo opens the AI analysis over it: the face mesh, the measurements, and
+    // the verdict recorded when the Mait uploaded it (assets/js/ai-scan/).
     $('#selfie-grid').on('click', '[data-selfie-photo]', function () {
-      if (!MaitAI.lightbox) {
+      const row = selfies.rows[$(this).data('selfie-photo')];
+      if (!row || !row.photo_url) {
         return;
       }
-      const items = selfies.rows
-        .filter(function (r) {
-          return r.photo_url;
-        })
-        .map(function (r) {
-          return {
-            src: api.mediaUrl(r.photo_url),
-            alt: 'Refused proof photo',
-            caption: (r.mait_name || '') + ' · ' + ui.dateTime(r.created_at),
-          };
-        });
-      const row = selfies.rows[$(this).data('selfie-photo')];
-      const start = items.findIndex(function (it) {
-        return it.src === api.mediaUrl(row.photo_url);
+      MaitAI.aiScan.openStored(row, {
+        onEvidence: row.has_evidence
+          ? function () {
+              openDetail(row.event_id);
+            }
+          : null,
       });
-      MaitAI.lightbox.open(items, Math.max(start, 0));
+    });
+    $('#scan-camera').on('click', function () {
+      MaitAI.aiScan.openCamera();
+    });
+    $('#scan-upload').on('click', function () {
+      MaitAI.aiScan.openPicker();
     });
   }
 
