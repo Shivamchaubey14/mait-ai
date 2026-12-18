@@ -7,7 +7,7 @@
  * * `openCamera()` / `openPicker()` — an admin checks a new photo. The photo is sent to this
  *   dairy's own server for the same check a Mait's upload gets (`photo-check/`, nothing stored),
  *   while the face mesh and the quality measurements are computed in this browser.
- * * `openStored(row)` — replays the analysis on a photo already refused as a selfie. The verdict
+ * * `openStored(row)` — replays the analysis on a photo that failed the selfie check. The verdict
  *   is the one recorded at upload, and says so.
  *
  * What this never does: report a pass the server did not give (offline, timed out, model down
@@ -480,6 +480,8 @@
         explanation: row.explanation,
         message: row.message,
         outcome: row.outcome_label,
+        // Flag mode: the photo was accepted and the AI went ahead; the office verifies it.
+        accepted: row.outcome !== 'rejected',
       });
     }
     if (!navigator.onLine) {
@@ -592,13 +594,17 @@
         what + (verdict.stored ? ' — recorded when the Mait uploaded it' : ''),
         'Verification complete'
       );
-      stages.set('complete', 'done', verdict.stored ? 'Refused at upload' : 'Would be refused');
-      heading(
-        verdict.is_selfie ? 'Selfie Detected' : 'Incomplete Proof Photo',
-        verdict.stored
-          ? 'This photo was refused on the Mait’s phone.'
-          : 'This photo would be refused on the Mait’s phone.'
-      );
+      let done = 'Fails the proof-photo rule';
+      let sub = 'This photo does not meet the proof-photo rule.';
+      if (verdict.stored && verdict.accepted) {
+        done = 'Accepted — for the office to verify';
+        sub = 'The AI was completed with this photo. Verify it in the evidence view.';
+      } else if (verdict.stored) {
+        done = 'Refused at upload';
+        sub = 'This photo was refused on the Mait’s phone.';
+      }
+      stages.set('complete', 'done', done);
+      heading(verdict.is_selfie ? 'Selfie Detected' : 'Incomplete Proof Photo', sub);
       renderer.setResult('fail');
       showResult(
         'fail',
@@ -725,7 +731,7 @@
     el('retake').on('click', retake);
     el('full').on('click', function () {
       if (session && session.url && MaitAI.lightbox) {
-        MaitAI.lightbox.open([{ src: session.url, alt: 'Refused photo', caption: '' }], 0);
+        MaitAI.lightbox.open([{ src: session.url, alt: 'Proof photo', caption: '' }], 0);
       }
     });
     el('evidence').on('click', function () {
@@ -737,7 +743,7 @@
     });
   }
 
-  /** Replay the analysis on a photo already refused as a selfie (a `selfies/` row). */
+  /** Replay the analysis on a photo that failed the selfie check (a `selfies/` row). */
   function openStored(row, options) {
     analyse({
       url: api.mediaUrl(row.photo_url),

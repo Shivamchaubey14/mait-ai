@@ -354,9 +354,10 @@ AI_DETECTION_MODEL_PATH = env("AI_DETECTION_MODEL_PATH", default="")
 # The proof-photo gate (apps.ai_events.photo_gate): refuse a selfie, or a photo that does not show
 # the Mait, gloves, the AI gun and the animal together, with a Hindi "सेल्फ़ी न लें" message. A
 # vision model in the server's own Ollama reads each photo (free; the photo stays on the server).
-# `block` (default) refuses; `flag` only records; `off` disables. Until `ollama pull <model>` is
+# `flag` (default) accepts every photo and files failing ones for the office to verify; `block`
+# refuses them at upload; `off` disables. Until `ollama pull <model>` is
 # done (or if Ollama is down) the check cannot run and every photo is accepted as before.
-PHOTO_GATE_MODE = env("PHOTO_GATE_MODE", default="block")
+PHOTO_GATE_MODE = env("PHOTO_GATE_MODE", default="flag")
 PHOTO_GATE_MODEL = env("PHOTO_GATE_MODEL", default="qwen2.5vl:3b")
 # Empty: the same Ollama as OLLAMA_BASE_URL below.
 PHOTO_GATE_OLLAMA_URL = env("PHOTO_GATE_OLLAMA_URL", default="")
@@ -371,6 +372,8 @@ PHOTO_GATE_RETENTION_DAYS = env.int("PHOTO_GATE_RETENTION_DAYS", default=180)
 # When Ollama is running but the model is missing, download it automatically (in the background;
 # `manage.py ensure_vision_model` does the same, blocking). 0 to manage models by hand.
 PHOTO_GATE_AUTO_PULL = env.bool("PHOTO_GATE_AUTO_PULL", default=True)
+# Flag mode: send the Mait a Hindi reminder ("सेल्फ़ी न लें") when an accepted photo is flagged.
+PHOTO_GATE_NOTIFY_FLAGGED = env.bool("PHOTO_GATE_NOTIFY_FLAGGED", default=True)
 # How long Ollama keeps the model in memory: -1 = always (a cold load takes most of a minute on
 # a CPU-only server, past the timeout). E.g. "30m" to free the memory between checks instead.
 PHOTO_GATE_KEEP_ALIVE = env("PHOTO_GATE_KEEP_ALIVE", default="-1")

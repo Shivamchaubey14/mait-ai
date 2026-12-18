@@ -86,14 +86,44 @@ def _owner_name(event: AIEvent) -> str:
 def _scoped_selfies(request):
     """Photos that failed the selfie check, for the plants this account may see, newest first."""
     qs = ProofPhotoCheck.objects.select_related(
-        "mait", "event", "event__mpp", "event__member", "event__non_member"
+        "mait",
+        "event",
+        "event__mpp",
+        "event__member",
+        "event__non_member",
+        "event__verification",
+        "event__verification__reviewed_by",
     )
     return apply_scope(qs, request, path="event__mpp__plant_code")
+
+
+#: Photos that were accepted (the AI went ahead) and so are the office's to verify. A refused
+#: photo never reached the event; the Mait had to retake it.
+ACCEPTED_OUTCOMES = (ProofPhotoCheck.Outcome.FLAGGED, ProofPhotoCheck.Outcome.ACCEPTED_AFTER_LIMIT)
+
+
+def _review(event) -> dict:
+    """The office's verdict on the event's evidence (AI Verification review), if any."""
+    result = getattr(event, "verification", None)
+    decision = getattr(result, "review_decision", "") or ""
+    if not decision:
+        return {"review_decision": "", "review_label": "", "reviewed_by": "", "reviewed_at": None}
+    reviewer = result.reviewed_by
+    return {
+        "review_decision": decision,
+        "review_label": result.get_review_decision_display(),
+        "reviewed_by": (getattr(reviewer, "full_name", "") or str(reviewer)) if reviewer else "",
+        "reviewed_at": result.reviewed_at,
+    }
 
 
 def _selfie_row(check: ProofPhotoCheck) -> dict:
     event = check.event
     return {
+        **_review(event),
+        # Accepted photos wait for the office; refused ones were retaken by the Mait.
+        "needs_review": check.outcome in ACCEPTED_OUTCOMES
+        and not getattr(getattr(event, "verification", None), "review_decision", ""),
         "id": check.id,
         "event_id": event.id,
         "created_at": check.created_at,
@@ -196,6 +226,12 @@ def summary(request):
                     ProofPhotoCheck.Outcome.ACCEPTED_AFTER_LIMIT, 0
                 ),
                 "flagged": selfie_counts.get(ProofPhotoCheck.Outcome.FLAGGED, 0),
+                # Accepted failing photos nobody in the office has verified yet.
+                "to_verify": selfies.filter(outcome__in=ACCEPTED_OUTCOMES)
+                .filter(
+                    Q(event__verification__isnull=True) | Q(event__verification__review_decision="")
+                )
+                .count(),
                 "maits": selfies.exclude(mait=None).values("mait_id").distinct().count(),
                 # Instant bounds, not `created_at__date` (NULL on a MySQL without tz tables).
                 "today": selfies.filter(
@@ -377,10 +413,12 @@ SELFIES_PAGE_MAX = 100
 
 
 @extend_schema(
-    summary="Proof photos refused as selfies",
+    summary="Proof photos that failed the selfie check",
     description="Every proof photo that failed the selfie check — a selfie, or a frame missing the "
-    "Mait, gloves, the AI gun or the animal — newest first, with what was missing and what was "
-    "done with it (`rejected`, `accepted_after_limit`, `flagged`). Filter with `outcome`, "
+    "Mait, gloves, the AI gun or the animal — newest first, with what was missing, what was "
+    "done with it (`flagged`: accepted for the office to verify; `rejected`; "
+    "`accepted_after_limit`) and the office's review verdict (`review_decision`, `needs_review`). "
+    "Filter with `outcome`, `review` (`pending` = accepted and not yet verified, `done`), "
     "`search` (Mait name or code, MPP, farmer), `from_date` and `to_date`. Paged with `limit` "
     "(at most 100) and `offset`. Scoped to the account's plants.",
     responses={200: dict},
@@ -401,6 +439,17 @@ def selfies(request):
         if outcome not in ProofPhotoCheck.Outcome.values:
             raise ValidationError({"outcome": "Unknown outcome."})
         qs = qs.filter(outcome=outcome)
+    review = params.get("review", "")
+    if review == "pending":
+        qs = qs.filter(outcome__in=ACCEPTED_OUTCOMES).filter(
+            Q(event__verification__isnull=True) | Q(event__verification__review_decision="")
+        )
+    elif review == "done":
+        qs = qs.filter(event__verification__isnull=False).exclude(
+            event__verification__review_decision=""
+        )
+    elif review:
+        raise ValidationError({"review": "Use pending or done."})
     search = (params.get("search") or "").strip()
     if search:
         qs = qs.filter(

@@ -24,7 +24,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from apps.accounts.models import PortalSection, Role
 from apps.ai_events import photo_gate
-from apps.ai_events.models import AIEvent, ProofPhotoCheck
+from apps.ai_events.models import AIEvent, ProofPhotoCheck, VerificationResult
 from apps.animals.models import AnimalType, BreedConfig
 
 pytestmark = pytest.mark.django_db
@@ -96,7 +96,9 @@ def gate(settings, monkeypatch):
         return dict(fake.verdict)
 
     monkeypatch.setattr(photo_gate, "classify", classify)
-    monkeypatch.setattr(photo_gate, "send_push", lambda event, msg: fake.pushes.append(msg))
+    monkeypatch.setattr(
+        photo_gate, "send_push", lambda event, msg, **kw: fake.pushes.append((msg, kw))
+    )
     return fake
 
 
@@ -176,7 +178,7 @@ class TestASelfieIsRefused:
     def test_the_mait_gets_a_hindi_push(self, gate, mait_client, event):
         upload(mait_client, event)
         assert len(gate.pushes) == 1
-        assert gate.pushes[0].startswith("सेल्फ़ी न लें")
+        assert gate.pushes[0][0].startswith("सेल्फ़ी न लें")
 
     def test_a_frame_missing_only_the_gun_names_the_gun(self, gate, mait_client, event):
         gate.verdict = NO_GUN
@@ -242,8 +244,16 @@ class TestTheSafetyValves:
         response = upload(mait_client, event)
 
         assert response.status_code == 200
-        assert ProofPhotoCheck.objects.get().outcome == ProofPhotoCheck.Outcome.FLAGGED
-        assert gate.pushes == []
+        event.refresh_from_db()
+        assert event.ai_photo_url, "the photo is attached: the AI goes ahead"
+        check = ProofPhotoCheck.objects.get()
+        assert check.outcome == ProofPhotoCheck.Outcome.FLAGGED
+        # No copy: the flagged row points at the event's own proof photo.
+        assert check.photo_url == event.ai_photo_url
+        # A reminder, not a refusal.
+        ((message, kw),) = gate.pushes
+        assert "सेल्फ़ी न लें" in message and "ऑफ़िस" in message
+        assert kw["kind"] == "proof_photo_flagged"
 
     def test_after_the_refusal_limit_the_next_photo_is_accepted_and_marked(
         self, gate, mait_client, event
@@ -358,6 +368,7 @@ class TestTheSelfieTakenSection:
         assert selfies["today"] == 2
         gate_state = selfies["gate"]
         assert gate_state["mode"] == "block" and gate_state["model"]
+        assert selfies["to_verify"] == 0, "refused photos were retaken, nothing to verify"
         assert set(gate_state) == {"mode", "model", "online", "model_ready", "download"}
 
     def test_a_mait_cannot_read_the_list(self, gate, mait_client):
@@ -781,3 +792,130 @@ class TestTheModelStaysLoaded:
 
         monkeypatch.setattr(requests, "post", boom)
         assert photo_gate.load_model() is False
+
+
+class TestFlagIsTheDefault:
+    """Nothing is refused: the Mait finishes the AI, the office verifies flagged photos."""
+
+    @pytest.fixture
+    def flag(self, gate, settings):
+        settings.PHOTO_GATE_MODE = "flag"
+        return gate
+
+    @pytest.fixture
+    def reviewer_client(self):
+        reviewer = get_user_model().objects.create_user(
+            username="fraud-desk-3",
+            password="pw-for-tests-only",
+            full_name="Fraud Desk",
+            role=Role.ADMIN,
+            portal_sections=[PortalSection.VERIFICATION],
+        )
+        return auth(reviewer)
+
+    def test_the_default_mode_is_flag(self, settings):
+        del settings.PHOTO_GATE_MODE
+        assert photo_gate.mode() == "flag"
+        settings.PHOTO_GATE_MODE = "nonsense"
+        assert photo_gate.mode() == "flag"
+
+    def test_the_upload_never_waits_on_the_model(self, flag, mait_client, event, monkeypatch):
+        """enforce() does nothing in flag mode; the check runs after the answer is sent."""
+        from apps.ai_events import views
+
+        queued = []
+        monkeypatch.setattr(views, "run_in_background", lambda task, *a: queued.append(task.name))
+        response = upload(mait_client, event)
+
+        assert response.status_code == 200
+        assert flag.calls == 0, "the model was not asked during the upload"
+        assert "apps.ai_events.tasks.check_proof_photo" in queued
+
+    def test_a_good_photo_files_nothing(self, flag, mait_client, event):
+        flag.verdict = GOOD
+        assert upload(mait_client, event).status_code == 200
+        assert not ProofPhotoCheck.objects.exists()
+        assert flag.pushes == []
+
+    def test_the_finalize_path_is_flagged_too(self, flag, mait_client, event, priced_gir):
+        response = finalize(mait_client, event)
+        assert response.status_code in (200, 201), response.content
+        assert ProofPhotoCheck.objects.get(event=event).outcome == "flagged"
+
+    def test_the_same_photo_is_filed_once(self, flag, mait_client, event):
+        upload(mait_client, event)
+        assert photo_gate.check_accepted_photo(event.pk) == "skipped"
+        assert ProofPhotoCheck.objects.count() == 1
+
+    def test_a_dead_model_flags_nothing_and_keeps_the_photo(self, flag, mait_client, event):
+        flag.error = RuntimeError("ollama down")
+        assert upload(mait_client, event).status_code == 200
+        event.refresh_from_db()
+        assert event.ai_photo_url
+        assert not ProofPhotoCheck.objects.exists()
+
+    def test_payment_and_completion_are_never_held(self, flag, mait_client, event):
+        upload(mait_client, event)
+        event.refresh_from_db()
+        photo_gate.assert_photo_not_refused(event)  # does not raise
+
+    def test_a_flagged_photo_is_high_risk_and_waits_for_the_office(
+        self, flag, mait_client, event, reviewer_client
+    ):
+        upload(mait_client, event)
+        result = VerificationResult.objects.get(event=event)
+        assert result.checks["photo_gate"]["accepted_failing"] is True
+
+        url = f"{API}/admin/ai-verification/selfies/"
+        row = reviewer_client.get(url).json()["results"][0]
+        assert row["outcome"] == "flagged" and row["needs_review"] is True
+        assert row["has_evidence"] is True
+        assert row["review_decision"] == ""
+        assert reviewer_client.get(f"{url}?review=pending").json()["count"] == 1
+        assert reviewer_client.get(f"{url}?review=done").json()["count"] == 0
+        summary = reviewer_client.get(f"{API}/admin/ai-verification/summary/").json()
+        assert summary["selfies"]["to_verify"] == 1 and summary["selfies"]["flagged"] == 1
+
+    def test_the_office_verifies_it(self, flag, mait_client, event, reviewer_client):
+        upload(mait_client, event)
+        response = reviewer_client.post(
+            f"{API}/admin/ai-verification/{event.id}/review/",
+            {"decision": "approved", "note": "Gloves visible on zoom; genuine AI."},
+            format="json",
+        )
+        assert response.status_code == 200, response.content
+
+        url = f"{API}/admin/ai-verification/selfies/"
+        row = reviewer_client.get(url).json()["results"][0]
+        assert row["needs_review"] is False
+        assert row["review_decision"] == "approved" and row["review_label"] == "Approved"
+        assert row["reviewed_by"] == "Fraud Desk" and row["reviewed_at"]
+        assert reviewer_client.get(f"{url}?review=pending").json()["count"] == 0
+        assert reviewer_client.get(f"{url}?review=done").json()["count"] == 1
+        assert reviewer_client.get(f"{url}?review=bogus").status_code == 400
+        summary = reviewer_client.get(f"{API}/admin/ai-verification/summary/").json()
+        assert summary["selfies"]["to_verify"] == 0
+
+    def test_retention_never_deletes_a_flagged_proof_photo(self, flag, mait_client, event):
+        from datetime import timedelta
+
+        from django.core.files.storage import default_storage
+        from django.utils import timezone
+
+        upload(mait_client, event)
+        check = ProofPhotoCheck.objects.get()
+        ProofPhotoCheck.objects.filter(pk=check.pk).update(
+            created_at=timezone.now() - timedelta(days=400)
+        )
+
+        assert photo_gate.purge_expired(days=180) == 0
+        assert ProofPhotoCheck.objects.filter(pk=check.pk).exists()
+        assert default_storage.exists(
+            photo_gate._storage_name(event.__class__.objects.get(pk=event.pk).ai_photo_url)
+        )
+
+    def test_the_reminder_can_be_switched_off(self, flag, settings, mait_client, event):
+        settings.PHOTO_GATE_NOTIFY_FLAGGED = False
+        upload(mait_client, event)
+        assert ProofPhotoCheck.objects.count() == 1
+        assert flag.pushes == []

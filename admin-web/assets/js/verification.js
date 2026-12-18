@@ -579,6 +579,8 @@
         // The row's state changed (now reviewed); the tiles' pending-review count did too.
         loadList(true);
         loadSummary();
+        // A verified selfie leaves "To verify" for "Verified".
+        loadSelfies(true);
       })
       .fail(function (problem) {
         $btn.prop('disabled', false).text('Record verdict');
@@ -997,10 +999,27 @@
   const OUTCOME = {
     rejected: { label: 'Refused', tone: 'bad' },
     accepted_after_limit: { label: 'Let through for review', tone: 'warn' },
-    flagged: { label: 'Recorded only', tone: 'info' },
+    flagged: { label: 'Accepted · flagged', tone: 'warn' },
   };
 
-  const selfies = { rows: [], total: 0, offset: 0, outcome: '', search: '', timer: null };
+  /** The office's verdict on a flagged photo (the event's review decision). */
+  const REVIEW = {
+    approved: 'good',
+    rejected: 'bad',
+    recapture: 'bad',
+    escalated: 'warn',
+    inconclusive: 'info',
+  };
+
+  const selfies = {
+    rows: [],
+    total: 0,
+    offset: 0,
+    outcome: '',
+    review: 'pending',
+    search: '',
+    timer: null,
+  };
 
   /**
    * The scanner's words and state, from the summary's `selfies.gate`. It only animates when the
@@ -1009,7 +1028,7 @@
   function renderGate(gate) {
     let state = 'off';
     let title = 'AI photo check is off';
-    let note = 'Photos are accepted without the check. Set PHOTO_GATE_MODE=block on the server.';
+    let note = 'Photos are accepted without the check. Set PHOTO_GATE_MODE=flag on the server.';
     if (gate && gate.mode && gate.mode !== 'off') {
       if (!gate.online) {
         state = 'offline';
@@ -1040,9 +1059,13 @@
             '. Photos are accepted unchecked until it is ready.';
         }
       } else if (gate.mode === 'flag') {
-        state = 'flag';
-        title = 'AI is checking every photo (recording only)';
-        note = 'Failing photos are recorded here but not refused. Model: ' + gate.model + '.';
+        state = 'running';
+        title = 'AI is checking every proof photo';
+        note =
+          'Nothing is refused: the Mait completes the AI, and every selfie or incomplete photo ' +
+          'comes to Selfie taken for you to verify. Model: ' +
+          gate.model +
+          ', on this server.';
       } else {
         state = 'running';
         title = 'AI is checking every proof photo';
@@ -1066,11 +1089,17 @@
   function renderSelfieSummary(data) {
     const total = data.total || 0;
     $('[data-kpi="selfies"]').text(ui.number(total));
+    const toVerify = data.to_verify || 0;
     $('[data-kpi="selfies-foot"]').text(
       total
-        ? plural(data.maits || 0, 'Mait', 'Maits') + ' · ' + ui.number(data.today || 0) + ' today'
+        ? (toVerify ? ui.number(toVerify) + ' to verify · ' : 'All verified · ') +
+            plural(data.maits || 0, 'Mait', 'Maits') +
+            ' · ' +
+            ui.number(data.today || 0) +
+            ' today'
         : 'None caught yet'
     );
+    $('[data-selfie-count="pending"]').text(toVerify ? ui.number(toVerify) : '');
     $('#open-selfies').prop('disabled', !total);
     $('#open-selfies-label').text(total ? 'See the photos' : 'None on file');
     renderGate(data.gate);
@@ -1080,6 +1109,9 @@
     const params = ['limit=' + PAGE, 'offset=' + selfies.offset];
     if (selfies.outcome) {
       params.push('outcome=' + encodeURIComponent(selfies.outcome));
+    }
+    if (selfies.review) {
+      params.push('review=' + encodeURIComponent(selfies.review));
     }
     if (selfies.search) {
       params.push('search=' + encodeURIComponent(selfies.search));
@@ -1122,18 +1154,39 @@
     );
   }
 
+  /** "To verify", or who decided what and when. Refused photos were retaken: nothing to do. */
+  function reviewLine(row) {
+    if (row.review_decision) {
+      return (
+        '<p class="verif__selfie-review">' +
+        ui.pill(row.review_label || row.review_decision, REVIEW[row.review_decision] || 'info') +
+        '<span class="verif__selfie-meta">' +
+        escape(
+          [row.reviewed_by, row.reviewed_at ? ui.dateTime(row.reviewed_at) : '']
+            .filter(Boolean)
+            .join(' · ')
+        ) +
+        '</span></p>'
+      );
+    }
+    if (row.needs_review) {
+      return '<p class="verif__selfie-review">' + ui.pill('To verify', 'warn') + '</p>';
+    }
+    return '';
+  }
+
   function selfieCard(row, index) {
     const outcome = OUTCOME[row.outcome] || { label: row.outcome_label || row.outcome, tone: '' };
     const src = row.thumbnail_url || row.photo_url;
     const shot = src
-      ? '<img src="' + escape(api.mediaUrl(src)) + '" alt="Refused proof photo" loading="lazy" />'
+      ? '<img src="' + escape(api.mediaUrl(src)) + '" alt="Proof photo" loading="lazy" />'
       : '<span class="verif__selfie-blank">Photo not kept</span>';
     const stamp = row.is_selfie ? 'Selfie' : 'Incomplete';
     return (
       '<li class="verif__selfie">' +
       '<button class="verif__selfie-shot" type="button" data-selfie-photo="' +
       index +
-      '" aria-label="Analyse the refused photo with AI"' +
+      '" aria-label="Analyse this photo with AI"' +
       (row.photo_url ? '' : ' disabled') +
       '>' +
       shot +
@@ -1152,12 +1205,17 @@
       '</span>' +
       missingChips(row.missing) +
       (row.explanation ? '<p class="verif__selfie-why">' + escape(row.explanation) + '</p>' : '') +
+      reviewLine(row) +
       '<div class="verif__selfie-foot">' +
       ui.pill(outcome.label, outcome.tone) +
       (row.has_evidence
-        ? '<button class="btn btn--soft btn--sm" type="button" data-detail="' +
+        ? '<button class="btn ' +
+          (row.needs_review ? 'btn--primary' : 'btn--soft') +
+          ' btn--sm" type="button" data-detail="' +
           row.event_id +
-          '">Open evidence</button>'
+          '">' +
+          (row.needs_review ? 'Verify' : 'Open evidence') +
+          '</button>'
         : '<span class="verif__selfie-meta">Event #' + row.event_id + '</span>') +
       '</div>' +
       '</div>' +
@@ -1171,9 +1229,11 @@
     if (!selfies.rows.length) {
       $grid.html(
         '<li class="verif__selfie-empty">' +
-          (selfies.outcome || selfies.search
-            ? 'No refused photos match this filter.'
-            : 'No selfie or incomplete proof photo has been caught yet.') +
+          (selfies.review === 'pending' && !selfies.outcome && !selfies.search
+            ? 'Nothing to verify — every flagged photo has been checked.'
+            : selfies.outcome || selfies.search || selfies.review
+              ? 'No photos match this filter.'
+              : 'No selfie or incomplete proof photo has been caught yet.') +
           '</li>'
       );
     } else {
@@ -1237,10 +1297,12 @@
         el.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }
     });
-    $('[data-chips="selfie"]').on('click', '[data-selfie-outcome]', function () {
-      $('[data-chips="selfie"] .chip').removeClass('is-active');
-      $(this).addClass('is-active');
+    // One chip at a time: a review state (To verify / Verified) or an outcome, or All.
+    $('[data-chips="selfie"]').on('click', '.chip', function () {
+      $('[data-chips="selfie"] .chip').removeClass('is-active').attr('aria-pressed', 'false');
+      $(this).addClass('is-active').attr('aria-pressed', 'true');
       selfies.outcome = $(this).data('selfie-outcome') || '';
+      selfies.review = $(this).data('selfie-review') || '';
       loadSelfies(true);
     });
     $('#selfie-search').on('input', function () {
