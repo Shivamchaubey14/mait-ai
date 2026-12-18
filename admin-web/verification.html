@@ -8,7 +8,7 @@
     <link rel="icon" href="assets/favicon.png" />
     <link rel="stylesheet" href="assets/css/portal.css" />
     <link rel="stylesheet" href="assets/css/dashboard.css" />
-    <link rel="stylesheet" href="assets/css/verification.css?v=20261218c" />
+    <link rel="stylesheet" href="assets/css/verification.css?v=20261218d" />
     <link rel="stylesheet" href="assets/css/ai-scan.css?v=20261218c" />
   </head>
 
@@ -303,9 +303,10 @@
           </div>
         </section>
 
-        <!-- Selfie taken: every proof photo the server refused as a selfie, or as a frame missing
-             the Mait, gloves, the AI gun or the animal. The refused picture is kept here as the
-             record; clicking one replays the AI analysis over it. -->
+        <!-- Selfie taken: every proof photo the AI check failed — a selfie, or a frame missing
+             the Mait, gloves, the AI gun or the animal. The photo is accepted and the AI goes
+             ahead; it waits here ("To verify") until someone in the office verifies it in the
+             evidence view. Clicking a photo replays the AI analysis over it. -->
         <section class="panel verif__selfies" id="selfies" aria-labelledby="selfies-title">
           <div class="panel__head">
             <h2 class="panel__title" id="selfies-title">
@@ -327,20 +328,21 @@
             <span class="panel__count" id="selfies-count">—</span>
           </div>
           <div class="verif__selfies-filters">
-            <div class="chips" role="group" aria-label="Outcome" data-chips="selfie">
-              <button class="chip is-active" type="button" data-selfie-outcome="">All</button>
-              <button class="chip chip--bad" type="button" data-selfie-outcome="rejected">
-                Refused
-              </button>
+            <div class="chips" role="group" aria-label="Show" data-chips="selfie">
               <button
-                class="chip chip--warn"
+                class="chip chip--warn is-active"
                 type="button"
-                data-selfie-outcome="accepted_after_limit"
+                data-selfie-review="pending"
+                aria-pressed="true"
               >
-                Let through after refusals
+                To verify <span class="chip__count" data-selfie-count="pending"></span>
               </button>
-              <button class="chip" type="button" data-selfie-outcome="flagged">
-                Recorded only
+              <button class="chip" type="button" data-selfie-review="done">Verified</button>
+              <button class="chip" type="button" data-selfie-review="" data-selfie-outcome="">
+                All
+              </button>
+              <button class="chip chip--bad" type="button" data-selfie-outcome="rejected">
+                Refused at upload
               </button>
             </div>
             <input
@@ -502,7 +504,7 @@
     <script src="assets/js/ai-scan/mesh-renderer.js?v=20261218c"></script>
     <script src="assets/js/ai-scan/stages.js?v=20261218c"></script>
     <script src="assets/js/ai-scan/camera.js?v=20261218c"></script>
-    <script src="assets/js/ai-scan/scan-dialog.js?v=20261218c"></script>
-    <script src="assets/js/verification.js?v=20261218c"></script>
+    <script src="assets/js/ai-scan/scan-dialog.js?v=20261218d"></script>
+    <script src="assets/js/verification.js?v=20261218d"></script>
   </body>
 </html>

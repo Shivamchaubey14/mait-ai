@@ -58,7 +58,7 @@ from .services import (
     start_ai_event,
 )
 from .storage import store_photo_with_meta
-from .tasks import verify_ai_event_evidence
+from .tasks import check_proof_photo, verify_ai_event_evidence
 
 # The strings a multipart client sends for "no coordinate". A JSON null cannot ride in a
 # multipart field, so the handset's offline queue historically put the literal "null" on the
@@ -564,8 +564,8 @@ class AIEventViewSet(
         data = serializer.validated_data
 
         # No selfies: the photo must show the Mait, gloves, the AI gun and the animal together.
-        # A failing photo is filed for the AI Verification screen and refused with a Hindi
-        # "सेल्फ़ी न लें" 400 before anything is attached (apps.ai_events.photo_gate).
+        # In block mode a failing photo is refused here with a Hindi "सेल्फ़ी न लें" 400; in flag
+        # mode (the default) nothing waits — it is checked after storing, for the office to verify.
         photo_gate.enforce(event, data["photo"], request=request)
 
         # Written before the transition, and outside any transaction: the upload takes as
@@ -591,6 +591,8 @@ class AIEventViewSet(
         # (ATOMIC_REQUESTS is off and it runs its own transaction), so the worker reads a row that
         # is already on disk. Idempotent, so a replayed capture that reaches here does no harm.
         run_in_background(verify_ai_event_evidence, event.pk)
+        # Flag mode: the selfie check runs now, after the Mait has their answer.
+        run_in_background(check_proof_photo, event.pk)
         return Response(AIEventSerializer(event).data)
 
     @extend_schema(
@@ -749,6 +751,7 @@ class AIEventViewSet(
             # the completion share the request, so this is enqueued only when a photo was actually
             # attached here (not on the replay branch, which skips the whole block).
             run_in_background(verify_ai_event_evidence, event.pk)
+            run_in_background(check_proof_photo, event.pk)
 
         event = finalize_member_capture(event, amount=amount, actor=request.user)
 

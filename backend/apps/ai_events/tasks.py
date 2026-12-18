@@ -55,3 +55,11 @@ def purge_refused_photos() -> dict:
     from .photo_gate import purge_expired
 
     return {"removed": purge_expired()}
+
+
+@shared_task(name="apps.ai_events.tasks.check_proof_photo")
+def check_proof_photo(event_id: int) -> dict:
+    """Flag mode: AI-check an accepted proof photo and file it for the office if it fails."""
+    from .photo_gate import check_accepted_photo
+
+    return {"event_id": event_id, "result": check_accepted_photo(event_id)}
