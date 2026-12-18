@@ -284,7 +284,9 @@ class AdminUserViewSet(
             "`mpp_codes` is the complete set this Mait covers, not an addition: MPPs missing "
             "from it are unassigned. Every field is optional and absence leaves it alone.\n\n"
             "The assignment is what scopes a Mait's whole app, so this moves MPPs and their "
-            "members between Maits (SRS §6.2.2–6.2.3)."
+            "members between Maits (SRS §6.2.2–6.2.3).\n\n"
+            "`exclude_from_payout` marks a training / demo account, which the Mait payment "
+            "report and its workbook leave out."
         ),
         request=MaitUpdateSerializer,
         responses={200: dict},
@@ -303,6 +305,7 @@ class AdminUserViewSet(
 
         before = {
             "mobile_no": mait.mobile_no,
+            "exclude_from_payout": mait.exclude_from_payout,
             "mpp_codes": sorted(mpp.mpp_code for mpp in mait.mpps.all()),
         }
 
@@ -314,6 +317,10 @@ class AdminUserViewSet(
             if "mobile_no" in data:
                 mait.mobile_no = data["mobile_no"]
                 fields.append("mobile_no")
+            if "exclude_from_payout" in data:
+                # Somebody's pay hangs on this flag, so it is audited with the rest below.
+                mait.exclude_from_payout = data["exclude_from_payout"]
+                fields.append("exclude_from_payout")
             if fields:
                 mait.save(update_fields=[*fields, "updated_at"])
 
@@ -327,6 +334,7 @@ class AdminUserViewSet(
         mait.refresh_from_db()
         after = {
             "mobile_no": mait.mobile_no,
+            "exclude_from_payout": mait.exclude_from_payout,
             "mpp_codes": sorted(mpp.mpp_code for mpp in mait.mpps.all()),
         }
 
@@ -351,6 +359,7 @@ class AdminUserViewSet(
                 "needs_mobile": not mait.mobile_no,
                 "is_active": mait.is_active,
                 "activated": mait.user_id is not None,
+                "exclude_from_payout": mait.exclude_from_payout,
                 "mpp_codes": after["mpp_codes"],
                 "mpp_count": len(after["mpp_codes"]),
             }
@@ -437,6 +446,8 @@ class AdminUserViewSet(
                 # Maits screen reads this to tell a working account from a deactivated one — both
                 # of which have `activated: true`.
                 "account_active": mait.user.is_active if mait.user_id else None,
+                # A training account the Mait payment report leaves out.
+                "exclude_from_payout": mait.exclude_from_payout,
                 "mpp_codes": [mpp.mpp_code for mpp in covered],
                 "mpp_count": len(covered),
                 # Every MPP this Mait covers — active and deactivated alike. A deactivated MPP

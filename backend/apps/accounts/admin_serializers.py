@@ -448,6 +448,10 @@ class MaitUpdateSerializer(serializers.Serializer):
         required=False,
         help_text="The complete set this Mait covers. An empty list clears their coverage.",
     )
+    exclude_from_payout = serializers.BooleanField(
+        required=False,
+        help_text="Training / demo account: true keeps it off the Mait payment report.",
+    )
 
     def validate_mobile_no(self, value):
         digits = re.sub(r"\D", "", value or "")

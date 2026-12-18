@@ -810,3 +810,69 @@ def test_the_sexed_commission_is_editable_in_the_scheme(scheme, mait_factory):
     complete_events(mait, mpp, 1, breed="hfxs")
 
     assert row_for(build_payout(YEAR, MONTH), "SEXED RATE").commission == Decimal("800")
+
+
+# --------------------------------------------------------------------------------------
+# Training / demo accounts
+# --------------------------------------------------------------------------------------
+
+
+def test_a_training_account_gets_no_row_and_no_deduction(scheme, mait_factory):
+    """
+    The office's demo login (SHIVAM KUMAR CHAUBEY) is activated and its practice inseminations
+    are real events, so without the flag it reads as a Mait to pay. Flagged, it is left off the
+    sheet, the totals and the per-MCC deduction tab.
+    """
+    paid, paid_mpp = mait_factory("RANDHEER SINGH", plant="NANPARA")
+    trainer, trainer_mpp = mait_factory("SHIVAM KUMAR CHAUBEY", plant="NANPARA")
+    trainer.exclude_from_payout = True
+    trainer.save(update_fields=["exclude_from_payout"])
+    complete_events(paid, paid_mpp, 4)
+    complete_events(trainer, trainer_mpp, 6)
+    issue(trainer, straws=10)
+
+    report = build_payout(YEAR, MONTH)
+
+    assert [row.mait_name for row in report["rows"]] == ["RANDHEER SINGH"]
+    assert report["totals"]["maits"] == 1
+    assert report["totals"]["ai_performed"] == 4
+    assert report["deductions"] == [{"mcc_name": "NANPARA", "ai_count": 4}]
+
+
+def test_a_training_account_is_not_in_the_workbook(scheme, mait_factory):
+    trainer, mpp = mait_factory("SHIVAM KUMAR CHAUBEY")
+    trainer.exclude_from_payout = True
+    trainer.save(update_fields=["exclude_from_payout"])
+    complete_events(trainer, mpp, 3)
+
+    workbook, _report = build_payout_workbook(YEAR, MONTH)
+    body = [cell.value for tab in workbook.worksheets for row in tab.iter_rows() for cell in row]
+    assert "SHIVAM KUMAR CHAUBEY" not in body
+
+
+def test_the_flag_is_set_from_the_mait_editor_and_audited(db, mait_factory):
+    from apps.core.models import AuditLog
+
+    trainer, _mpp = mait_factory("SHIVAM KUMAR CHAUBEY")
+    admin = User.objects.create_user(
+        username="office", password="a-long-enough-password", full_name="Office", role=Role.ADMIN
+    )
+    client = APIClient()
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(admin).access_token}")
+
+    roster = client.get(f"{BASE}/admin/users/maits/?search=SHIVAM").json()["results"]
+    assert roster[0]["exclude_from_payout"] is False
+
+    response = client.patch(
+        f"{BASE}/admin/users/maits/{trainer.sahayak_vendor_code}/",
+        {"exclude_from_payout": True},
+        format="json",
+    )
+
+    assert response.status_code == 200
+    assert response.json()["exclude_from_payout"] is True
+    trainer.refresh_from_db()
+    assert trainer.exclude_from_payout is True
+    entry = AuditLog.objects.filter(entity_type="mait", entity_id=str(trainer.id)).first()
+    assert entry.meta_json["before"]["exclude_from_payout"] is False
+    assert entry.meta_json["after"]["exclude_from_payout"] is True
