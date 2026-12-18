@@ -1016,12 +1016,29 @@
         title = 'AI model not reachable';
         note = 'Ollama is not answering on the server, so photos are accepted unchecked for now.';
       } else if (!gate.model_ready) {
+        const dl = gate.download || {};
         state = 'not_ready';
-        title = 'AI model not installed';
-        note =
-          'Run “ollama pull ' +
-          (gate.model || 'qwen2.5vl:3b') +
-          '” on the server. Until then photos are accepted unchecked.';
+        if (dl.status === 'downloading') {
+          title = 'Downloading the AI model… ' + (dl.percent || 0) + '%';
+          note =
+            'The server is fetching ' +
+            (gate.model || 'the model') +
+            ' by itself. Photos are accepted unchecked until it is ready.';
+        } else if (dl.status === 'failed') {
+          title = 'AI model download failed — retrying';
+          note =
+            'The server could not fetch ' +
+            (gate.model || 'the model') +
+            ' (' +
+            (dl.error || 'network') +
+            '). It tries again on its own; photos are accepted unchecked meanwhile.';
+        } else {
+          title = 'Installing the AI model';
+          note =
+            'The server is starting the download of ' +
+            (gate.model || 'the model') +
+            '. Photos are accepted unchecked until it is ready.';
+        }
       } else if (gate.mode === 'flag') {
         state = 'flag';
         title = 'AI is checking every photo (recording only)';
@@ -1037,6 +1054,11 @@
       }
     }
     $('#gate-scan').attr('data-gate', state);
+    // While the model installs itself, look again every 10 s so the card follows it.
+    clearTimeout(renderGate.timer);
+    if (state === 'not_ready') {
+      renderGate.timer = setTimeout(loadSummary, 10000);
+    }
     $('#gate-state').text(title);
     $('#gate-note').text(note);
   }

@@ -358,7 +358,7 @@ class TestTheSelfieTakenSection:
         assert selfies["today"] == 2
         gate_state = selfies["gate"]
         assert gate_state["mode"] == "block" and gate_state["model"]
-        assert set(gate_state) == {"mode", "model", "online", "model_ready"}
+        assert set(gate_state) == {"mode", "model", "online", "model_ready", "download"}
 
     def test_a_mait_cannot_read_the_list(self, gate, mait_client):
         assert mait_client.get(f"{API}/admin/ai-verification/selfies/").status_code == 403
@@ -534,3 +534,153 @@ class TestRetention:
         settings.PHOTO_GATE_RETENTION_DAYS = 0
         assert photo_gate.purge_expired() == 0
         assert ProofPhotoCheck.objects.count() == 1
+
+
+class TestTheModelInstallsItself:
+    """Ollama up, model missing: the server fetches it by itself, once, and reports progress."""
+
+    @pytest.fixture(autouse=True)
+    def on(self, settings):
+        settings.PHOTO_GATE_MODE = "block"
+        settings.PHOTO_GATE_AUTO_PULL = True
+        settings.PHOTO_GATE_MODEL = "qwen2.5vl:3b"
+        from django.core.cache import cache
+
+        cache.clear()
+        yield
+        cache.clear()
+
+    def tags(self, monkeypatch, names):
+        import requests
+
+        class Tags:
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return {"models": [{"name": n} for n in names]}
+
+        monkeypatch.setattr(requests, "get", lambda *a, **k: Tags())
+
+    def test_a_missing_model_starts_one_background_download(self, monkeypatch):
+        started = []
+        monkeypatch.setattr(photo_gate, "pull_model", lambda progress=None: started.append(1))
+
+        class InlineThread:
+            def __init__(self, target, **_kw):
+                self.target = target
+
+            def start(self):
+                self.target()
+
+        import threading
+
+        monkeypatch.setattr(threading, "Thread", InlineThread)
+        self.tags(monkeypatch, ["qwen3:1.7b"])
+
+        state = photo_gate.status()
+
+        assert state["online"] is True and state["model_ready"] is False
+        assert started == [1]
+
+    def test_only_one_download_at_a_time(self, monkeypatch):
+        from django.core.cache import cache
+
+        cache.add(photo_gate.PULL_LOCK, 1, 60)
+        import threading
+
+        monkeypatch.setattr(
+            threading, "Thread", lambda **k: pytest.fail("a second download must not start")
+        )
+        assert photo_gate.ensure_model() is False
+
+    def test_an_installed_model_downloads_nothing(self, monkeypatch):
+        monkeypatch.setattr(photo_gate, "ensure_model", lambda: pytest.fail("no download"))
+        self.tags(monkeypatch, ["qwen2.5vl:3b"])
+        assert photo_gate.status()["model_ready"] is True
+
+    def test_auto_pull_off_downloads_nothing(self, settings, monkeypatch):
+        settings.PHOTO_GATE_AUTO_PULL = False
+        import threading
+
+        monkeypatch.setattr(threading, "Thread", lambda **k: pytest.fail("off means off"))
+        assert photo_gate.ensure_model() is False
+
+    def test_the_download_streams_progress_into_the_status(self, monkeypatch):
+        import requests
+
+        lines = [
+            {"status": "pulling manifest"},
+            {"status": "pulling abc", "total": 200, "completed": 50},
+            {"status": "pulling abc", "total": 200, "completed": 200},
+            {"status": "success"},
+        ]
+
+        class Stream:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def raise_for_status(self):
+                return None
+
+            def iter_lines(self):
+                return [json.dumps(line).encode() for line in lines]
+
+        seen = []
+        monkeypatch.setattr(requests, "post", lambda *a, **k: Stream())
+
+        assert photo_gate.pull_model(progress=lambda text, pct: seen.append(pct)) is True
+        assert 25 in seen and 100 in seen
+        from django.core.cache import cache
+
+        assert cache.get(photo_gate.PULL_STATE)["status"] == "done"
+
+    def test_a_failed_download_is_reported_not_raised(self, monkeypatch):
+        import requests
+
+        def boom(*a, **k):
+            raise requests.ConnectionError("no network")
+
+        monkeypatch.setattr(requests, "post", boom)
+        assert photo_gate.pull_model() is False
+        from django.core.cache import cache
+
+        assert cache.get(photo_gate.PULL_STATE)["status"] == "failed"
+
+    def test_a_check_that_finds_the_model_missing_starts_the_download(self, monkeypatch):
+        import requests
+
+        class NotFound(Exception):
+            response = type("R", (), {"status_code": 404})()
+
+        def missing(raw):
+            raise NotFound("model not found")
+
+        monkeypatch.setattr(photo_gate, "classify", missing)
+        calls = []
+        monkeypatch.setattr(photo_gate, "ensure_model", lambda: calls.append(1))
+        assert photo_gate.check(a_photo().getvalue()).status == "unchecked"
+        assert calls == [1]
+        assert requests  # imported for parity with the other tests
+
+    def test_the_command_downloads_and_reports(self, monkeypatch):
+        from django.core.management import call_command
+
+        self.tags(monkeypatch, [])
+        monkeypatch.setattr(
+            photo_gate, "pull_model", lambda progress=None: progress("pulling", 100) or True
+        )
+        out = io.StringIO()
+        call_command("ensure_vision_model", stdout=out)
+        assert "is ready" in out.getvalue()
+
+    def test_the_command_is_quiet_when_already_installed(self, monkeypatch):
+        from django.core.management import call_command
+
+        self.tags(monkeypatch, ["qwen2.5vl:3b"])
+        out = io.StringIO()
+        call_command("ensure_vision_model", stdout=out)
+        assert "already installed" in out.getvalue()

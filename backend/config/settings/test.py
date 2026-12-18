@@ -43,3 +43,4 @@ REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"] = {
 
 # The selfie gate never reaches a real model in tests: its own suite turns it on with a fake.
 PHOTO_GATE_MODE = "off"
+PHOTO_GATE_AUTO_PULL = False

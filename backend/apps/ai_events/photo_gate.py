@@ -242,6 +242,12 @@ def classify(raw: bytes) -> dict:
     return data
 
 
+def _model_missing(exc: Exception) -> bool:
+    """Ollama answered 404: it is running but the model has not been downloaded."""
+    response = getattr(exc, "response", None)
+    return getattr(response, "status_code", None) == 404
+
+
 def check(raw: bytes) -> Verdict:
     """
     Judge one photo. Never raises: anything that goes wrong is ``unchecked``, i.e. accepted.
@@ -252,6 +258,8 @@ def check(raw: bytes) -> Verdict:
         data = classify(raw)
     except Exception as exc:  # network, timeout, auth, refusal, bad JSON, undecodable image
         logger.warning("photo gate: check could not run; photo accepted", exc_info=True)
+        if _model_missing(exc):
+            ensure_model()
         return Verdict(status="unchecked", note=f"Check did not run: {type(exc).__name__}")
 
     present = {
@@ -490,7 +498,7 @@ def assert_photo_not_refused(event) -> None:
         raise SelfieRejected(PENDING_PHOTO_HI)
 
 
-def status() -> dict:
+def status(auto_pull: bool = True) -> dict:
     """
     The gate's live state for the admin screen: is it on, is Ollama up, is the model pulled.
 
@@ -505,7 +513,7 @@ def status() -> dict:
     key = f"photo_gate:status:{base_url()}:{current['model']}"
     cached = cache.get(key)
     if cached is not None:
-        return {**current, **cached}
+        return {**current, **cached, "download": cache.get(PULL_STATE)}
     probe = {"online": False, "model_ready": False}
     try:
         import requests
@@ -519,7 +527,101 @@ def status() -> dict:
     except Exception:
         logger.info("photo gate: Ollama status probe failed", exc_info=True)
     cache.set(key, probe, 60)
-    return {**current, **probe}
+    # Ollama is up but the model is not there: fetch it, in the background, by itself.
+    if auto_pull and probe["online"] and not probe["model_ready"]:
+        ensure_model()
+    return {**current, **probe, "download": cache.get(PULL_STATE)}
+
+
+# --------------------------------------------------------------------------------------------
+# The model installs itself
+# --------------------------------------------------------------------------------------------
+PULL_LOCK = "photo_gate:pull:lock"
+PULL_STATE = "photo_gate:pull:state"
+PULL_LOCK_S = 3 * 60 * 60
+
+
+def _set_pull_state(**state) -> None:
+    from django.core.cache import cache
+
+    cache.set(PULL_STATE, state, PULL_LOCK_S)
+
+
+def pull_model(progress=None) -> bool:
+    """
+    Download ``PHOTO_GATE_MODEL`` into Ollama, blocking until it is done. Returns success.
+
+    Streams Ollama's progress (``/api/pull``) into the cache, so the admin card can show
+    "Downloading the AI model… 42%", and to ``progress`` when given (the management command
+    prints it). Never raises.
+    """
+    import requests
+
+    model = model_name()
+    _set_pull_state(status="downloading", model=model, percent=0)
+    try:
+        with requests.post(
+            base_url().rstrip("/") + "/api/pull",
+            json={"model": model, "stream": True},
+            stream=True,
+            # Fast to connect; generous between chunks (a slow office line).
+            timeout=(5.0, 600.0),
+        ) as response:
+            response.raise_for_status()
+            last = -1
+            for line in response.iter_lines():
+                if not line:
+                    continue
+                event = json.loads(line)
+                if event.get("error"):
+                    raise RuntimeError(event["error"])
+                total = event.get("total") or 0
+                done = event.get("completed") or 0
+                percent = int(done * 100 / total) if total else last if last >= 0 else 0
+                if percent != last:
+                    last = percent
+                    _set_pull_state(status="downloading", model=model, percent=percent)
+                    if progress:
+                        progress(event.get("status", ""), percent)
+        _set_pull_state(status="done", model=model, percent=100)
+        logger.info("photo gate: model %s downloaded", model)
+        return True
+    except Exception as exc:
+        logger.warning("photo gate: could not download model %s", model, exc_info=True)
+        _set_pull_state(status="failed", model=model, error=str(exc)[:200])
+        return False
+    finally:
+        from django.core.cache import cache
+
+        # The next status probe looks again rather than trusting a minute-old "missing".
+        cache.delete(f"photo_gate:status:{base_url()}:{model}")
+
+
+def ensure_model() -> bool:
+    """
+    Start downloading the vision model in the background, once. Returns whether one started.
+
+    Called when Ollama answers but does not have the model (the admin card's status probe, or a
+    photo check that got "model not found"). A cache lock keeps it to one download at a time
+    across threads and processes. ``PHOTO_GATE_AUTO_PULL=0`` turns this off.
+    """
+    if mode() == MODE_OFF or not getattr(settings, "PHOTO_GATE_AUTO_PULL", True):
+        return False
+    import threading
+
+    from django.core.cache import cache
+
+    if not cache.add(PULL_LOCK, 1, PULL_LOCK_S):
+        return False
+
+    def run():
+        try:
+            pull_model()
+        finally:
+            cache.delete(PULL_LOCK)
+
+    threading.Thread(target=run, name="photo-gate-model-pull", daemon=True).start()
+    return True
 
 
 # --------------------------------------------------------------------------------------------
@@ -591,8 +693,16 @@ def admin_check(raw: bytes) -> dict:
     started = time.monotonic()
     try:
         data = classify(raw)
-    except Exception:
+    except Exception as exc:
         logger.warning("photo gate: admin check could not run", exc_info=True)
+        if _model_missing(exc):
+            ensure_model()
+            return {
+                "status": "unavailable",
+                "reason": "The AI model is not on the server yet; it is being downloaded now. "
+                "Try again in a few minutes.",
+                "elapsed_ms": int((time.monotonic() - started) * 1000),
+            }
         return {
             "status": "unavailable",
             "reason": "The AI model on the server could not be reached or did not answer in time.",
