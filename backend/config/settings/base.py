@@ -351,6 +351,30 @@ LOW_STOCK_THRESHOLD = env.int("LOW_STOCK_THRESHOLD", default=5)
 # (see apps.ai_events.detection). Empty = detection disabled; brightness analysis still runs.
 AI_DETECTION_MODEL_PATH = env("AI_DETECTION_MODEL_PATH", default="")
 
+# The proof-photo gate (apps.ai_events.photo_gate): refuse a selfie, or a photo that does not show
+# the Mait, gloves, the AI gun and the animal together, with a Hindi "सेल्फ़ी न लें" message. A
+# vision model in the server's own Ollama reads each photo (free; the photo stays on the server).
+# `block` (default) refuses; `flag` only records; `off` disables. Until `ollama pull <model>` is
+# done (or if Ollama is down) the check cannot run and every photo is accepted as before.
+PHOTO_GATE_MODE = env("PHOTO_GATE_MODE", default="block")
+PHOTO_GATE_MODEL = env("PHOTO_GATE_MODEL", default="qwen2.5vl:3b")
+# Empty: the same Ollama as OLLAMA_BASE_URL below.
+PHOTO_GATE_OLLAMA_URL = env("PHOTO_GATE_OLLAMA_URL", default="")
+# A CPU-only server takes tens of seconds per photo; past this the photo is accepted unchecked.
+PHOTO_GATE_TIMEOUT_S = env.float("PHOTO_GATE_TIMEOUT_S", default=60.0)
+# After this many refused photos for one capture, the next is accepted and flagged high-risk, so a
+# genuine photo the model cannot read (a dark shed) never blocks a real insemination for good.
+PHOTO_GATE_MAX_REJECTIONS = env.int("PHOTO_GATE_MAX_REJECTIONS", default=3)
+# Refused photos (faces) are deleted after this many days; 0 keeps them. Nightly task, or run
+# `manage.py purge_refused_photos` from the scheduler where no Celery beat runs.
+PHOTO_GATE_RETENTION_DAYS = env.int("PHOTO_GATE_RETENTION_DAYS", default=180)
+# When Ollama is running but the model is missing, download it automatically (in the background;
+# `manage.py ensure_vision_model` does the same, blocking). 0 to manage models by hand.
+PHOTO_GATE_AUTO_PULL = env.bool("PHOTO_GATE_AUTO_PULL", default=True)
+# How long Ollama keeps the model in memory: -1 = always (a cold load takes most of a minute on
+# a CPU-only server, past the timeout). E.g. "30m" to free the memory between checks instead.
+PHOTO_GATE_KEEP_ALIVE = env("PHOTO_GATE_KEEP_ALIVE", default="-1")
+
 # What a member is charged for one insemination with sex-sorted (sexed) semen. Sexed semen is
 # a premium service priced apart from the ordinary breed rate, so it is a flat charge applied to
 # any straw whose breed is flagged `is_sex_sorted` — whatever that breed's own `rate` is — rather

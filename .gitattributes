@@ -36,3 +36,7 @@ gradlew.bat   text eol=crlf
 # Generated — collapsed in pull request diffs so review stays on the hand-written change.
 backend/openapi.yaml   linguist-generated=true
 package-lock.json      linguist-generated=true
+
+# Self-hosted MediaPipe (admin-web/assets/vendor/mediapipe): binary, never diffed or normalised.
+*.wasm        binary
+*.task        binary

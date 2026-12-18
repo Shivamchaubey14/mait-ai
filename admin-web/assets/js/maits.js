@@ -202,6 +202,28 @@
       );
     });
 
+    // The roster with each Mait's MPPs as Excel, narrowed by the same filters the table shows.
+    $('#export-maits').on('click', function () {
+      const $button = $(this);
+      const label = $button.text();
+      const filters = query();
+      delete filters.limit;
+      delete filters.offset;
+      MaitAI.shell.clearAlert();
+      $button.prop('disabled', true).text('Preparing Excel…');
+      MaitAI.api
+        .maitRosterExport(filters)
+        .then(function () {
+          MaitAI.shell.alert('Maits with mapped MPPs downloaded.', 'good');
+        })
+        .catch(function () {
+          MaitAI.shell.alert('The export could not be prepared. Try again.');
+        })
+        .finally(function () {
+          $button.prop('disabled', false).text(label);
+        });
+    });
+
     let debounce = null;
     $('#search').on('input', function () {
       window.clearTimeout(debounce);
