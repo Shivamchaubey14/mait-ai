@@ -38,8 +38,12 @@ under *Selfie taken*. That is the record of who is trying it, which is the point
   model cannot read is let through for a person to judge; a Mait who keeps sending selfies is
   let through only into review, with every selfie on file.
 
-``PHOTO_GATE_MODE=flag`` runs the check and records failures without refusing anything — for a
-trial week, to see how the model judges real field photos before switching to ``block``.
+**Flag is the default** (``PHOTO_GATE_MODE=flag``): nothing is ever refused. The photo is stored
+and the AI is completed as usual; the check runs afterwards in the background
+(``check_accepted_photo``). A failing photo is filed as ``FLAGGED``, the Mait gets a Hindi
+reminder ("सेल्फ़ी न लें"), and the event is re-scored into the review queue. The office sees it
+under *Selfie taken* and verifies it (approve / reject / recapture) there. ``block`` refuses at
+upload instead, as described above.
 """
 
 from __future__ import annotations
@@ -165,8 +169,8 @@ class Verdict:
 # Configuration
 # --------------------------------------------------------------------------------------------
 def mode() -> str:
-    value = (getattr(settings, "PHOTO_GATE_MODE", MODE_BLOCK) or MODE_BLOCK).strip().lower()
-    return value if value in (MODE_OFF, MODE_FLAG, MODE_BLOCK) else MODE_BLOCK
+    value = (getattr(settings, "PHOTO_GATE_MODE", MODE_FLAG) or MODE_FLAG).strip().lower()
+    return value if value in (MODE_OFF, MODE_FLAG, MODE_BLOCK) else MODE_FLAG
 
 
 def base_url() -> str:
@@ -332,6 +336,23 @@ PENDING_PHOTO_HI = (
 #: The push notification's title.
 PUSH_TITLE_HI = "सेल्फ़ी न लें — फ़ोटो स्वीकार नहीं हुई"
 
+#: Flag mode: the photo was accepted, the office will look at it. A reminder, not a refusal.
+REMINDER_TITLE_HI = "सेल्फ़ी न लें — ऑफ़िस इस फ़ोटो की जाँच करेगा"
+
+
+def reminder_message(verdict: Verdict) -> str:
+    """The flag-mode notice: the AI is saved, but the photo goes to the office to verify."""
+    parts = ["आपकी AI फ़ोटो जमा हो गई है, पर इसकी जाँच ऑफ़िस करेगा।"]
+    if verdict.is_selfie:
+        parts.append("यह फ़ोटो सेल्फ़ी जैसी दिखती है।")
+    if verdict.too_dark_or_blurry:
+        parts.append("फ़ोटो बहुत अंधेरी या धुंधली है।")
+    missing = [MISSING_HI[item] for item in verdict.missing]
+    if missing:
+        parts.append("इस फ़ोटो में नहीं दिखा: " + ", ".join(missing) + "।")
+    parts.append(f"अगली बार सेल्फ़ी न लें — फ़ोटो में {ALL_FOUR_HI} चारों एक साथ दिखें।")
+    return " ".join(parts)
+
 
 # --------------------------------------------------------------------------------------------
 # Enforcement: what the upload endpoints call
@@ -389,8 +410,10 @@ def _store_refused(event, uploaded_file, raw: bytes) -> tuple[str, str, str]:
     return url, thumb, checksum
 
 
-def send_push(event, message: str) -> None:
-    """The refusal as a Hindi push on the Mait's handset. Best-effort; never raises or blocks."""
+def send_push(
+    event, message: str, title: str = PUSH_TITLE_HI, kind: str = "proof_photo_rejected"
+) -> None:
+    """A Hindi push on the Mait's handset. Best-effort; never raises or blocks."""
     try:
         from apps.service_requests import push
 
@@ -411,13 +434,13 @@ def send_push(event, message: str) -> None:
         messages = [
             {
                 "to": token,
-                "title": PUSH_TITLE_HI,
+                "title": title,
                 "body": message,
                 "sound": "default",
                 "priority": "high",
                 # The channel the app already registers; a tap on an unknown type is ignored.
                 "channelId": "ai-service",
-                "data": {"type": "proof_photo_rejected", "event_id": event.pk},
+                "data": {"type": kind, "event_id": event.pk},
             }
             for token in tokens
         ]
@@ -436,7 +459,9 @@ def enforce(event, uploaded_file, *, request=None) -> Verdict | None:
     run, or a safety valve let it through). Raises a 400 carrying the Hindi message when it is
     refused. Every failure — refused or let through — is filed as a ``ProofPhotoCheck``.
     """
-    if mode() == MODE_OFF:
+    # Off: nothing. Flag: never in the Mait's way — the photo is stored at once and checked
+    # afterwards, in the background (`check_accepted_photo`), for the office to verify.
+    if mode() in (MODE_OFF, MODE_FLAG):
         return None
 
     from apps.core.models import AuditLog
@@ -453,9 +478,7 @@ def enforce(event, uploaded_file, *, request=None) -> Verdict | None:
     refused_before = ProofPhotoCheck.objects.filter(
         event=event, outcome=ProofPhotoCheck.Outcome.REJECTED
     ).count()
-    if mode() == MODE_FLAG:
-        outcome = ProofPhotoCheck.Outcome.FLAGGED
-    elif limit and refused_before >= limit:
+    if limit and refused_before >= limit:
         outcome = ProofPhotoCheck.Outcome.ACCEPTED_AFTER_LIMIT
     else:
         outcome = ProofPhotoCheck.Outcome.REJECTED
@@ -492,6 +515,63 @@ def enforce(event, uploaded_file, *, request=None) -> Verdict | None:
 
     send_push(event, message)
     raise SelfieRejected(message)
+
+
+def check_accepted_photo(event_id: int) -> str:
+    """
+    Flag mode: check a proof photo that is already attached, and file it for the office if it
+    fails. Runs after the upload has been answered, so the Mait never waits on the model.
+
+    A failing photo becomes a ``FLAGGED`` ``ProofPhotoCheck`` pointing at the event's own proof
+    photo (no copy), the Mait gets a Hindi reminder (not a refusal), and the event is re-scored
+    so it lands in the review queue. Returns ``pass``/``flagged``/``unchecked``/``skipped``.
+    Idempotent per photo: the same photo is never filed twice. Never raises.
+    """
+    try:
+        if mode() != MODE_FLAG:
+            return "skipped"
+        from django.core.files.storage import default_storage
+
+        from .models import AIEvent, ProofPhotoCheck
+
+        event = AIEvent.objects.select_related("mait__user").filter(pk=event_id).first()
+        if event is None or not event.ai_photo_url:
+            return "skipped"
+        if ProofPhotoCheck.objects.filter(event=event, photo_url=event.ai_photo_url).exists():
+            return "skipped"
+        with default_storage.open(_storage_name(event.ai_photo_url), "rb") as handle:
+            raw = handle.read()
+        verdict = check(raw)
+        if verdict.status != "fail":
+            return verdict.status
+
+        ProofPhotoCheck.objects.create(
+            event=event,
+            mait_id=event.mait_id,
+            photo_url=event.ai_photo_url,
+            thumbnail_url=getattr(event, "ai_photo_thumbnail_url", "") or "",
+            checksum=getattr(event, "ai_photo_checksum", "") or "",
+            outcome=ProofPhotoCheck.Outcome.FLAGGED,
+            is_selfie=verdict.is_selfie,
+            missing=verdict.missing,
+            verdict=verdict.as_dict(),
+            message=reminder_message(verdict),
+        )
+        if getattr(settings, "PHOTO_GATE_NOTIFY_FLAGGED", True):
+            send_push(
+                event,
+                reminder_message(verdict),
+                title=REMINDER_TITLE_HI,
+                kind="proof_photo_flagged",
+            )
+        # Re-score now that the check is on file, so the event shows as high risk for review.
+        from .tasks import verify_ai_event_evidence
+
+        verify_ai_event_evidence(event.pk)
+        return "flagged"
+    except Exception:
+        logger.warning("photo gate: background check of event %s failed", event_id, exc_info=True)
+        return "unchecked"
 
 
 def assert_photo_not_refused(event) -> None:
@@ -724,7 +804,11 @@ def purge_expired(days: int | None = None) -> int:
     if days <= 0:
         return 0
     cutoff = timezone.now() - timedelta(days=days)
-    expired = ProofPhotoCheck.objects.filter(created_at__lt=cutoff)
+    # Flagged photos are left alone: the photo is the event's own proof photo, kept with the
+    # event, and the row is the office's record of what it verified.
+    expired = ProofPhotoCheck.objects.filter(created_at__lt=cutoff).exclude(
+        outcome=ProofPhotoCheck.Outcome.FLAGGED
+    )
     removed = 0
     for check_row in expired.iterator():
         for url in (check_row.photo_url, check_row.thumbnail_url):
