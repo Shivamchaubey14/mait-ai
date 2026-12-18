@@ -73,7 +73,30 @@ class TestDuplicateHeaders:
     def test_blank_headers_do_not_collide(self):
         """Trailing empty columns are common; they must not all normalise to one key."""
         headers = cols.build_header_index(["MPP Code", None, "", None])
-        assert headers == ["mpp code", "", "", ""]
+        assert headers == ["mpp code", "__unnamed_2", "__unnamed_3", "__unnamed_4"]
+        assert all(cols.is_unnamed(h) for h in headers[1:])
+
+    def test_the_vendor_export_pan_column_has_no_heading_and_is_still_found(self):
+        """
+        SAP's EXPORT_* vendor sheet carries the PAN in column S with an empty header cell. The
+        PAN is recognised by its shape, and only in a headless column.
+        """
+        headers = cols.build_header_index(
+            ["VENDOR", "BANK KEY", "BANK ACCOUNT", "ACCOUNT HOLDER", "", "GST NUMBER", ""]
+        )
+        row = dict(
+            zip(
+                headers,
+                ["9900000000", "BARB0BADJAU", "37840100018691", "M P", "butpp4931k", "", ""],
+                strict=True,
+            )
+        )
+        assert cols.pick(row, *cols.VENDOR["pan_no"]) is None
+        assert cols.infer_unnamed(row, cols.PAN_PATTERN) == "BUTPP4931K"
+
+    def test_a_pan_shaped_value_under_a_real_heading_is_not_taken(self):
+        row = {"bank key": "ABCDE1234F", "__unnamed_5": "SBIN0005796"}
+        assert cols.infer_unnamed(row, cols.PAN_PATTERN) is None
 
 
 class TestPick:

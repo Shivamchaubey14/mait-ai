@@ -121,6 +121,18 @@ window.MaitAI = window.MaitAI || {};
       '<p class="field__hint">Their only way into the app</p>',
       '</div>',
 
+      // Full width so it reads as a statement about the whole account, not a third text box.
+      // Hidden for a row that does not carry the flag (an older list), so saving never sends a
+      // value the screen did not load.
+      '<div class="field field--wide" id="me-payout-field" hidden>',
+      '<label class="check">',
+      '<input class="check__box" id="me-input-payout" type="checkbox" />',
+      '<span class="check__label">Training / demo account — leave out of Mait payment</span>',
+      '</label>',
+      '<p class="field__hint">Ticked, this account gets no row on the Mait payment report ',
+      'or its workbook. For logins used to train and demonstrate, not for Maits who are paid.</p>',
+      '</div>',
+
       // Full width: coverage is the field the editor exists for.
       '<div class="field field--iconed field--wide">',
       '<label class="field__label" for="me-add">',
@@ -404,6 +416,9 @@ window.MaitAI = window.MaitAI || {};
     $('#me-state').html(stateCell(mait));
     $('#me-input-name').val(mait.name || '');
     $('#me-input-mobile').val(mait.mobile_no || '');
+    const carriesPayout = typeof mait.exclude_from_payout === 'boolean';
+    $('#me-payout-field').prop('hidden', !carriesPayout);
+    $('#me-input-payout').prop('checked', carriesPayout && mait.exclude_from_payout);
     $('#me-add').val('');
     $('#me-status').text('');
     closeSuggest();
@@ -435,13 +450,19 @@ window.MaitAI = window.MaitAI || {};
       return;
     }
 
+    const changes = {
+      name: ($('#me-input-name').val() || '').trim(),
+      mobile_no: mobile,
+      mpp_codes: codes,
+    };
+    // Only when the row carried the flag: absence on the server means "leave alone".
+    if (typeof mait.exclude_from_payout === 'boolean') {
+      changes.exclude_from_payout = $('#me-input-payout').prop('checked');
+    }
+
     $('#me-save').prop('disabled', true);
     MaitAI.api
-      .updateMait(mait.sahayak_vendor_code, {
-        name: ($('#me-input-name').val() || '').trim(),
-        mobile_no: mobile,
-        mpp_codes: codes,
-      })
+      .updateMait(mait.sahayak_vendor_code, changes)
       .done(function (saved) {
         close();
         if (typeof state.onSaved === 'function') {

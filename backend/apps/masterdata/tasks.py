@@ -243,7 +243,7 @@ def _read_and_apply(upload: DataUploadLog, workbook, handler, context) -> dict[s
     if missing:
         # SRS §6.1.2 — reject the whole file, and say what was actually found so the fix is
         # obvious rather than a guessing game.
-        found = ", ".join(sorted(h for h in headers if h)[:25])
+        found = ", ".join(sorted(h for h in headers if not cols.is_unnamed(h))[:25])
         raise ValueError(f"Required column(s) missing: {', '.join(missing)}. Found: {found}")
 
     # The bar has to have something to be a fraction of. `progress_percent` is
@@ -507,10 +507,11 @@ def _insert_or_skip(
     cleanly. Re-uploading a master is now additive, so it is safe to do at any time, including
     in the middle of a working day.
 
-    ``reconcile`` is the one controlled exception: a dict of fields a caller wants brought
-    into line with the file even on an existing record (today, an MPP's ``is_active`` flag —
-    see ``_insert_mpp_and_sahayak``). Only those fields are touched; everything else the office
-    may have fixed on a screen is still left alone. See ``_reconcile_fields``.
+    ``reconcile`` is the controlled exception: the fields a caller wants brought into line with
+    the file even on an existing record — an MPP's ``is_active`` flag (``_insert_mpp_and_sahayak``),
+    and a Mait's identity and bank details from the vendor master (``_insert_vendor``). A dict,
+    or a callable given the locked record that returns one. Only those fields are touched;
+    everything else the office may have fixed on a screen is still left alone.
 
     The in-memory check answers almost every row. The ``IntegrityError`` behind it is the one
     that cannot race: the key set is a snapshot taken when the run began, and a record created
@@ -549,6 +550,12 @@ def _reconcile_fields(model, key_field: str, key: str, reconcile) -> str:
     obj = model.objects.select_for_update().filter(**{key_field: key}).first()
     if obj is None:  # deleted between the snapshot and now; nothing to reconcile
         return SKIPPED
+    if callable(reconcile):
+        # Some fields can only be judged against the record itself — a Mait's mobile is left
+        # alone once it is their sign-in. The caller decides, on the freshly locked row.
+        reconcile = reconcile(obj)
+        if not reconcile:
+            return SKIPPED
     changed = [name for name, value in reconcile.items() if getattr(obj, name) != value]
     if not changed:
         return SKIPPED
@@ -620,40 +627,66 @@ def _insert_mpp_and_sahayak(row: dict, context: ImportContext) -> str:
 
 def _insert_vendor(row: dict, context: ImportContext) -> str:
     """
-    Insert one row of ``Maits Vendor C.xlsx``, or leave the existing Mait alone.
+    Insert one row of the Mait vendor master, or bring an existing Mait up to date with it.
 
     This file's vendor key occupies a different number range (9900000000+) from the ``Sahayak
     Vendor`` codes in ``Sahyak.xlsx`` (5500000003+), so rows loaded here link to no MPP —
     coverage is assigned separately, from the assignment sheet (SRS §6.2.2).
 
-    A Mait already on the roster is the strongest case for not overwriting anything. Their
-    mobile number is the only channel into the app, it is corrected on the Maits screen after
-    a phone call far more often than SAP is corrected, and the export has shipped with columns
-    renamed and — in the EXPORT_* variant — with the PAN column carrying no header at all. A
-    re-upload used to write over whatever it could read and leave the rest, so a slightly
-    different export could put a stale number back and lock a working Mait out, with nothing
-    on any screen to say what had happened.
+    **A re-upload updates.** The vendor master is the office's record of who a Mait is and how
+    they are paid — name, PAN, bank account, IFSC, GST — and when one of those changes in SAP the
+    Mait payment report must pay the new account, not the one on file from the first import. So
+    an existing Mait's fields are reconciled to the file (``_reconcile_fields``), with two limits
+    that keep a re-upload safe at any time:
 
-    Only the fields the row actually carries are written, which still matters: on the insert
-    path a blank cell must not store an empty string where the column means "not supplied".
+    * **A blank cell never erases.** Only the values the row actually carries are written; a
+      column missing from a variant of the export leaves what is on file alone.
+    * **A mobile number already on file is left alone.** It is the only channel into the app,
+      it is corrected on the Maits screen after a phone call far more often than SAP is, and
+      once a Mait activates it is their sign-in identity; a stale number from SAP written over
+      it would lock a working Mait out. The file's number only fills a blank, and only when no
+      other Mait already holds it.
+
+    The EXPORT_* variant carries the PAN in a column with **no heading**. When no named PAN
+    column is present, a headless column whose value is PAN-shaped is used instead
+    (``columns.infer_unnamed``) — which is why the PAN column of the payment report was empty.
     """
     vendor_code = _clean(cols.pick(row, *cols.VENDOR["sahayak_vendor_code"]))
     if not vendor_code:
         raise ValueError("Vendor code is blank.")
 
+    pan = _clean(cols.pick(row, *cols.VENDOR["pan_no"])).upper().replace(" ", "")
+    if not pan:
+        pan = cols.infer_unnamed(row, cols.PAN_PATTERN) or ""
+
     incoming = {
         "name": _clean(cols.pick(row, *cols.VENDOR["name"])),
         "mobile_no": _mobile(cols.pick(row, *cols.VENDOR["mobile_no"])),
-        "pan_no": _clean(cols.pick(row, *cols.VENDOR["pan_no"])),
+        "pan_no": pan[:12],
         "aadhar_no": _clean(cols.pick(row, *cols.VENDOR["aadhar_no"])),
         "gst_no": _clean(cols.pick(row, *cols.VENDOR["gst_no"]))[:20],
         "bank_account_no": _clean(cols.pick(row, *cols.VENDOR["bank_account_no"])),
-        "ifsc_code": _clean(cols.pick(row, *cols.VENDOR["ifsc_code"]))[:15],
+        "ifsc_code": _clean(cols.pick(row, *cols.VENDOR["ifsc_code"])).upper()[:15],
     }
     supplied = {field: value for field, value in incoming.items() if value}
 
+    def reconcile(mait: Mait) -> dict:
+        fields = dict(supplied)
+        mobile = fields.get("mobile_no")
+        if mobile and (
+            mait.mobile_no or Mait.objects.filter(mobile_no=mobile).exclude(pk=mait.pk).exists()
+        ):
+            fields.pop("mobile_no")
+        return fields
+
     return _insert_or_skip(
-        Mait, "sahayak_vendor_code", vendor_code, context, is_active=True, **supplied
+        Mait,
+        "sahayak_vendor_code",
+        vendor_code,
+        context,
+        reconcile=reconcile if supplied else None,
+        is_active=True,
+        **supplied,
     )
 
 
@@ -862,7 +895,7 @@ def _import_procurement_fast(upload: DataUploadLog, workbook, context: ImportCon
     header_row_index, headers = _detect_header(sheet, upload.upload_type)
     missing = _missing_columns(REQUIRED_COLUMNS[upload.upload_type], headers)
     if missing:
-        found = ", ".join(sorted(h for h in headers if h)[:25])
+        found = ", ".join(sorted(h for h in headers if not cols.is_unnamed(h))[:25])
         raise ValueError(f"Required column(s) missing: {', '.join(missing)}. Found: {found}")
 
     declared = max(0, (sheet.max_row or 0) - header_row_index)

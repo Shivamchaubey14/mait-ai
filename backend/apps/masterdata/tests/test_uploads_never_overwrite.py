@@ -92,14 +92,118 @@ class TestTheMaitRoster:
         assert outcome == SKIPPED
         assert mait.mobile_no == "9812345678"
 
-    def test_a_corrected_name_survives_a_re_upload(self, db):
-        _insert_vendor(vendor_row(name="MAHENDRA"), context("mait"))
-        assert Mait.objects.get(sahayak_vendor_code="9900000001").name == "MAHENDRA"
-        Mait.objects.filter(sahayak_vendor_code="9900000001").update(name="Mahendra Pratappal")
+    def test_a_blank_mobile_on_file_is_filled_from_the_file(self, db):
+        _insert_vendor(vendor_row(mobile=""), context("mait"))
+        assert Mait.objects.get(sahayak_vendor_code="9900000001").mobile_no == ""
 
-        _insert_vendor(vendor_row(name="MAHENDRA"), context("mait"))
+        outcome = _insert_vendor(vendor_row(mobile="9876543210"), context("mait"))
 
-        assert Mait.objects.get(sahayak_vendor_code="9900000001").name == "Mahendra Pratappal"
+        assert outcome == UPDATED
+        assert Mait.objects.get(sahayak_vendor_code="9900000001").mobile_no == "9876543210"
+
+    def test_a_mobile_another_mait_holds_is_not_copied_in(self, db):
+        Mait.objects.create(sahayak_vendor_code="9900000009", name="OTHER", mobile_no="9876543210")
+        _insert_vendor(vendor_row(mobile=""), context("mait"))
+
+        _insert_vendor(vendor_row(mobile="9876543210"), context("mait"))
+
+        assert Mait.objects.get(sahayak_vendor_code="9900000001").mobile_no == ""
+
+
+class TestTheVendorMasterUpdatesWhatSAPOwns:
+    """
+    A re-upload of the vendor master brings an existing Mait's identity and bank details into
+    line with SAP — what the Mait payment report pays against — without erasing anything the
+    file leaves blank.
+    """
+
+    def test_changed_bank_details_pan_and_name_are_set_on_re_upload(self, db):
+        _insert_vendor(
+            vendor_row(
+                name="MAHENDRA",
+                **{"bank account": "111", "bank key": "SBIN0000001", "pan number": "AAAAA1111A"},
+            ),
+            context("mait"),
+        )
+
+        outcome = _insert_vendor(
+            vendor_row(
+                name="Mahendra Pratappal",
+                **{
+                    "bank account": "37840100018691",
+                    "bank key": "barb0badjau",
+                    "pan number": "butpp4931k",
+                },
+            ),
+            context("mait"),
+        )
+
+        mait = Mait.objects.get(sahayak_vendor_code="9900000001")
+        assert outcome == UPDATED
+        assert mait.name == "Mahendra Pratappal"
+        assert mait.bank_account_no == "37840100018691"
+        assert mait.ifsc_code == "BARB0BADJAU"
+        assert mait.pan_no == "BUTPP4931K"
+
+    def test_an_unchanged_row_is_a_skip(self, db):
+        _insert_vendor(vendor_row(**{"pan number": "BUTPP4931K"}), context("mait"))
+
+        outcome = _insert_vendor(vendor_row(**{"pan number": "BUTPP4931K"}), context("mait"))
+
+        assert outcome == SKIPPED
+
+    def test_a_blank_cell_never_erases_what_is_on_file(self, db):
+        _insert_vendor(vendor_row(**{"pan number": "BUTPP4931K"}), context("mait"))
+
+        _insert_vendor(vendor_row(**{"pan number": ""}), context("mait"))
+
+        assert Mait.objects.get(sahayak_vendor_code="9900000001").pan_no == "BUTPP4931K"
+
+    def test_the_headless_pan_column_of_the_export_is_read(self, db):
+        """EXPORT_*.xlsx: column S holds the PAN under an empty header cell."""
+        _insert_vendor(vendor_row(), context("mait"))
+        assert Mait.objects.get(sahayak_vendor_code="9900000001").pan_no == ""
+
+        outcome = _insert_vendor(
+            vendor_row(**{"account holder": "MAHENDRA", "__unnamed_19": "BUTPP4931K"}),
+            context("mait"),
+        )
+
+        assert outcome == UPDATED
+        assert Mait.objects.get(sahayak_vendor_code="9900000001").pan_no == "BUTPP4931K"
+
+    def test_the_export_as_sap_ships_it_imports_pan_end_to_end(self, db, tmp_path):
+        """The real header row, blank PAN heading included, through the full importer."""
+        import openpyxl
+
+        from apps.masterdata.tasks import _detect_header, _iter_rows
+
+        headers = [
+            "VENDOR", "VENDOR NAME", "ACCOUNT GROUP", "SEARCH TERM 1", "SEARCH TERM 2",
+            "ADDRESS", "CITY", "COUNTRY", "CONTACT PERSON", "CONTACT NO", "EMAIL",
+            "COMPANY CODE", "G/L ACCOUNT", "PAYMENT TERMS", "PAYMENT METHOD", "BANK KEY",
+            "BANK ACCOUNT", "ACCOUNT HOLDER", "", "GST NUMBER", "INCOTERM", "INCOTERM_LOC",
+            "BLOCKED", "CREATED BY", "CREATED ON", "CHANGED ON", "MSME",
+        ]  # fmt: skip
+        values = [
+            "9900000000", "Mahandra Pratappal", "ZMAI", "MAHANDRA", "", "RATASI", "JAUNPUR",
+            "IN", "Mahandra Pratappal", "9792222552", "", "1000", "0001510070", "0001", "YZ",
+            "BARB0BADJAU", "37840100018691", "MAHANDRA PRATAPPAL", "BUTPP4931K", "", "EXW",
+            "EX Works", "", "SFIN02", "", "", "",
+        ]  # fmt: skip
+        book = openpyxl.Workbook()
+        book.active.append(headers)
+        book.active.append(values)
+
+        index, found = _detect_header(book.active, "mait")
+        for _, row in _iter_rows(book.active, index, found):
+            _insert_vendor(row, context("mait"))
+
+        mait = Mait.objects.get(sahayak_vendor_code="9900000000")
+        assert mait.pan_no == "BUTPP4931K"
+        assert mait.bank_account_no == "37840100018691"
+        assert mait.ifsc_code == "BARB0BADJAU"
+        assert mait.mobile_no == "9792222552"
 
     def test_a_deactivated_mait_is_not_quietly_reactivated(self, db):
         """
@@ -255,15 +359,22 @@ class TestConcurrency:
     read as "already on record", not as a crash and not as a failed row.
     """
 
-    def test_a_record_created_after_the_run_began_is_skipped_not_failed(self, db):
+    def test_a_record_created_after_the_run_began_is_reconciled_not_failed(self, db):
         ctx = context("mait")  # snapshot taken here: empty
 
-        Mait.objects.create(sahayak_vendor_code="9900000001", name="ARRIVED MEANWHILE")
+        Mait.objects.create(
+            sahayak_vendor_code="9900000001", name="ARRIVED MEANWHILE", mobile_no="9812345678"
+        )
 
         outcome = _insert_vendor(vendor_row(code="9900000001", name="FROM THE FILE"), ctx)
 
-        assert outcome == SKIPPED
-        assert Mait.objects.get(sahayak_vendor_code="9900000001").name == "ARRIVED MEANWHILE"
+        # Caught by the unique constraint, then brought into line like any existing record —
+        # the vendor master's name is SAP's — and the mobile on file is still left alone.
+        mait = Mait.objects.get(sahayak_vendor_code="9900000001")
+        assert outcome == UPDATED
+        assert mait.name == "FROM THE FILE"
+        assert mait.mobile_no == "9812345678"
+        assert Mait.objects.count() == 1
 
     def test_the_row_it_lost_the_race_to_is_left_intact(self, db):
         ctx = context("member")
