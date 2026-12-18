@@ -27,7 +27,8 @@ class Command(BaseCommand):
             self.stderr.write(f"Ollama is not answering at {photo_gate.base_url()}.")
             raise SystemExit(1)
         if state["model_ready"]:
-            self.stdout.write(f"{model} is already installed.")
+            self.stdout.write(f"{model} is already installed; loading it into memory.")
+            photo_gate.load_model()
             return
         self.stdout.write(f"Downloading {model} into Ollama…")
 

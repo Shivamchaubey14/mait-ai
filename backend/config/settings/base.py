@@ -371,6 +371,9 @@ PHOTO_GATE_RETENTION_DAYS = env.int("PHOTO_GATE_RETENTION_DAYS", default=180)
 # When Ollama is running but the model is missing, download it automatically (in the background;
 # `manage.py ensure_vision_model` does the same, blocking). 0 to manage models by hand.
 PHOTO_GATE_AUTO_PULL = env.bool("PHOTO_GATE_AUTO_PULL", default=True)
+# How long Ollama keeps the model in memory: -1 = always (a cold load takes most of a minute on
+# a CPU-only server, past the timeout). E.g. "30m" to free the memory between checks instead.
+PHOTO_GATE_KEEP_ALIVE = env("PHOTO_GATE_KEEP_ALIVE", default="-1")
 
 # What a member is charged for one insemination with sex-sorted (sexed) semen. Sexed semen is
 # a premium service priced apart from the ordinary breed rate, so it is a flat charge applied to

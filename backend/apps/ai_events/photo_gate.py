@@ -177,6 +177,21 @@ def model_name() -> str:
     return getattr(settings, "PHOTO_GATE_MODEL", "") or "qwen2.5vl:3b"
 
 
+def keep_alive():
+    """
+    How long Ollama keeps the model in memory after a check. Default: always (-1).
+
+    Loading the model from disk takes most of a minute on a CPU-only server; a Mait whose photo
+    arrives while it is unloaded waits for that, past the timeout, and the photo is accepted
+    unchecked. Kept loaded, a check takes 10–30 s.
+    """
+    value = getattr(settings, "PHOTO_GATE_KEEP_ALIVE", "-1")
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return value
+
+
 def is_configured() -> bool:
     """A model can be asked at all: the gate is on and names a vision model."""
     return mode() != MODE_OFF and bool(model_name())
@@ -223,7 +238,7 @@ def classify(raw: bytes) -> dict:
             # Deterministic: the same photo gets the same verdict.
             "options": {"temperature": 0},
             # Keep the model loaded between captures; loading it again costs many seconds.
-            "keep_alive": "60m",
+            "keep_alive": keep_alive(),
             "messages": [
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {
@@ -530,6 +545,8 @@ def status(auto_pull: bool = True) -> dict:
     # Ollama is up but the model is not there: fetch it, in the background, by itself.
     if auto_pull and probe["online"] and not probe["model_ready"]:
         ensure_model()
+    elif auto_pull and probe["model_ready"]:
+        warm_model()
     return {**current, **probe, "download": cache.get(PULL_STATE)}
 
 
@@ -585,6 +602,7 @@ def pull_model(progress=None) -> bool:
                         progress(event.get("status", ""), percent)
         _set_pull_state(status="done", model=model, percent=100)
         logger.info("photo gate: model %s downloaded", model)
+        load_model()
         return True
     except Exception as exc:
         logger.warning("photo gate: could not download model %s", model, exc_info=True)
@@ -595,6 +613,59 @@ def pull_model(progress=None) -> bool:
 
         # The next status probe looks again rather than trusting a minute-old "missing".
         cache.delete(f"photo_gate:status:{base_url()}:{model}")
+
+
+WARM_LOCK = "photo_gate:warm:lock"
+
+
+def load_model(timeout: float = 300.0) -> bool:
+    """
+    Load the model into Ollama's memory now (an empty /api/generate does only that), so the
+    first real photo does not wait for it. Blocking; returns success; never raises.
+    """
+    import requests
+
+    try:
+        response = requests.post(
+            base_url().rstrip("/") + "/api/generate",
+            json={"model": model_name(), "keep_alive": keep_alive()},
+            timeout=(3.0, timeout),
+        )
+        response.raise_for_status()
+        return True
+    except Exception:
+        logger.info("photo gate: could not preload the model", exc_info=True)
+        return False
+
+
+def warm_model() -> bool:
+    """
+    Preload the model in the background if Ollama does not have it in memory. Cheap to call
+    often: at most one attempt per ten minutes, and a quick /api/ps look first.
+    """
+    if mode() == MODE_OFF:
+        return False
+    import threading
+
+    from django.core.cache import cache
+
+    if not cache.add(WARM_LOCK, 1, 600):
+        return False
+
+    def run():
+        import requests
+
+        try:
+            loaded = requests.get(base_url().rstrip("/") + "/api/ps", timeout=(1.0, 3.0)).json()
+            names = {m.get("name", "") for m in loaded.get("models", [])}
+            if model_name() in names or f"{model_name()}:latest" in names:
+                return
+        except Exception:
+            logger.info("photo gate: /api/ps failed", exc_info=True)
+        load_model()
+
+    threading.Thread(target=run, name="photo-gate-model-warm", daemon=True).start()
+    return True
 
 
 def ensure_model() -> bool:

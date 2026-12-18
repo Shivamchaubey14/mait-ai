@@ -160,10 +160,11 @@ function Ensure-VisionModel {
 
         $names = @($tags.models | ForEach-Object { $_.name })
         if ($names -contains $model -or $names -contains "${model}:latest") {
-            Write-Host "    $model is installed"
-            return
+            Write-Host "    $model is installed — loading it into memory in the background"
+        } else {
+            Write-Host "    $model is missing — downloading it in the background (log: $LogDir\vision-model.log)"
         }
-        Write-Host "    $model is missing — downloading it in the background (log: $LogDir\vision-model.log)"
+        # Downloads the model if missing, then loads it so the first photo does not wait.
         Start-Process -FilePath $py -ArgumentList @('manage.py', 'ensure_vision_model') `
             -WorkingDirectory $backend -WindowStyle Hidden `
             -RedirectStandardOutput (Join-Path $LogDir 'vision-model.log') `

@@ -596,6 +596,7 @@ class TestTheModelInstallsItself:
 
     def test_an_installed_model_downloads_nothing(self, monkeypatch):
         monkeypatch.setattr(photo_gate, "ensure_model", lambda: pytest.fail("no download"))
+        monkeypatch.setattr(photo_gate, "warm_model", lambda: True)
         self.tags(monkeypatch, ["qwen2.5vl:3b"])
         assert photo_gate.status()["model_ready"] is True
 
@@ -631,6 +632,7 @@ class TestTheModelInstallsItself:
 
         seen = []
         monkeypatch.setattr(requests, "post", lambda *a, **k: Stream())
+        monkeypatch.setattr(photo_gate, "load_model", lambda: True)
 
         assert photo_gate.pull_model(progress=lambda text, pct: seen.append(pct)) is True
         assert 25 in seen and 100 in seen
@@ -681,6 +683,100 @@ class TestTheModelInstallsItself:
         from django.core.management import call_command
 
         self.tags(monkeypatch, ["qwen2.5vl:3b"])
+        loaded = []
+        monkeypatch.setattr(photo_gate, "load_model", lambda: loaded.append(1) or True)
         out = io.StringIO()
         call_command("ensure_vision_model", stdout=out)
         assert "already installed" in out.getvalue()
+        assert loaded == [1], "and it is loaded into memory"
+
+
+class TestTheModelStaysLoaded:
+    """A cold load takes most of a minute on CPU — past the timeout — so the model stays warm."""
+
+    @pytest.fixture(autouse=True)
+    def on(self, settings):
+        settings.PHOTO_GATE_MODE = "block"
+        from django.core.cache import cache
+
+        cache.clear()
+        yield
+        cache.clear()
+
+    def test_checks_ask_ollama_to_keep_the_model_loaded(self, settings, monkeypatch):
+        import requests
+
+        sent = {}
+
+        class Answer:
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return {"message": {"content": json.dumps({"is_selfie": False})}}
+
+        def post(url, json=None, **kw):
+            sent.update(json)
+            return Answer()
+
+        monkeypatch.setattr(requests, "post", post)
+        photo_gate.classify(a_photo().getvalue())
+        assert sent["keep_alive"] == -1
+        settings.PHOTO_GATE_KEEP_ALIVE = "30m"
+        photo_gate.classify(a_photo().getvalue())
+        assert sent["keep_alive"] == "30m"
+
+    def test_warming_loads_an_unloaded_model_once(self, monkeypatch):
+        import threading
+
+        import requests
+
+        class InlineThread:
+            def __init__(self, target, **_kw):
+                self.target = target
+
+            def start(self):
+                self.target()
+
+        class Ps:
+            def json(self):
+                return {"models": []}
+
+        monkeypatch.setattr(threading, "Thread", InlineThread)
+        monkeypatch.setattr(requests, "get", lambda *a, **k: Ps())
+        loads = []
+        monkeypatch.setattr(photo_gate, "load_model", lambda: loads.append(1))
+
+        assert photo_gate.warm_model() is True
+        assert photo_gate.warm_model() is False, "not again within ten minutes"
+        assert loads == [1]
+
+    def test_an_already_loaded_model_is_left_alone(self, monkeypatch):
+        import threading
+
+        import requests
+
+        class InlineThread:
+            def __init__(self, target, **_kw):
+                self.target = target
+
+            def start(self):
+                self.target()
+
+        class Ps:
+            def json(self):
+                return {"models": [{"name": "qwen2.5vl:3b"}]}
+
+        monkeypatch.setattr(threading, "Thread", InlineThread)
+        monkeypatch.setattr(requests, "get", lambda *a, **k: Ps())
+        monkeypatch.setattr(photo_gate, "load_model", lambda: pytest.fail("already loaded"))
+        photo_gate.warm_model()
+
+    def test_preloading_never_raises(self, monkeypatch):
+        import requests
+
+        def boom(*a, **k):
+            raise requests.ConnectionError("down")
+
+        monkeypatch.setattr(requests, "post", boom)
+        assert photo_gate.load_model() is False
