@@ -198,7 +198,7 @@ def score_event(event, detection=None):
     per-capture path where it was just computed. On the near-duplicate sweep it is ``None`` and the
     stored detection is reused — the sweep re-scores cheaply and never re-runs inference.
     """
-    from .models import AIEvent, DuplicateMatch, VerificationResult
+    from .models import AIEvent, DuplicateMatch, ProofPhotoCheck, VerificationResult
 
     result, _ = VerificationResult.objects.get_or_create(event=event)
     if detection is not None:
@@ -250,6 +250,27 @@ def score_event(event, detection=None):
     score += det_score
     reasons.extend(det_reasons)
 
+    # The selfie gate (photo_gate). A photo let through despite failing — the refusal limit was
+    # reached, or the gate is only recording — is the strongest signal it gives; refused attempts
+    # before an accepted photo are a milder one: the Mait did retake it, but tried a selfie first.
+    gate_outcomes = list(
+        ProofPhotoCheck.objects.filter(event=event).values_list("outcome", flat=True)
+    )
+    refused = sum(1 for o in gate_outcomes if o == ProofPhotoCheck.Outcome.REJECTED)
+    accepted_failing = any(o != ProofPhotoCheck.Outcome.REJECTED for o in gate_outcomes)
+    if accepted_failing:
+        score += 45
+        reasons.append(
+            "The accepted proof photo failed the selfie check: it does not show the Mait, gloves, "
+            "the AI gun and the animal together."
+        )
+    if refused:
+        score += 20
+        reasons.append(
+            f"{refused} selfie or incomplete photo{'s were' if refused != 1 else ' was'} refused "
+            "for this capture before the photo on file."
+        )
+
     score = min(score, 100)
     level = _band(score)
     if force_critical:
@@ -271,6 +292,7 @@ def score_event(event, detection=None):
         "photo_source": event.photo_source,
         "gps": {"present": gps_present, "source": event.gps_source},
         "object_detection": object_check,
+        "photo_gate": {"refused": refused, "accepted_failing": accepted_failing},
         # Still honest about what no model in this build does: registration-vs-proof animal
         # re-identification has not run.
         "animal_match": {

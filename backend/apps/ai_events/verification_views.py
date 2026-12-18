@@ -1,7 +1,7 @@
 """
 AI Service Verification & Fraud Monitoring — the admin surface over the verification results.
 
-Five endpoints, all admin-only and behind the ``verification`` portal section:
+Six endpoints, all admin-only and behind the ``verification`` portal section:
 
 * ``summary``  — the headline tiles: how many proofs, how many at each risk band, how many still
   unreviewed, duplicate/anomaly counts, and the recorded payment value sitting behind each band.
@@ -9,6 +9,8 @@ Five endpoints, all admin-only and behind the ``verification`` portal section:
   MPP and date, newest first.
 * ``duplicates`` — every event whose proof photo collides with another event's, each with the
   photos it collides with, so the duplicate tile opens onto the pictures rather than a number.
+* ``selfies``  — every proof photo the selfie check failed (*Selfie taken*): the picture, what
+  was missing, and whether it was refused or let through for review.
 * ``detail``   — one event's whole evidence picture: both photos, the duplicate collisions, the
   GPS, the reasons, and the trail of review verdicts.
 * ``review``   — record a reviewer's verdict (approve / reject / recapture / escalate /
@@ -20,6 +22,8 @@ not an estimate — "do not fabricate financial numbers".
 """
 
 from __future__ import annotations
+
+from datetime import date, timedelta
 
 import django_filters
 from django.db.models import Count, Prefetch, Q, Sum
@@ -36,8 +40,16 @@ from apps.core.models import AuditLog
 from apps.core.permissions import IsAdmin, in_section
 from apps.core.scoping import apply_scope
 from apps.core.services import record_audit
+from apps.core.timeframe import start_of_day
 
-from .models import AIEvent, DuplicateMatch, VerificationResult, VerificationReview
+from . import photo_gate
+from .models import (
+    AIEvent,
+    DuplicateMatch,
+    ProofPhotoCheck,
+    VerificationResult,
+    VerificationReview,
+)
 
 VERIFICATION_PERMS = [IsAdmin, in_section(PortalSection.VERIFICATION)]
 
@@ -67,6 +79,39 @@ def _owner_name(event: AIEvent) -> str:
     if event.non_member_id:
         return event.non_member.name
     return ""
+
+
+def _scoped_selfies(request):
+    """Photos that failed the selfie check, for the plants this account may see, newest first."""
+    qs = ProofPhotoCheck.objects.select_related(
+        "mait", "event", "event__mpp", "event__member", "event__non_member"
+    )
+    return apply_scope(qs, request, path="event__mpp__plant_code")
+
+
+def _selfie_row(check: ProofPhotoCheck) -> dict:
+    event = check.event
+    return {
+        "id": check.id,
+        "event_id": event.id,
+        "created_at": check.created_at,
+        "outcome": check.outcome,
+        "outcome_label": check.get_outcome_display(),
+        "is_selfie": check.is_selfie,
+        "missing": check.missing,
+        "explanation": (check.verdict or {}).get("explanation", ""),
+        "message": check.message,
+        "photo_url": check.photo_url,
+        "thumbnail_url": check.thumbnail_url,
+        "mait_name": check.mait.name if check.mait_id else "",
+        "mait_code": check.mait.sahayak_vendor_code if check.mait_id else "",
+        "mpp_code": event.mpp.mpp_code if event.mpp_id else "",
+        "mpp_name": event.mpp.mpp_name if event.mpp_id else "",
+        "owner_name": _owner_name(event),
+        "event_status": event.status,
+        # Whether the event has an evidence view to open (only once a photo was accepted).
+        "has_evidence": bool(event.ai_photo_url),
+    }
 
 
 # --------------------------------------------------------------------------------------
@@ -115,6 +160,13 @@ def summary(request):
     )
     gallery = flagged.filter(event__photo_source=AIEvent.PhotoSource.GALLERY).count()
 
+    # The selfie gate: every photo that failed it, refused or let through, in scope.
+    selfies = _scoped_selfies(request)
+    selfie_counts = {
+        row["outcome"]: row["n"] for row in selfies.values("outcome").annotate(n=Count("id"))
+    }
+    today = timezone.localdate()
+
     return Response(
         {
             "total": results.count(),
@@ -135,6 +187,22 @@ def summary(request):
             "exact_duplicate_events": exact_dup_events,
             "gallery_photos": gallery,
             "exposure": exposure,
+            "selfies": {
+                "total": sum(selfie_counts.values()),
+                "refused": selfie_counts.get(ProofPhotoCheck.Outcome.REJECTED, 0),
+                "accepted_after_limit": selfie_counts.get(
+                    ProofPhotoCheck.Outcome.ACCEPTED_AFTER_LIMIT, 0
+                ),
+                "flagged": selfie_counts.get(ProofPhotoCheck.Outcome.FLAGGED, 0),
+                "maits": selfies.exclude(mait=None).values("mait_id").distinct().count(),
+                # Instant bounds, not `created_at__date` (NULL on a MySQL without tz tables).
+                "today": selfies.filter(
+                    created_at__gte=start_of_day(today),
+                    created_at__lt=start_of_day(today + timedelta(days=1)),
+                ).count(),
+                # Whether the check is actually running: mode, model, Ollama up, model pulled.
+                "gate": photo_gate.status(),
+            },
         }
     )
 
@@ -301,6 +369,62 @@ def duplicates(request):
 
 
 # --------------------------------------------------------------------------------------
+# Selfie taken
+# --------------------------------------------------------------------------------------
+SELFIES_PAGE_MAX = 100
+
+
+@extend_schema(
+    summary="Proof photos refused as selfies",
+    description="Every proof photo that failed the selfie check — a selfie, or a frame missing the "
+    "Mait, gloves, the AI gun or the animal — newest first, with what was missing and what was "
+    "done with it (`rejected`, `accepted_after_limit`, `flagged`). Filter with `outcome`, "
+    "`search` (Mait name or code, MPP, farmer), `from_date` and `to_date`. Paged with `limit` "
+    "(at most 100) and `offset`. Scoped to the account's plants.",
+    responses={200: dict},
+)
+@api_view(["GET"])
+@permission_classes(VERIFICATION_PERMS)
+def selfies(request):
+    params = request.query_params
+    try:
+        limit = min(max(int(params.get("limit", 50)), 1), SELFIES_PAGE_MAX)
+        offset = max(int(params.get("offset", 0)), 0)
+    except ValueError:
+        raise ValidationError({"limit": "limit and offset must be whole numbers."}) from None
+
+    qs = _scoped_selfies(request)
+    outcome = params.get("outcome", "")
+    if outcome:
+        if outcome not in ProofPhotoCheck.Outcome.values:
+            raise ValidationError({"outcome": "Unknown outcome."})
+        qs = qs.filter(outcome=outcome)
+    search = (params.get("search") or "").strip()
+    if search:
+        qs = qs.filter(
+            Q(mait__name__icontains=search)
+            | Q(mait__sahayak_vendor_code__icontains=search)
+            | Q(event__mpp__mpp_code__icontains=search)
+            | Q(event__mpp__mpp_name__icontains=search)
+            | Q(event__member__member_name__icontains=search)
+            | Q(event__non_member__name__icontains=search)
+        )
+    # Instant bounds, not `created_at__date` (NULL on a MySQL without tz tables).
+    try:
+        if params.get("from_date"):
+            qs = qs.filter(created_at__gte=start_of_day(date.fromisoformat(params["from_date"])))
+        if params.get("to_date"):
+            day_after = date.fromisoformat(params["to_date"]) + timedelta(days=1)
+            qs = qs.filter(created_at__lt=start_of_day(day_after))
+    except ValueError:
+        raise ValidationError({"from_date": "Dates are YYYY-MM-DD."}) from None
+
+    total = qs.count()
+    rows = [_selfie_row(check) for check in qs[offset : offset + limit]]
+    return Response({"count": total, "results": rows})
+
+
+# --------------------------------------------------------------------------------------
 # Detail
 # --------------------------------------------------------------------------------------
 @extend_schema(
@@ -375,6 +499,13 @@ def detail(request, event_id: int):
             },
             "duplicates": duplicates,
             "reviews": reviews,
+            # Every photo the selfie check failed for this capture, oldest first.
+            "photo_checks": [
+                _selfie_row(c)
+                for c in event.photo_checks.select_related(
+                    "mait", "event__mpp", "event__member", "event__non_member"
+                ).order_by("created_at", "id")
+            ],
         }
     )
 

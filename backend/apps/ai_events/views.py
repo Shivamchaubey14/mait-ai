@@ -35,6 +35,7 @@ from apps.core.timeframe import end_of_day, event_day_expr, start_of_day
 from apps.payments.models import Payment
 from apps.payments.pricing import price_for
 
+from . import photo_gate
 from .models import AIEvent
 from .serializers import (
     AIEventCompleteSerializer,
@@ -562,6 +563,11 @@ class AIEventViewSet(
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
 
+        # No selfies: the photo must show the Mait, gloves, the AI gun and the animal together.
+        # A failing photo is filed for the AI Verification screen and refused with a Hindi
+        # "सेल्फ़ी न लें" 400 before anything is attached (apps.ai_events.photo_gate).
+        photo_gate.enforce(event, data["photo"], request=request)
+
         # Written before the transition, and outside any transaction: the upload takes as
         # long as the village connection takes, and nothing else should wait on it. The
         # thumbnail and checksum are made here too, and never block: a failure leaves them empty.
@@ -644,6 +650,8 @@ class AIEventViewSet(
 
         options = AIEventCompleteSerializer(data=request.data or {})
         options.is_valid(raise_exception=True)
+        # A capture whose photo was refused as a selfie cannot close until a new photo lands.
+        photo_gate.assert_photo_not_refused(event)
 
         event = complete_ai_event(
             event,
@@ -718,6 +726,10 @@ class AIEventViewSet(
             photo_in = AIEventPhotoSerializer(data=_drop_nullish_gps(request.data))
             photo_in.is_valid(raise_exception=True)
             data = photo_in.validated_data
+            # The selfie check, as on the photo endpoint. Refused here, nothing is attached,
+            # deducted or completed: the queued close lands on the Mait's waiting list with the
+            # Hindi reason, and the capture stays open for a new photo.
+            photo_gate.enforce(event, data["photo"], request=request)
             stored = store_photo_with_meta(event, data["photo"])
             event = attach_photo(
                 event,

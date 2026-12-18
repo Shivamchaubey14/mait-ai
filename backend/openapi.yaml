@@ -175,6 +175,28 @@ paths:
                 type: object
                 additionalProperties: {}
           description: ''
+  /api/v1/admin/ai-verification/selfies/:
+    get:
+      operationId: admin_ai_verification_selfies_retrieve
+      description: Every proof photo that failed the selfie check — a selfie, or a
+        frame missing the Mait, gloves, the AI gun or the animal — newest first, with
+        what was missing and what was done with it (`rejected`, `accepted_after_limit`,
+        `flagged`). Filter with `outcome`, `search` (Mait name or code, MPP, farmer),
+        `from_date` and `to_date`. Paged with `limit` (at most 100) and `offset`.
+        Scoped to the account's plants.
+      summary: Proof photos refused as selfies
+      tags:
+      - admin
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
   /api/v1/admin/ai-verification/summary/:
     get:
       operationId: admin_ai_verification_summary_retrieve
