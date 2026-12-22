@@ -159,3 +159,31 @@ def test_no_categories_configured_is_a_clear_error():
     member = _member([["M1", "500123", "1301"]])
     with pytest.raises(ValueError, match="No active SAP categories"):
         sap_order.generate([demand], member, None, order_date="2026-11-30")
+
+
+def test_sex_sorted_ai_gets_its_own_4000007_column_on_the_ai_sheet(sap_config):
+    # The mapping is added on the SAP Mappings page; the AI sheet's column list still only has
+    # 4000000. The new material must still get a column rather than its lines being dropped.
+    SapMaterialMapping.objects.create(
+        category="AI", indent_product_name="AI Services Sex Sorted Semen",
+        indent_product_code="701", sap_material_code="4000007",
+    )
+    demand = _demand([
+        ["2026-11-30", "001", "M1", "AI", "0662", 1, "Approved"],
+        ["2026-11-30", "001", "M2", "AI Services Sex Sorted Semen", "701", 2, "Approved"],
+    ])
+    member = _member([["M1", "500123", "1301"], ["M2", "500124", "1301"]])
+
+    zip_bytes, summary = sap_order.generate([demand], member, None, order_date="2026-11-30")
+
+    assert summary["per_category"]["AI"] == 2
+    ws = openpyxl.load_workbook(
+        io.BytesIO(zipfile.ZipFile(io.BytesIO(zip_bytes)).read("Sap AI.xlsx"))
+    ).active
+    header = [c.value for c in ws[1]]
+    assert header[-2:] == ["4000000", "4000007"]
+    rows = {str(r[header.index("PO")]): r for r in ws.iter_rows(min_row=2, values_only=True)}
+    assert rows["M1"][header.index("4000000")] == 1
+    assert rows["M1"][header.index("4000007")] is None
+    assert rows["M2"][header.index("4000007")] == 2
+    assert rows["M2"][header.index("4000000")] is None
