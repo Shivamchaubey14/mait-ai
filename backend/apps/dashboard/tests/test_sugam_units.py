@@ -1,4 +1,5 @@
-"""SUGAM demand lines are written as whole ₹100 units on the one AI product code (0662)."""
+"""SUGAM demand lines: conventional AI as whole ₹100 units on 0662; sex-sorted AI on its own
+product, AI Services Sex Sorted Semen (701), one line per dose at the full rate."""
 
 from decimal import Decimal
 
@@ -11,7 +12,14 @@ def test_a_conventional_ai_is_one_unit():
     assert _sugam_line(Decimal("100"), 1, False) == ("AI", SUGAM_PRODUCT_CODE, 1, Decimal("100"))
 
 
-def test_a_sex_sorted_ai_is_five_units_on_the_same_code():
+def test_a_sex_sorted_ai_is_its_own_product_by_default():
+    assert _sugam_line(Decimal("500"), 1, True) == (
+        "AI Services Sex Sorted Semen", "701", 1, Decimal("500")
+    )
+
+
+@override_settings(SUGAM_SEX_SORTED_PRODUCT_CODE="")
+def test_with_the_sexed_product_off_a_sex_sorted_ai_is_five_units_on_the_same_code():
     assert _sugam_line(Decimal("500"), 1, True) == ("AI", SUGAM_PRODUCT_CODE, 5, Decimal("100"))
 
 
