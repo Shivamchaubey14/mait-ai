@@ -133,6 +133,13 @@ def build_mapping_index():
             by_code[normalize(m.indent_product_code)] = pair
         if m.indent_product_name:
             by_name[normalize(m.indent_product_name)] = pair
+        # A mapping to a material the sheet has no column for (e.g. a new product such as
+        # AI Services Sex Sorted Semen -> 4000007 added on the SAP Mappings page before the
+        # category's column list was widened) gets its column appended, rather than every
+        # line for it being silently dropped.
+        cols = categories[m.category]['columns']
+        if pair[0] and pair[0] not in cols:
+            cols.append(pair[0])
     return categories, by_code, by_name
 
 

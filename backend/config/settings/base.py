@@ -386,14 +386,18 @@ PHOTO_GATE_KEEP_ALIVE = env("PHOTO_GATE_KEEP_ALIVE", default="-1")
 # non-member rate). See apps.payments.pricing.price_for.
 SEX_SORTED_MEMBER_RATE = env.str("SEX_SORTED_MEMBER_RATE", default="500.00")
 
-# SUGAM demand: SUGAM has ONE product code for an insemination (0662) at a fixed unit rate of
-# ₹100, so a charge is written as a whole number of ₹100 units — a ₹100 conventional AI is Qty 1,
-# a ₹500 sex-sorted AI is Qty 5. When SUGAM later gets a material of its own for sexed semen, set
-# SUGAM_SEX_SORTED_PRODUCT_CODE (and optionally the name) and every sex-sorted row is written on
-# that code instead, one line per dose at the full ₹500 — no code change needed.
+# SUGAM demand: a conventional insemination is product "AI" (0662) at a fixed unit rate of ₹100,
+# written as a whole number of ₹100 units (₹100 → Qty 1). A sex-sorted insemination has its own
+# SUGAM product, "AI Services Sex Sorted Semen" (701, SAP material 4000007): one line per dose at
+# the full ₹500. A blank value in the server's .env falls back to these defaults; set
+# SUGAM_SEX_SORTED_PRODUCT_CODE=off to go back to writing sexed AI as ₹100 units on 0662.
 SUGAM_UNIT_RATE = env.str("SUGAM_UNIT_RATE", default="100")
-SUGAM_SEX_SORTED_PRODUCT_CODE = env.str("SUGAM_SEX_SORTED_PRODUCT_CODE", default="")
-SUGAM_SEX_SORTED_PRODUCT_NAME = env.str("SUGAM_SEX_SORTED_PRODUCT_NAME", default="AI SEX SORTED")
+SUGAM_SEX_SORTED_PRODUCT_CODE = env.str("SUGAM_SEX_SORTED_PRODUCT_CODE", default="").strip() or "701"
+if SUGAM_SEX_SORTED_PRODUCT_CODE.lower() in ("off", "none", "0"):
+    SUGAM_SEX_SORTED_PRODUCT_CODE = ""
+SUGAM_SEX_SORTED_PRODUCT_NAME = (
+    env.str("SUGAM_SEX_SORTED_PRODUCT_NAME", default="").strip() or "AI Services Sex Sorted Semen"
+)
 
 # SUGAM Demand Compiler — optional Ollama (local LLM) recommender. The compiler always works
 # deterministically (smallest-rate-first); when OLLAMA_ENABLED is on and a model is reachable at
