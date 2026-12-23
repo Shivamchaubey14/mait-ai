@@ -281,13 +281,23 @@ class SummaryRow:
     credit_due: Decimal
 
     @property
-    def payable_less_paid(self) -> Decimal:
-        return self.line.net_payable - (self.line.finance_paid or ZERO)
+    def tds(self) -> Decimal | None:
+        """
+        TDS Finance deducted: net payable less what Finance paid.
+
+        ``None`` when Finance's sheet has no row for the MAIT (nothing was paid, so nothing
+        was deducted) or when nothing was payable.
+        """
+        if not self.line.has_payment_record or self.line.net_payable <= 0:
+            return None
+        return self.line.net_payable - self.line.finance_paid
 
     @property
-    def unpaid_gap(self) -> Decimal:
-        gap = self.payable_less_paid
-        return gap if gap > 0 else Decimal("0.00")
+    def tds_rate(self) -> Decimal | None:
+        """TDS as a share of net payable, e.g. ``0.01`` for 1%."""
+        if self.tds is None:
+            return None
+        return (self.tds / self.line.net_payable).quantize(Decimal("0.0001"))
 
     @property
     def payment_record(self) -> str:
@@ -311,6 +321,16 @@ def summary_rows(run: MaitPaymentRun) -> list[SummaryRow]:
     return out
 
 
+def _rate(rows: list[SummaryRow]) -> Decimal | None:
+    """TDS across the month, as a share of the net payable it was taken from."""
+    base = sum((r.line.net_payable for r in rows if r.tds is not None), ZERO)
+    if not base:
+        return None
+    return (sum((r.tds for r in rows if r.tds is not None), ZERO) / base).quantize(
+        Decimal("0.0001")
+    )
+
+
 def summary_totals(run: MaitPaymentRun, rows: list[SummaryRow]) -> dict:
     ai = sum(r.line.ai_performed for r in rows)
     return {
@@ -325,10 +345,10 @@ def summary_totals(run: MaitPaymentRun, rows: list[SummaryRow]) -> dict:
         "unsettled_recovery": sum((r.line.unsettled_recovery for r in rows), ZERO),
         "net_payable": sum((r.line.net_payable for r in rows), ZERO),
         "finance_paid": sum((r.line.finance_paid or ZERO for r in rows), ZERO),
-        "payable_less_paid": sum((r.payable_less_paid for r in rows), ZERO),
-        "unpaid_gap": sum((r.unpaid_gap for r in rows), ZERO),
+        "tds": sum((r.tds for r in rows if r.tds is not None), ZERO),
         "credit_due": sum((r.credit_due for r in rows), ZERO),
         "no_payment_record": sum(1 for r in rows if not r.line.has_payment_record),
+        "tds_rate": _rate(rows),
         "finance_ai_count": run.finance_ai_count,
         "ai_gap": (ai - run.finance_ai_count) if run.finance_ai_count is not None else None,
     }
