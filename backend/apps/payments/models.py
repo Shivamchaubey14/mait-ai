@@ -264,3 +264,80 @@ class MaitPayoutScheme(TimeStampedModel):
         """
         scheme, _ = cls.objects.get_or_create(scheme=cls.Scheme.AI)
         return scheme
+
+
+class MaitPaymentRun(TimeStampedModel):
+    """
+    One month's MAIT payment as it was actually made: the Payment Summary.
+
+    Created when the office uploads Finance's payment sheet for the month. At that moment the
+    month's payout (``payout.build_payout``) and the AI still unsettled with members are
+    **frozen** into one ``MaitPaymentLine`` per MAIT, because this record answers "what was
+    paid, against what" and must not move when a member's milk later settles an AI or a rate
+    is corrected. What *does* move is reported beside it, not inside it: how many of the frozen
+    unsettled AI members have settled since (a credit owed back to the MAIT).
+
+    A re-upload of Finance's sheet updates the paid amounts only; the frozen figures stay.
+    """
+
+    #: The first day of the month paid.
+    month = models.DateField(unique=True)
+    #: Finance's own count of the AI it paid for, as the office was told it. Optional.
+    finance_ai_count = models.PositiveIntegerField(null=True, blank=True)
+    source_filename = models.CharField(max_length=255, blank=True, default="")
+    #: Finance rows whose vendor code matched no MAIT: ``[{"vendor_code", "paid"}]``.
+    unmatched = models.JSONField(default=list, blank=True)
+    recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+
+    class Meta:
+        db_table = "mait_payment_run"
+        ordering = ["-month"]
+
+    def __str__(self) -> str:
+        return f"MAIT payment {self.month:%B %Y}"
+
+
+class MaitPaymentLine(models.Model):
+    """One MAIT's row of a ``MaitPaymentRun``, frozen when Finance's payment was recorded."""
+
+    run = models.ForeignKey(MaitPaymentRun, on_delete=models.CASCADE, related_name="lines")
+    mait = models.ForeignKey(
+        "masterdata.Mait", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    # Who they were on the day — a snapshot, so a renamed MAIT or a moved MPP does not rewrite
+    # a month that has been paid.
+    mcc_name = models.CharField(max_length=120, blank=True, default="")
+    mait_name = models.CharField(max_length=150, blank=True, default="")
+    vendor_code = models.CharField(max_length=20, blank=True, default="", db_index=True)
+
+    ai_performed = models.PositiveIntegerField(default=0)
+    conventional_ai = models.PositiveIntegerField(default=0)
+    sexed_ai = models.PositiveIntegerField(default=0)
+    #: The MAIT's AI in the month whose member charge was still unrecovered when paid.
+    unsettled_ai = models.PositiveIntegerField(default=0)
+    #: Those events' ids and the commission held back for each: ``[{"id", "recovery"}]``.
+    unsettled_events = models.JSONField(default=list, blank=True)
+
+    gross_incentive = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    material_deduction = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    unsettled_recovery = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    net_payable = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    #: What Finance paid. ``None`` when Finance's sheet has no row for this MAIT.
+    finance_paid = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+
+    class Meta:
+        db_table = "mait_payment_line"
+        ordering = ["mcc_name", "mait_name"]
+
+    def __str__(self) -> str:
+        return f"{self.mait_name} ({self.vendor_code}) {self.run.month:%b %Y}"
+
+    @property
+    def has_payment_record(self) -> bool:
+        return self.finance_paid is not None

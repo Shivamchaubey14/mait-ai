@@ -951,6 +951,32 @@ window.MaitAI = window.MaitAI || {};
       return request({ path: '/reports/mait-payment/scheme/' });
     },
 
+    /** Months whose Finance payment has been recorded: the Payment Summary list. */
+    paymentSummaries: function () {
+      return request({ path: '/reports/mait-payment/summary/' });
+    },
+
+    paymentSummary: function (month) {
+      return request({ path: '/reports/mait-payment/summary/' + encodeURIComponent(month) + '/' });
+    },
+
+    /**
+     * Record Finance's payment for a finished month from its payment sheet. The first upload
+     * freezes the month; a later one replaces only the paid amounts.
+     */
+    recordPaymentSummary: function (month, file, financeAiCount, onProgress) {
+      const form = new FormData();
+      form.append('month', month);
+      form.append('file', file);
+      form.append('finance_ai_count', financeAiCount || '');
+      return request({
+        path: '/reports/mait-payment/summary/',
+        method: 'POST',
+        body: form,
+        ajax: sending(onProgress),
+      });
+    },
+
     savePayoutScheme: function (body) {
       return request({ path: '/reports/mait-payment/scheme/', method: 'PATCH', body: body });
     },

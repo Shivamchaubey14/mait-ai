@@ -214,15 +214,19 @@
    * wrong and the third column parks on top of the second the moment anybody scrolls.
    */
   function pinColumns() {
-    const $head = $('.payout__table thead th');
-    if (!$head.length) {
-      return;
-    }
-    const first = $head.eq(0).outerWidth();
-    const second = $head.eq(1).outerWidth();
-    $('.payout__table')
-      .css('--pin-2', first + 'px')
-      .css('--pin-3', first + second + 'px');
+    // Each table measured on its own: the payment sheet pins "#", MCC and Mait, the payment
+    // summary pins MCC and Mait, and their first columns are different widths.
+    $('.payout__table').each(function () {
+      const $head = $(this).find('thead th');
+      if (!$head.length) {
+        return;
+      }
+      const first = $head.eq(0).outerWidth();
+      const second = $head.eq(1).outerWidth();
+      $(this)
+        .css('--pin-2', first + 'px')
+        .css('--pin-3', first + second + 'px');
+    });
   }
 
   function drawTiles(report) {
@@ -402,6 +406,308 @@
       });
   }
 
+  /* ------------------------------------------------------------------------------------
+     Payment summary — Finance's payment for a finished month, reconciled and frozen.
+     ------------------------------------------------------------------------------------ */
+
+  /** Finished months only, newest first: the current month has not been paid yet. */
+  function paidMonthOptions() {
+    const now = new Date();
+    const options = [];
+    for (let back = 1; back < MONTH_CHOICES; back += 1) {
+      const when = new Date(now.getFullYear(), now.getMonth() - back, 1);
+      const value = when.getFullYear() + '-' + String(when.getMonth() + 1).padStart(2, '0');
+      options.push(
+        '<option value="' + value + '">' + ui.escapeHtml(monthLabel(value)) + '</option>'
+      );
+    }
+    return options.join('');
+  }
+
+  function count(value) {
+    return quantity(value);
+  }
+
+  function summaryRow(item) {
+    const gap = Number(item.unpaid_gap) > 0;
+    const credit = Number(item.credit_due) > 0;
+    const matched = item.payment_record === 'Matched';
+    return (
+      '<tr>' +
+      '<td class="payout__pin payout__pin--1">' +
+      ui.escapeHtml(item.mcc_name || '—') +
+      '</td>' +
+      '<td class="payout__pin payout__pin--2">' +
+      ui.escapeHtml(item.mait_name) +
+      '</td>' +
+      '<td><span class="payout__code">' +
+      ui.escapeHtml(item.vendor_code || '—') +
+      '</span></td>' +
+      '<td class="table__num">' +
+      count(item.ai_performed) +
+      '</td>' +
+      '<td class="table__num">' +
+      count(item.conventional_ai) +
+      '</td>' +
+      '<td class="table__num">' +
+      count(item.sexed_ai) +
+      '</td>' +
+      '<td class="table__num">' +
+      count(item.unsettled_ai) +
+      '</td>' +
+      '<td class="table__num payout__rule">' +
+      money(item.gross_incentive) +
+      '</td>' +
+      '<td class="table__num">' +
+      money(item.material_deduction) +
+      '</td>' +
+      '<td class="table__num">' +
+      money(item.unsettled_recovery) +
+      '</td>' +
+      '<td class="table__num payout__net' +
+      (Number(item.net_payable) < 0 ? ' is-negative' : '') +
+      '">' +
+      money(item.net_payable) +
+      '</td>' +
+      '<td class="table__num">' +
+      (item.finance_paid === null ? '—' : money(item.finance_paid)) +
+      '</td>' +
+      '<td class="table__num">' +
+      money(item.payable_less_paid) +
+      '</td>' +
+      '<td class="table__num' +
+      (gap ? ' is-gap' : '') +
+      '">' +
+      money(item.unpaid_gap) +
+      '</td>' +
+      '<td>' +
+      ui.pill(item.payment_record, matched ? 'good' : 'warn') +
+      '</td>' +
+      '<td class="table__num payout__rule' +
+      (credit ? ' is-credit' : '') +
+      '">' +
+      count(item.settled_since) +
+      '</td>' +
+      '<td class="table__num' +
+      (credit ? ' is-credit' : '') +
+      '">' +
+      money(item.credit_due) +
+      '</td>' +
+      '</tr>'
+    );
+  }
+
+  function summaryTotals(t) {
+    return (
+      '<tr>' +
+      '<td class="payout__pin payout__pin--1">Total</td>' +
+      '<td class="payout__pin payout__pin--2">' +
+      ui.escapeHtml(ui.number(t.maits) + ' Maits') +
+      '</td>' +
+      '<td></td>' +
+      '<td class="table__num">' +
+      ui.number(t.ai_performed) +
+      '</td>' +
+      '<td class="table__num">' +
+      ui.number(t.conventional_ai) +
+      '</td>' +
+      '<td class="table__num">' +
+      ui.number(t.sexed_ai) +
+      '</td>' +
+      '<td class="table__num">' +
+      ui.number(t.unsettled_ai) +
+      '</td>' +
+      '<td class="table__num payout__rule">' +
+      money(t.gross_incentive) +
+      '</td>' +
+      '<td class="table__num">' +
+      money(t.material_deduction) +
+      '</td>' +
+      '<td class="table__num">' +
+      money(t.unsettled_recovery) +
+      '</td>' +
+      '<td class="table__num payout__net">' +
+      money(t.net_payable) +
+      '</td>' +
+      '<td class="table__num">' +
+      money(t.finance_paid) +
+      '</td>' +
+      '<td class="table__num">' +
+      money(t.payable_less_paid) +
+      '</td>' +
+      '<td class="table__num">' +
+      money(t.unpaid_gap) +
+      '</td>' +
+      '<td>' +
+      ui.escapeHtml(t.no_payment_record + ' without record') +
+      '</td>' +
+      '<td class="table__num payout__rule">' +
+      ui.number(t.settled_since) +
+      '</td>' +
+      '<td class="table__num">' +
+      money(t.credit_due) +
+      '</td>' +
+      '</tr>'
+    );
+  }
+
+  function kpi(label, value, tone) {
+    return (
+      '<dl class="summary__kpi' +
+      (tone ? ' is-' + tone : '') +
+      '"><dt>' +
+      ui.escapeHtml(label) +
+      '</dt><dd>' +
+      value +
+      '</dd></dl>'
+    );
+  }
+
+  function drawSummaryKpis(data) {
+    const t = data.totals;
+    const hasCount = t.finance_ai_count !== null && t.finance_ai_count !== undefined;
+    $('#summary-kpis')
+      .prop('hidden', false)
+      .html(
+        kpi('AI performed', ui.escapeHtml(ui.number(t.ai_performed))) +
+          kpi('Finance AI count', hasCount ? ui.escapeHtml(ui.number(t.finance_ai_count)) : '—') +
+          kpi(
+            'AI gap',
+            hasCount ? ui.escapeHtml(ui.number(t.ai_gap)) : '—',
+            hasCount && t.ai_gap ? 'bad' : ''
+          ) +
+          kpi('Net payable', money(t.net_payable)) +
+          kpi('Finance paid', money(t.finance_paid)) +
+          kpi('Unpaid gap', money(t.unpaid_gap), Number(t.unpaid_gap) > 0 ? 'bad' : '') +
+          kpi(
+            'Unsettled AI · settled since',
+            ui.escapeHtml(ui.number(t.unsettled_ai) + ' · ' + ui.number(t.settled_since)),
+            ''
+          ) +
+          kpi('Credit due to Maits', money(t.credit_due), Number(t.credit_due) > 0 ? 'good' : '')
+      );
+  }
+
+  function emptySummary(message) {
+    $('#summary-kpis').prop('hidden', true).empty();
+    ui.rows($('#summary-rows'), [], summaryRow, message, 17);
+    $('#summary-totals').prop('hidden', true).empty();
+    $('#summary-export').prop('disabled', true);
+  }
+
+  function loadSummary(month, note) {
+    if (!month) {
+      emptySummary("No month has been paid yet. Record Finance's payment above to see it here.");
+      return;
+    }
+    $('#summary-rows').attr('aria-busy', 'true');
+    MaitAI.api
+      .paymentSummary(month)
+      .done(function (data) {
+        drawSummaryKpis(data);
+        ui.rows($('#summary-rows'), data.rows, summaryRow, 'No Maits in this month.', 17);
+        $('#summary-totals').prop('hidden', !data.rows.length).html(summaryTotals(data.totals));
+        $('#summary-export').prop('disabled', false);
+        pinColumns();
+        if (data.unmatched && data.unmatched.length) {
+          shell.alert(
+            (note ? note + ' ' : '') +
+              data.unmatched.length +
+              " row(s) in Finance's sheet matched no Mait by vendor code: " +
+              data.unmatched
+                .map(function (u) {
+                  return u.vendor_code;
+                })
+                .join(', '),
+            'warn'
+          );
+        } else if (note) {
+          shell.alert(note, 'good');
+        }
+      })
+      .fail(function (problem) {
+        shell.alert(problem.detail);
+        emptySummary('Could not load the payment summary.');
+      });
+  }
+
+  /** The paid months, then the chosen (or newest) one. */
+  function loadSummaries(select, note) {
+    MaitAI.api.paymentSummaries().done(function (data) {
+      const months = data.results || [];
+      $('#summary-month').html(
+        months.length
+          ? months
+              .map(function (m) {
+                return '<option value="' + m.month + '">' + ui.escapeHtml(m.label) + '</option>';
+              })
+              .join('')
+          : '<option value="">No paid months yet</option>'
+      );
+      if (select) {
+        $('#summary-month').val(select);
+      }
+      MaitAI.controls.sync('#summary-month');
+      loadSummary($('#summary-month').val(), note);
+    });
+  }
+
+  function exportSummary() {
+    const month = $('#summary-month').val();
+    if (!month) {
+      return;
+    }
+    shell.clearAlert();
+    $('#summary-export').prop('disabled', true);
+    $('#summary-export-label').text('Preparing…');
+    const label = $('#summary-month option:selected').text().replace(' ', '_');
+    MaitAI.api
+      .download(
+        '/reports/mait-payment/summary/' + encodeURIComponent(month) + '/export/',
+        'MAIT_' + label + '_Payment_Summary.xlsx'
+      )
+      .catch(function () {
+        shell.alert('The summary could not be produced. Try again in a moment.');
+      })
+      .finally(function () {
+        $('#summary-export').prop('disabled', false);
+        $('#summary-export-label').text('Download summary');
+      });
+  }
+
+  function recordPayment(event) {
+    event.preventDefault();
+    shell.clearAlert();
+    const file = $('#finance-file')[0].files[0];
+    if (!file) {
+      shell.alert("Choose Finance's payment sheet (.xlsx) first.");
+      return;
+    }
+    const month = $('#pay-month').val();
+    $('#summary-save').prop('disabled', true).text('Recording…');
+    MaitAI.api
+      .recordPaymentSummary(month, file, $('#finance-ai').val())
+      .done(function (data) {
+        $('#finance-file').val('');
+        $('#finance-name').text('No file chosen');
+        loadSummaries(
+          data.month,
+          data.label +
+            ' recorded: ' +
+            money(data.totals.finance_paid) +
+            ' paid to ' +
+            (data.totals.maits - data.totals.no_payment_record) +
+            ' Maits.'
+        );
+      })
+      .fail(function (problem) {
+        shell.alert(MaitAI.api.problemToLines(problem)[0]);
+      })
+      .always(function () {
+        $('#summary-save').prop('disabled', false).text('Record payment');
+      });
+  }
+
   $(function () {
     if (!shell.requireSession()) {
       return;
@@ -411,6 +717,8 @@
     // Populated before `controls.mount()` sees it, so the custom picker is built from the
     // real list rather than from an empty select it then has to be told about.
     $('#month').html(monthOptions());
+    $('#pay-month').html(paidMonthOptions());
+    $('#summary-month').html('<option value="">Loading…</option>');
     shell.decorate();
 
     load($('#month').val());
@@ -420,5 +728,19 @@
     });
     $('#export').on('click', exportWorkbook);
     $('#rate-form').on('submit', saveRates);
+
+    loadSummaries();
+    $('#summary-month').on('change', function () {
+      loadSummary($(this).val());
+    });
+    $('#summary-export').on('click', exportSummary);
+    $('#finance-choose').on('click', function () {
+      $('#finance-file').trigger('click');
+    });
+    $('#finance-file').on('change', function () {
+      const file = this.files[0];
+      $('#finance-name').text(file ? file.name : 'No file chosen');
+    });
+    $('#summary-form').on('submit', recordPayment);
   });
 })(window.MaitAI, jQuery);

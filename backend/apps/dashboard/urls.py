@@ -32,6 +32,11 @@ from apps.ai_events.verification_views import (
     summary as verification_summary,
 )
 from apps.masterdata.zones import zone_performance
+from apps.payments.payment_summary_views import (
+    payment_summaries,
+    payment_summary_detail,
+    payment_summary_export,
+)
 from apps.payments.reports import mait_payment, mait_payment_export, payout_scheme
 
 from .exception_details import exception_detail
@@ -130,4 +135,17 @@ urlpatterns = [
     # `mait-payment/` rather than beside the other rate editors because these four figures
     # feed exactly one report and nothing else in the platform reads them.
     path("reports/mait-payment/scheme/", payout_scheme, name="reports-payout-scheme"),
+    # The Payment Summary: Finance's payment for a month reconciled against the payout, frozen
+    # when it is recorded, viewed and downloaded month by month.
+    path("reports/mait-payment/summary/", payment_summaries, name="reports-mait-payment-summary"),
+    path(
+        "reports/mait-payment/summary/<str:month>/",
+        payment_summary_detail,
+        name="reports-mait-payment-summary-detail",
+    ),
+    path(
+        "reports/mait-payment/summary/<str:month>/export/",
+        payment_summary_export,
+        name="reports-mait-payment-summary-export",
+    ),
 ]
