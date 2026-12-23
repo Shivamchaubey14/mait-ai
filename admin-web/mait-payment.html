@@ -354,6 +354,111 @@
             </section>
           </aside>
         </div>
+
+        <!-- The Payment Summary: Finance's payment for a finished month, reconciled against
+             the payout above and frozen when it is recorded. Viewed and downloaded by month;
+             a month appears here only once its payment has been recorded. -->
+        <section class="panel panel--flush summary" id="summary" aria-labelledby="summary-title">
+          <div class="panel__head payout__head">
+            <h2 class="panel__title" id="summary-title">
+              <span class="panel__icon payout__icon" aria-hidden="true">
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M9 11l3 3 8-8M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9" />
+                </svg>
+              </span>
+              Payment summary
+            </h2>
+            <div class="panel__actions">
+              <select class="select" id="summary-month" aria-label="Paid month"></select>
+              <button class="btn btn--dark" id="summary-export" type="button" disabled>
+                <svg
+                  class="btn__icon"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M12 4v12m0 0-5-5m5 5 5-5M4 20h16" />
+                </svg>
+                <span id="summary-export-label">Download summary</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Recording a month: Finance's own payment sheet, matched to Maits by vendor code.
+               The first upload freezes the month; uploading again replaces only what was paid. -->
+          <form class="summary__record" id="summary-form" novalidate>
+            <div class="field">
+              <label class="field__label" for="pay-month">Month paid</label>
+              <select class="select" id="pay-month"></select>
+            </div>
+            <div class="field">
+              <label class="field__label" for="finance-ai">Finance AI count</label>
+              <input
+                class="input field__control"
+                id="finance-ai"
+                type="number"
+                min="0"
+                step="1"
+                inputmode="numeric"
+                placeholder="Optional"
+              />
+            </div>
+            <div class="field summary__file">
+              <span class="field__label">Finance payment sheet</span>
+              <input class="visually-hidden" id="finance-file" type="file" accept=".xlsx" />
+              <button class="btn btn--soft" id="finance-choose" type="button">Choose .xlsx…</button>
+              <span class="summary__filename" id="finance-name">No file chosen</span>
+            </div>
+            <button class="btn btn--primary summary__submit" id="summary-save" type="submit">
+              Record payment
+            </button>
+            <p class="field__hint summary__hint">
+              Needs a vendor code column and a paid amount column. Unsettled AI is frozen when a
+              month is first recorded; members who settle afterwards show under Settled since.
+            </p>
+          </form>
+
+          <div class="summary__kpis" id="summary-kpis" hidden></div>
+
+          <div class="table-wrap payout__scroll">
+            <table class="table payout__table summary__table">
+              <thead>
+                <tr>
+                  <th class="payout__pin payout__pin--1" scope="col">MCC</th>
+                  <th class="payout__pin payout__pin--2" scope="col">Mait</th>
+                  <th scope="col">Vendor</th>
+                  <th class="table__num" scope="col">AI</th>
+                  <th class="table__num" scope="col">Conventional</th>
+                  <th class="table__num" scope="col">Sex-sorted</th>
+                  <th class="table__num" scope="col">Unsettled AI</th>
+                  <th class="table__num payout__rule" scope="col">Gross incentive</th>
+                  <th class="table__num" scope="col">Material deduction</th>
+                  <th class="table__num" scope="col">Unsettled recovery</th>
+                  <th class="table__num payout__net" scope="col">Net payable</th>
+                  <th class="table__num" scope="col">Finance paid</th>
+                  <th class="table__num" scope="col">Payable less paid</th>
+                  <th class="table__num" scope="col">Unpaid gap</th>
+                  <th scope="col">Payment record</th>
+                  <th class="table__num payout__rule" scope="col">Settled since</th>
+                  <th class="table__num" scope="col">Credit due</th>
+                </tr>
+              </thead>
+              <tbody id="summary-rows"></tbody>
+              <tfoot id="summary-totals" hidden></tfoot>
+            </table>
+          </div>
+        </section>
       </main>
     </div>
 
