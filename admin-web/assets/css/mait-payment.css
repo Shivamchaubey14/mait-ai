@@ -349,3 +349,120 @@
   color: var(--color-primary-dark);
   font-weight: 600;
 }
+
+/* --------------------------------------------------------------------------------------
+   Payment summary — Finance's payment for a finished month, reconciled and frozen.
+   Below the payout grid and full width: seventeen columns need the whole page.
+   -------------------------------------------------------------------------------------- */
+.summary {
+  margin-top: var(--space-4);
+}
+
+.summary .panel__actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+/* The record strip: month, Finance's AI count, the file, and the button, on one line where
+   the page allows and wrapping where it does not. */
+.summary__record {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3) var(--space-4);
+  padding: var(--space-4);
+  margin: 0 var(--space-4) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-primary-wash);
+}
+
+.summary__record .field {
+  margin: 0;
+  min-width: 150px;
+}
+
+.summary__record .input {
+  width: 150px;
+}
+
+/* Label above, then the button and the chosen file's name side by side. */
+.summary__file {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: var(--space-3);
+}
+
+.summary__file .field__label {
+  grid-column: 1 / -1;
+}
+
+.summary__filename {
+  max-width: 260px;
+  overflow: hidden;
+  font-size: var(--text-label);
+  color: var(--color-text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.summary__hint {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+/* The figures the month comes down to, as a single line of labelled values. */
+.summary__kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--space-3);
+  padding: 0 var(--space-4) var(--space-4);
+}
+
+.summary__kpi {
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+}
+
+.summary__kpi dt {
+  font-size: var(--text-caption);
+  color: var(--color-text-muted);
+}
+
+.summary__kpi dd {
+  margin: var(--space-1) 0 0;
+  font-family: var(--font-heading);
+  font-size: var(--text-h3);
+  font-weight: 700;
+  color: var(--color-ink);
+}
+
+.summary__kpi.is-bad dd {
+  color: var(--color-error);
+}
+
+.summary__kpi.is-good dd {
+  color: var(--color-primary-dark);
+}
+
+.summary__table td.is-gap {
+  color: var(--color-error);
+  font-weight: 600;
+}
+
+.summary__table td.is-credit {
+  background: var(--color-primary-wash);
+  color: var(--color-primary-dark);
+  font-weight: 600;
+}
+
+@media (max-width: 720px) {
+  .summary__record .field,
+  .summary__record .input,
+  .summary__submit {
+    width: 100%;
+  }
+}
