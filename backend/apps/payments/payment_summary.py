@@ -281,13 +281,16 @@ class SummaryRow:
     credit_due: Decimal
 
     @property
-    def payable_less_paid(self) -> Decimal:
-        return self.line.net_payable - (self.line.finance_paid or ZERO)
+    def tds(self) -> Decimal | None:
+        """
+        TDS Finance deducted: net payable less what Finance paid.
 
-    @property
-    def unpaid_gap(self) -> Decimal:
-        gap = self.payable_less_paid
-        return gap if gap > 0 else Decimal("0.00")
+        ``None`` when Finance's sheet has no row for the MAIT (nothing was paid, so nothing
+        was deducted) or when nothing was payable.
+        """
+        if not self.line.has_payment_record or self.line.net_payable <= 0:
+            return None
+        return self.line.net_payable - self.line.finance_paid
 
     @property
     def payment_record(self) -> str:
@@ -325,8 +328,7 @@ def summary_totals(run: MaitPaymentRun, rows: list[SummaryRow]) -> dict:
         "unsettled_recovery": sum((r.line.unsettled_recovery for r in rows), ZERO),
         "net_payable": sum((r.line.net_payable for r in rows), ZERO),
         "finance_paid": sum((r.line.finance_paid or ZERO for r in rows), ZERO),
-        "payable_less_paid": sum((r.payable_less_paid for r in rows), ZERO),
-        "unpaid_gap": sum((r.unpaid_gap for r in rows), ZERO),
+        "tds": sum((r.tds for r in rows if r.tds is not None), ZERO),
         "credit_due": sum((r.credit_due for r in rows), ZERO),
         "no_payment_record": sum(1 for r in rows if not r.line.has_payment_record),
         "finance_ai_count": run.finance_ai_count,

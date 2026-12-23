@@ -102,14 +102,16 @@ def test_freezes_the_payout_and_holds_back_unsettled_ai(sheet, unsettled):
 
     rows = summary_rows(run)
     randheer = next(r for r in rows if r.line.mait_name == "RANDHEER SINGH")
-    assert randheer.payable_less_paid == Decimal("115")
-    assert randheer.unpaid_gap == Decimal("115")
+    # What Finance kept back is TDS: net payable ₹14,115 less ₹14,000 paid.
+    assert randheer.tds == Decimal("115")
     assert randheer.payment_record == "Matched"
     pawan = next(r for r in rows if r.line.mait_name == "PAWAN YADAV")
     assert pawan.payment_record == "No payment record"
-    assert pawan.unpaid_gap == Decimal("450")
+    # Nothing paid, so no TDS: blank, not a negative or a ₹450 "deduction".
+    assert pawan.tds is None
 
     totals = summary_totals(run, rows)
+    assert totals["tds"] == Decimal("115")
     assert totals["ai_performed"] == sum(r[1] for r in SHEET_ROWS)
     assert totals["ai_gap"] == totals["ai_performed"] - 160
     assert totals["no_payment_record"] == len(SHEET_ROWS) - 1
@@ -203,7 +205,7 @@ def test_workbook_is_the_reconciliation_sheet(sheet, unsettled):
     assert ws["A1"].value == "MARCH 2026 | MAIT PAYMENT RECONCILIATION"
     assert ws["A2"].value == "AI performed" and ws["E2"].value == 150
     headings = [c.value for c in ws[5]]
-    assert headings[:15] == [
+    assert headings[:14] == [
         "MCC",
         "MAIT name",
         "Vendor code",
@@ -216,15 +218,17 @@ def test_workbook_is_the_reconciliation_sheet(sheet, unsettled):
         "Unsettled recovery (₹)",
         "Net payable (₹)",
         "Finance paid (₹)",
-        "Payable less paid (₹)",
-        "Positive unpaid gap (₹)",
+        "TDS (₹)",
         "Payment record",
     ]
-    assert headings[15:] == ["Settled since", "Credit due (₹)"]
+    assert headings[14:] == ["Settled since", "Credit due (₹)"]
     names = [ws.cell(row=r, column=2).value for r in range(6, 6 + len(SHEET_ROWS))]
     row = 6 + names.index("RANDHEER SINGH")
     assert ws.cell(row=row, column=11).value == Decimal("14335")
-    assert ws.cell(row=row, column=13).value == f"=K{row}-N(L{row})"
+    assert (
+        ws.cell(row=row, column=13).value == f'=IF(AND(ISNUMBER(L{row}),K{row}>0),K{row}-L{row},"")'
+    )
+    assert ws.cell(row=row, column=14).value == "Matched"
     assert ws.cell(row=6 + len(SHEET_ROWS), column=1).value == "TOTAL"
     assert "Notes" in workbook.sheetnames
 
@@ -252,7 +256,7 @@ def test_api_records_lists_shows_and_downloads(sheet, unsettled, payout_client):
     detail = payout_client.get(f"{BASE}/reports/mait-payment/summary/{YEAR}-{MONTH:02d}/")
     assert detail.status_code == 200
     row = next(r for r in detail.data["rows"] if r["mait_name"] == "RANDHEER SINGH")
-    assert row["payment_record"] == "Matched" and row["unpaid_gap"] == "0.00"
+    assert row["payment_record"] == "Matched" and row["tds"] == "0.00"
 
     export = payout_client.get(f"{BASE}/reports/mait-payment/summary/{YEAR}-{MONTH:02d}/export/")
     assert export.status_code == 200

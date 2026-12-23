@@ -7,7 +7,7 @@ and a Notes tab saying where each figure comes from. Two columns are added at th
 ``Settled since`` and ``Credit due (₹)``: the frozen unsettled AI that members have settled
 after the payment, and the commission held back for them that is now owed to the MAIT.
 
-Payable less paid and the unpaid gap are written as formulas, like the office's sheet, so a
+TDS (net payable less Finance paid) is written as a formula, like the office's sheet, so a
 correction typed into Finance paid recalculates the row.
 """
 
@@ -18,7 +18,6 @@ from io import BytesIO
 from django.http import HttpResponse
 from django.utils import timezone
 from openpyxl import Workbook
-from openpyxl.formatting.rule import CellIsRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
@@ -53,8 +52,7 @@ COLUMNS = [
     ("Unsettled recovery (₹)", 18, "money"),
     ("Net payable (₹)", 17, "money"),
     ("Finance paid (₹)", 16, "money"),
-    ("Payable less paid (₹)", 19, "money"),
-    ("Positive unpaid gap (₹)", 19, "money"),
+    ("TDS (₹)", 14, "money"),
     ("Payment record", 23, "text"),
     ("Settled since", 12, "count"),
     ("Credit due (₹)", 15, "money"),
@@ -85,7 +83,7 @@ def _summary_sheet(sheet, run, rows, totals) -> None:
         ("A2", "AI performed", "B2", f"=SUM(D{first}:D{last})" if rows else 0),
         ("D2", "Finance AI count", "E2", totals["finance_ai_count"]),
         ("G2", "AI gap", "H2", '=IF(E2="","",B2-E2)'),
-        ("J2", "Settled since payment", "K2", f"=SUM(P{first}:P{last})" if rows else 0),
+        ("J2", "Settled since payment", "K2", f"=SUM(O{first}:O{last})" if rows else 0),
     ]
     for label_ref, label, value_ref, value in kpis:
         sheet[label_ref].value, sheet[label_ref].font = label, KPI_LABEL
@@ -128,8 +126,7 @@ def _summary_sheet(sheet, run, rows, totals) -> None:
             line.unsettled_recovery,
             line.net_payable,
             line.finance_paid if line.has_payment_record else None,
-            f"=K{r}-N(L{r})",
-            f"=MAX(0,K{r}-N(L{r}))",
+            f'=IF(AND(ISNUMBER(L{r}),K{r}>0),K{r}-L{r},"")',
             row.payment_record,
             row.settled_since,
             row.credit_due,
@@ -146,7 +143,7 @@ def _summary_sheet(sheet, run, rows, totals) -> None:
                 # Vendor codes as text, so Excel keeps every digit.
                 cell.number_format = "@"
         if row.credit_due:
-            for col in (16, 17):
+            for col in (15, 16):
                 sheet.cell(row=r, column=col).fill = CREDIT_FILL
 
     total_row = HEADER_ROW + len(rows) + 1
@@ -159,13 +156,8 @@ def _summary_sheet(sheet, run, rows, totals) -> None:
             cell.value = f"=SUM({letter}{first}:{letter}{last})"
             cell.number_format = MONEY if kind == "money" else COUNT
     if rows:
-        sheet.cell(row=total_row, column=15, value=f"{totals['no_payment_record']} without record")
+        sheet.cell(row=total_row, column=14, value=f"{totals['no_payment_record']} without record")
 
-    if rows:
-        red = Font(color="C0392B", bold=True)
-        sheet.conditional_formatting.add(
-            f"M{first}:N{last}", CellIsRule(operator="greaterThan", formula=["0"], font=red)
-        )
     sheet.freeze_panes = f"C{HEADER_ROW + 1}"
     sheet.auto_filter.ref = f"A{HEADER_ROW}:{LAST_COL}{max(last, HEADER_ROW)}"
     sheet.print_options.horizontalCentered = True
@@ -214,9 +206,9 @@ def _notes_sheet(sheet, run, totals) -> None:
             "download). Credit due is the commission held back for them, owed back to the MAIT.",
         ),
         (
-            "Difference",
-            "Payable less paid = Net payable - Finance paid. Negative balances are not "
-            "payment dues; Positive unpaid gap counts only what was paid short.",
+            "TDS",
+            "TDS = Net payable - Finance paid: what Finance deducted before paying. "
+            "Blank where there is no payment record.",
         ),
         (
             "Finance AI count",

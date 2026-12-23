@@ -429,7 +429,6 @@
   }
 
   function summaryRow(item) {
-    const gap = Number(item.unpaid_gap) > 0;
     const credit = Number(item.credit_due) > 0;
     const matched = item.payment_record === 'Matched';
     return (
@@ -473,12 +472,7 @@
       (item.finance_paid === null ? '—' : money(item.finance_paid)) +
       '</td>' +
       '<td class="table__num">' +
-      money(item.payable_less_paid) +
-      '</td>' +
-      '<td class="table__num' +
-      (gap ? ' is-gap' : '') +
-      '">' +
-      money(item.unpaid_gap) +
+      (item.tds === null ? '—' : money(item.tds)) +
       '</td>' +
       '<td>' +
       ui.pill(item.payment_record, matched ? 'good' : 'warn') +
@@ -533,10 +527,7 @@
       money(t.finance_paid) +
       '</td>' +
       '<td class="table__num">' +
-      money(t.payable_less_paid) +
-      '</td>' +
-      '<td class="table__num">' +
-      money(t.unpaid_gap) +
+      money(t.tds) +
       '</td>' +
       '<td>' +
       ui.escapeHtml(t.no_payment_record + ' without record') +
@@ -578,7 +569,7 @@
           ) +
           kpi('Net payable', money(t.net_payable)) +
           kpi('Finance paid', money(t.finance_paid)) +
-          kpi('Unpaid gap', money(t.unpaid_gap), Number(t.unpaid_gap) > 0 ? 'bad' : '') +
+          kpi('TDS', money(t.tds)) +
           kpi(
             'Unsettled AI',
             ui.escapeHtml(ui.number(t.unsettled_ai)) +
@@ -592,7 +583,7 @@
 
   function emptySummary(message) {
     $('#summary-kpis').prop('hidden', true).empty();
-    ui.rows($('#summary-rows'), [], summaryRow, message, 17);
+    ui.rows($('#summary-rows'), [], summaryRow, message, 16);
     $('#summary-totals').prop('hidden', true).empty();
     $('#summary-export').prop('disabled', true);
   }
@@ -607,7 +598,7 @@
       .paymentSummary(month)
       .done(function (data) {
         drawSummaryKpis(data);
-        ui.rows($('#summary-rows'), data.rows, summaryRow, 'No Maits in this month.', 17);
+        ui.rows($('#summary-rows'), data.rows, summaryRow, 'No Maits in this month.', 16);
         $('#summary-totals').prop('hidden', !data.rows.length).html(summaryTotals(data.totals));
         $('#summary-export').prop('disabled', false);
         pinColumns();
