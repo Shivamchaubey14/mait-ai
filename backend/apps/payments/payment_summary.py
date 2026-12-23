@@ -293,13 +293,6 @@ class SummaryRow:
         return self.line.net_payable - self.line.finance_paid
 
     @property
-    def tds_rate(self) -> Decimal | None:
-        """TDS as a share of net payable, e.g. ``0.01`` for 1%."""
-        if self.tds is None:
-            return None
-        return (self.tds / self.line.net_payable).quantize(Decimal("0.0001"))
-
-    @property
     def payment_record(self) -> str:
         return "Matched" if self.line.has_payment_record else "No payment record"
 
@@ -321,16 +314,6 @@ def summary_rows(run: MaitPaymentRun) -> list[SummaryRow]:
     return out
 
 
-def _rate(rows: list[SummaryRow]) -> Decimal | None:
-    """TDS across the month, as a share of the net payable it was taken from."""
-    base = sum((r.line.net_payable for r in rows if r.tds is not None), ZERO)
-    if not base:
-        return None
-    return (sum((r.tds for r in rows if r.tds is not None), ZERO) / base).quantize(
-        Decimal("0.0001")
-    )
-
-
 def summary_totals(run: MaitPaymentRun, rows: list[SummaryRow]) -> dict:
     ai = sum(r.line.ai_performed for r in rows)
     return {
@@ -348,7 +331,6 @@ def summary_totals(run: MaitPaymentRun, rows: list[SummaryRow]) -> dict:
         "tds": sum((r.tds for r in rows if r.tds is not None), ZERO),
         "credit_due": sum((r.credit_due for r in rows), ZERO),
         "no_payment_record": sum(1 for r in rows if not r.line.has_payment_record),
-        "tds_rate": _rate(rows),
         "finance_ai_count": run.finance_ai_count,
         "ai_gap": (ai - run.finance_ai_count) if run.finance_ai_count is not None else None,
     }

@@ -424,14 +424,6 @@
     return options.join('');
   }
 
-  /** A share as a percentage, one decimal: "1.0%". A dash where there is none. */
-  function percent(value) {
-    if (value === null || value === undefined || value === '') {
-      return '—';
-    }
-    return ui.escapeHtml((Number(value) * 100).toFixed(1) + '%');
-  }
-
   function count(value) {
     return quantity(value);
   }
@@ -481,9 +473,6 @@
       '</td>' +
       '<td class="table__num">' +
       (item.tds === null ? '—' : money(item.tds)) +
-      '</td>' +
-      '<td class="table__num">' +
-      percent(item.tds_rate) +
       '</td>' +
       '<td>' +
       ui.pill(item.payment_record, matched ? 'good' : 'warn') +
@@ -540,9 +529,6 @@
       '<td class="table__num">' +
       money(t.tds) +
       '</td>' +
-      '<td class="table__num">' +
-      percent(t.tds_rate) +
-      '</td>' +
       '<td>' +
       ui.escapeHtml(t.no_payment_record + ' without record') +
       '</td>' +
@@ -583,13 +569,7 @@
           ) +
           kpi('Net payable', money(t.net_payable)) +
           kpi('Finance paid', money(t.finance_paid)) +
-          kpi(
-            'TDS deducted',
-            money(t.tds) +
-              (t.tds_rate === null
-                ? ''
-                : '<small>' + percent(t.tds_rate) + ' of net payable</small>')
-          ) +
+          kpi('TDS', money(t.tds)) +
           kpi(
             'Unsettled AI',
             ui.escapeHtml(ui.number(t.unsettled_ai)) +
@@ -603,7 +583,7 @@
 
   function emptySummary(message) {
     $('#summary-kpis').prop('hidden', true).empty();
-    ui.rows($('#summary-rows'), [], summaryRow, message, 17);
+    ui.rows($('#summary-rows'), [], summaryRow, message, 16);
     $('#summary-totals').prop('hidden', true).empty();
     $('#summary-export').prop('disabled', true);
   }
@@ -618,7 +598,7 @@
       .paymentSummary(month)
       .done(function (data) {
         drawSummaryKpis(data);
-        ui.rows($('#summary-rows'), data.rows, summaryRow, 'No Maits in this month.', 17);
+        ui.rows($('#summary-rows'), data.rows, summaryRow, 'No Maits in this month.', 16);
         $('#summary-totals').prop('hidden', !data.rows.length).html(summaryTotals(data.totals));
         $('#summary-export').prop('disabled', false);
         pinColumns();

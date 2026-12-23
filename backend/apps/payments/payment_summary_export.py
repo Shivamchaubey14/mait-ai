@@ -7,8 +7,8 @@ and a Notes tab saying where each figure comes from. Two columns are added at th
 ``Settled since`` and ``Credit due (₹)``: the frozen unsettled AI that members have settled
 after the payment, and the commission held back for them that is now owed to the MAIT.
 
-TDS and TDS % are written as formulas (net payable less Finance paid), like the office's
-sheet, so a correction typed into Finance paid recalculates the row.
+TDS (net payable less Finance paid) is written as a formula, like the office's sheet, so a
+correction typed into Finance paid recalculates the row.
 """
 
 from __future__ import annotations
@@ -53,7 +53,6 @@ COLUMNS = [
     ("Net payable (₹)", 17, "money"),
     ("Finance paid (₹)", 16, "money"),
     ("TDS (₹)", 14, "money"),
-    ("TDS % of net", 12, "percent"),
     ("Payment record", 23, "text"),
     ("Settled since", 12, "count"),
     ("Credit due (₹)", 15, "money"),
@@ -84,7 +83,7 @@ def _summary_sheet(sheet, run, rows, totals) -> None:
         ("A2", "AI performed", "B2", f"=SUM(D{first}:D{last})" if rows else 0),
         ("D2", "Finance AI count", "E2", totals["finance_ai_count"]),
         ("G2", "AI gap", "H2", '=IF(E2="","",B2-E2)'),
-        ("J2", "Settled since payment", "K2", f"=SUM(P{first}:P{last})" if rows else 0),
+        ("J2", "Settled since payment", "K2", f"=SUM(O{first}:O{last})" if rows else 0),
     ]
     for label_ref, label, value_ref, value in kpis:
         sheet[label_ref].value, sheet[label_ref].font = label, KPI_LABEL
@@ -128,7 +127,6 @@ def _summary_sheet(sheet, run, rows, totals) -> None:
             line.net_payable,
             line.finance_paid if line.has_payment_record else None,
             f'=IF(AND(ISNUMBER(L{r}),K{r}>0),K{r}-L{r},"")',
-            f'=IF(ISNUMBER(M{r}),M{r}/K{r},"")',
             row.payment_record,
             row.settled_since,
             row.credit_due,
@@ -141,13 +139,11 @@ def _summary_sheet(sheet, run, rows, totals) -> None:
                 cell.number_format = MONEY
             elif kind == "count":
                 cell.number_format = COUNT
-            elif kind == "percent":
-                cell.number_format = "0.0%"
             else:
                 # Vendor codes as text, so Excel keeps every digit.
                 cell.number_format = "@"
         if row.credit_due:
-            for col in (16, 17):
+            for col in (15, 16):
                 sheet.cell(row=r, column=col).fill = CREDIT_FILL
 
     total_row = HEADER_ROW + len(rows) + 1
@@ -159,13 +155,8 @@ def _summary_sheet(sheet, run, rows, totals) -> None:
             letter = get_column_letter(index)
             cell.value = f"=SUM({letter}{first}:{letter}{last})"
             cell.number_format = MONEY if kind == "money" else COUNT
-        elif kind == "percent" and rows:
-            # The month's TDS over the net payable it was taken from (paid rows only).
-            paid_base = f"SUMPRODUCT(--ISNUMBER(M{first}:M{last}),K{first}:K{last})"
-            cell.value = f'=IFERROR(M{total_row}/{paid_base},"")'
-            cell.number_format = "0.0%"
     if rows:
-        sheet.cell(row=total_row, column=15, value=f"{totals['no_payment_record']} without record")
+        sheet.cell(row=total_row, column=14, value=f"{totals['no_payment_record']} without record")
 
     sheet.freeze_panes = f"C{HEADER_ROW + 1}"
     sheet.auto_filter.ref = f"A{HEADER_ROW}:{LAST_COL}{max(last, HEADER_ROW)}"
@@ -216,9 +207,8 @@ def _notes_sheet(sheet, run, totals) -> None:
         ),
         (
             "TDS",
-            "TDS = Net payable - Finance paid, for MAITs Finance paid. TDS % is that "
-            "amount as a share of net payable (e.g. 20% where Finance deducted at the "
-            "higher rate). Blank where there is no payment record.",
+            "TDS = Net payable - Finance paid: what Finance deducted before paying. "
+            "Blank where there is no payment record.",
         ),
         (
             "Finance AI count",
