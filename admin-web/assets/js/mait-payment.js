@@ -424,12 +424,19 @@
     return options.join('');
   }
 
+  /** A share as a percentage, one decimal: "1.0%". A dash where there is none. */
+  function percent(value) {
+    if (value === null || value === undefined || value === '') {
+      return '—';
+    }
+    return ui.escapeHtml((Number(value) * 100).toFixed(1) + '%');
+  }
+
   function count(value) {
     return quantity(value);
   }
 
   function summaryRow(item) {
-    const gap = Number(item.unpaid_gap) > 0;
     const credit = Number(item.credit_due) > 0;
     const matched = item.payment_record === 'Matched';
     return (
@@ -473,12 +480,10 @@
       (item.finance_paid === null ? '—' : money(item.finance_paid)) +
       '</td>' +
       '<td class="table__num">' +
-      money(item.payable_less_paid) +
+      (item.tds === null ? '—' : money(item.tds)) +
       '</td>' +
-      '<td class="table__num' +
-      (gap ? ' is-gap' : '') +
-      '">' +
-      money(item.unpaid_gap) +
+      '<td class="table__num">' +
+      percent(item.tds_rate) +
       '</td>' +
       '<td>' +
       ui.pill(item.payment_record, matched ? 'good' : 'warn') +
@@ -533,10 +538,10 @@
       money(t.finance_paid) +
       '</td>' +
       '<td class="table__num">' +
-      money(t.payable_less_paid) +
+      money(t.tds) +
       '</td>' +
       '<td class="table__num">' +
-      money(t.unpaid_gap) +
+      percent(t.tds_rate) +
       '</td>' +
       '<td>' +
       ui.escapeHtml(t.no_payment_record + ' without record') +
@@ -578,7 +583,13 @@
           ) +
           kpi('Net payable', money(t.net_payable)) +
           kpi('Finance paid', money(t.finance_paid)) +
-          kpi('Unpaid gap', money(t.unpaid_gap), Number(t.unpaid_gap) > 0 ? 'bad' : '') +
+          kpi(
+            'TDS deducted',
+            money(t.tds) +
+              (t.tds_rate === null
+                ? ''
+                : '<small>' + percent(t.tds_rate) + ' of net payable</small>')
+          ) +
           kpi(
             'Unsettled AI',
             ui.escapeHtml(ui.number(t.unsettled_ai)) +

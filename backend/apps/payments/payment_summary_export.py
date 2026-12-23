@@ -7,8 +7,8 @@ and a Notes tab saying where each figure comes from. Two columns are added at th
 ``Settled since`` and ``Credit due (₹)``: the frozen unsettled AI that members have settled
 after the payment, and the commission held back for them that is now owed to the MAIT.
 
-Payable less paid and the unpaid gap are written as formulas, like the office's sheet, so a
-correction typed into Finance paid recalculates the row.
+TDS and TDS % are written as formulas (net payable less Finance paid), like the office's
+sheet, so a correction typed into Finance paid recalculates the row.
 """
 
 from __future__ import annotations
@@ -18,7 +18,6 @@ from io import BytesIO
 from django.http import HttpResponse
 from django.utils import timezone
 from openpyxl import Workbook
-from openpyxl.formatting.rule import CellIsRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
@@ -53,8 +52,8 @@ COLUMNS = [
     ("Unsettled recovery (₹)", 18, "money"),
     ("Net payable (₹)", 17, "money"),
     ("Finance paid (₹)", 16, "money"),
-    ("Payable less paid (₹)", 19, "money"),
-    ("Positive unpaid gap (₹)", 19, "money"),
+    ("TDS (₹)", 14, "money"),
+    ("TDS % of net", 12, "percent"),
     ("Payment record", 23, "text"),
     ("Settled since", 12, "count"),
     ("Credit due (₹)", 15, "money"),
@@ -128,8 +127,8 @@ def _summary_sheet(sheet, run, rows, totals) -> None:
             line.unsettled_recovery,
             line.net_payable,
             line.finance_paid if line.has_payment_record else None,
-            f"=K{r}-N(L{r})",
-            f"=MAX(0,K{r}-N(L{r}))",
+            f'=IF(AND(ISNUMBER(L{r}),K{r}>0),K{r}-L{r},"")',
+            f'=IF(ISNUMBER(M{r}),M{r}/K{r},"")',
             row.payment_record,
             row.settled_since,
             row.credit_due,
@@ -142,6 +141,8 @@ def _summary_sheet(sheet, run, rows, totals) -> None:
                 cell.number_format = MONEY
             elif kind == "count":
                 cell.number_format = COUNT
+            elif kind == "percent":
+                cell.number_format = "0.0%"
             else:
                 # Vendor codes as text, so Excel keeps every digit.
                 cell.number_format = "@"
@@ -158,14 +159,14 @@ def _summary_sheet(sheet, run, rows, totals) -> None:
             letter = get_column_letter(index)
             cell.value = f"=SUM({letter}{first}:{letter}{last})"
             cell.number_format = MONEY if kind == "money" else COUNT
+        elif kind == "percent" and rows:
+            # The month's TDS over the net payable it was taken from (paid rows only).
+            paid_base = f"SUMPRODUCT(--ISNUMBER(M{first}:M{last}),K{first}:K{last})"
+            cell.value = f'=IFERROR(M{total_row}/{paid_base},"")'
+            cell.number_format = "0.0%"
     if rows:
         sheet.cell(row=total_row, column=15, value=f"{totals['no_payment_record']} without record")
 
-    if rows:
-        red = Font(color="C0392B", bold=True)
-        sheet.conditional_formatting.add(
-            f"M{first}:N{last}", CellIsRule(operator="greaterThan", formula=["0"], font=red)
-        )
     sheet.freeze_panes = f"C{HEADER_ROW + 1}"
     sheet.auto_filter.ref = f"A{HEADER_ROW}:{LAST_COL}{max(last, HEADER_ROW)}"
     sheet.print_options.horizontalCentered = True
@@ -214,9 +215,10 @@ def _notes_sheet(sheet, run, totals) -> None:
             "download). Credit due is the commission held back for them, owed back to the MAIT.",
         ),
         (
-            "Difference",
-            "Payable less paid = Net payable - Finance paid. Negative balances are not "
-            "payment dues; Positive unpaid gap counts only what was paid short.",
+            "TDS",
+            "TDS = Net payable - Finance paid, for MAITs Finance paid. TDS % is that "
+            "amount as a share of net payable (e.g. 20% where Finance deducted at the "
+            "higher rate). Blank where there is no payment record.",
         ),
         (
             "Finance AI count",

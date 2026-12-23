@@ -484,11 +484,6 @@
   color: var(--color-primary-dark);
 }
 
-.summary__table td.is-gap {
-  color: var(--color-error);
-  font-weight: 600;
-}
-
 .summary__table td.is-credit {
   background: var(--color-primary-wash);
   color: var(--color-primary-dark);
