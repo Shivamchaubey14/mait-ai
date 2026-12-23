@@ -415,10 +415,20 @@
               />
             </div>
             <div class="field summary__file">
-              <span class="field__label">Finance payment sheet</span>
-              <input class="visually-hidden" id="finance-file" type="file" accept=".xlsx" />
-              <button class="btn btn--soft" id="finance-choose" type="button">Choose .xlsx…</button>
-              <span class="summary__filename" id="finance-name">No file chosen</span>
+              <span class="field__label" id="finance-label">Finance payment sheet</span>
+              <input
+                class="visually-hidden"
+                id="finance-file"
+                type="file"
+                accept=".xlsx"
+                aria-labelledby="finance-label"
+              />
+              <div class="summary__picker">
+                <button class="btn btn--soft" id="finance-choose" type="button">
+                  Choose .xlsx…
+                </button>
+                <span class="summary__filename" id="finance-name">No file chosen</span>
+              </div>
             </div>
             <button class="btn btn--primary summary__submit" id="summary-save" type="submit">
               Record payment
