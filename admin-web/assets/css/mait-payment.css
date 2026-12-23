@@ -363,42 +363,55 @@
   justify-content: flex-end;
 }
 
-/* The record strip: month, Finance's AI count, the file, and the button, on one line where
-   the page allows and wrapping where it does not. */
+/* The record strip: month, Finance's AI count, the file, and the button on one row, every
+   control the same 38px height and bottom-aligned, so labels and fields line up across. Inset
+   from the panel head above it on all four sides. */
 .summary__record {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: var(--space-3) var(--space-4);
-  padding: var(--space-4);
-  margin: 0 var(--space-4) var(--space-4);
+  display: grid;
+  grid-template-columns:
+    minmax(170px, 210px) minmax(150px, 190px) minmax(0, 1fr)
+    auto;
+  align-items: end;
+  gap: var(--space-2) var(--space-4);
+  margin: var(--space-4);
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   background: var(--color-primary-wash);
 }
 
 .summary__record .field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
   margin: 0;
-  min-width: 150px;
+  min-width: 0;
 }
 
-.summary__record .input {
-  width: 150px;
+.summary__record .field__label {
+  margin: 0;
+}
+
+.summary__record .input,
+.summary__record .select,
+.summary__record .pick {
+  width: 100%;
 }
 
 /* Label above, then the button and the chosen file's name side by side. */
-.summary__file {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+.summary__picker {
+  display: flex;
   align-items: center;
-  column-gap: var(--space-3);
+  gap: var(--space-3);
+  min-width: 0;
+  min-height: 38px;
 }
 
-.summary__file .field__label {
-  grid-column: 1 / -1;
+.summary__picker .btn {
+  flex: none;
 }
 
 .summary__filename {
-  max-width: 260px;
   overflow: hidden;
   font-size: var(--text-label);
   color: var(--color-text-muted);
@@ -406,38 +419,61 @@
   white-space: nowrap;
 }
 
-.summary__hint {
-  flex-basis: 100%;
-  margin: 0;
+.summary__filename.is-chosen {
+  color: var(--color-ink);
+  font-weight: 600;
 }
 
-/* The figures the month comes down to, as a single line of labelled values. */
+.summary__submit {
+  min-width: 150px;
+}
+
+.summary__hint {
+  grid-column: 1 / -1;
+  margin: var(--space-1) 0 0;
+}
+
+/* The figures the month comes down to: four across, two rows, all the same height. */
 .summary__kpis {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--space-3);
   padding: 0 var(--space-4) var(--space-4);
 }
 
 .summary__kpi {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  min-height: 84px;
   margin: 0;
-  padding: var(--space-3);
+  padding: var(--space-3) var(--space-4);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   background: var(--color-surface);
 }
 
 .summary__kpi dt {
-  font-size: var(--text-caption);
+  font-size: var(--text-label);
   color: var(--color-text-muted);
 }
 
 .summary__kpi dd {
-  margin: var(--space-1) 0 0;
+  margin: var(--space-2) 0 0;
   font-family: var(--font-heading);
-  font-size: var(--text-h3);
+  font-size: var(--text-h2);
   font-weight: 700;
+  line-height: 1.2;
   color: var(--color-ink);
+}
+
+.summary__kpi dd small {
+  display: block;
+  margin-top: 2px;
+  font-family: var(--font-body);
+  font-size: var(--text-caption);
+  font-weight: 400;
+  color: var(--color-text-muted);
 }
 
 .summary__kpi.is-bad dd {
@@ -459,10 +495,39 @@
   font-weight: 600;
 }
 
-@media (max-width: 720px) {
-  .summary__record .field,
-  .summary__record .input,
+@media (max-width: 1100px) {
+  .summary__record {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .summary__submit {
+    justify-self: start;
+  }
+}
+
+@media (max-width: 900px) {
+  .summary__kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .summary .payout__head {
+    flex-wrap: wrap;
+  }
+
+  .summary .panel__actions {
+    flex-direction: column;
+    align-items: stretch;
     width: 100%;
+  }
+
+  .summary__record {
+    grid-template-columns: minmax(0, 1fr);
+    padding: var(--space-4);
+  }
+
+  .summary__submit {
+    justify-self: stretch;
   }
 }

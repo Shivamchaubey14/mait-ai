@@ -580,9 +580,11 @@
           kpi('Finance paid', money(t.finance_paid)) +
           kpi('Unpaid gap', money(t.unpaid_gap), Number(t.unpaid_gap) > 0 ? 'bad' : '') +
           kpi(
-            'Unsettled AI · settled since',
-            ui.escapeHtml(ui.number(t.unsettled_ai) + ' · ' + ui.number(t.settled_since)),
-            ''
+            'Unsettled AI',
+            ui.escapeHtml(ui.number(t.unsettled_ai)) +
+              '<small>' +
+              ui.escapeHtml(ui.number(t.settled_since) + ' settled since payment') +
+              '</small>'
           ) +
           kpi('Credit due to Maits', money(t.credit_due), Number(t.credit_due) > 0 ? 'good' : '')
       );
@@ -689,7 +691,7 @@
       .recordPaymentSummary(month, file, $('#finance-ai').val())
       .done(function (data) {
         $('#finance-file').val('');
-        $('#finance-name').text('No file chosen');
+        $('#finance-name').text('No file chosen').removeClass('is-chosen');
         loadSummaries(
           data.month,
           data.label +
@@ -739,7 +741,9 @@
     });
     $('#finance-file').on('change', function () {
       const file = this.files[0];
-      $('#finance-name').text(file ? file.name : 'No file chosen');
+      $('#finance-name')
+        .text(file ? file.name : 'No file chosen')
+        .toggleClass('is-chosen', Boolean(file));
     });
     $('#summary-form').on('submit', recordPayment);
   });
