@@ -167,7 +167,6 @@ def payment_summary_detail(request, month: str):
             "net_payable": str(r.line.net_payable),
             "finance_paid": _money(r.line.finance_paid),
             "tds": _money(r.tds),
-            "tds_rate": _money(r.tds_rate),
             "payment_record": r.payment_record,
             "settled_since": r.settled_since,
             "credit_due": str(r.credit_due),
