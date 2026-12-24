@@ -13,8 +13,12 @@ import datetime
 from decimal import Decimal
 from types import SimpleNamespace
 
+import pytest
+
+from apps.masterdata import procurement
 from apps.masterdata.procurement import (
     _cycle_bounds,
+    _group_into_cycles,
     _ledger_from,
     carried_into,
     current_cycle_window,
@@ -22,7 +26,17 @@ from apps.masterdata.procurement import (
     estimated_share,
     open_cycle_amount,
     open_cycle_qty,
+    procurement_cycles,
 )
+
+
+@pytest.fixture(autouse=True)
+def _no_cycle_settled_elsewhere(request, monkeypatch):
+    """These run on stand-in rows with no database: unless a test says otherwise, no other member's
+    ZRPAYTM is on record, so the "settled cycle" lookup answers empty instead of querying."""
+    if request.node.get_closest_marker("django_db"):
+        return
+    monkeypatch.setattr(procurement, "settled_cycles", lambda: frozenset())
 
 
 def _p(year, month, day, amount, is_final=False):
@@ -302,3 +316,127 @@ def test_decide_from_periods_rides_the_open_cycle():
     decision = decide_from_periods(periods=settled_only, threshold=Decimal("100"), gated=True)
     assert decision.eligible is False
     assert decision.amount is None
+
+
+# --------------------------------------------------------------------------------------
+# A daily report pulled past a settled cycle carries the new cycle's milk forward
+# --------------------------------------------------------------------------------------
+DEC = 12
+CYCLE_11_20 = (datetime.date(2026, DEC, 11), datetime.date(2026, DEC, 20))
+CYCLE_21_31 = (datetime.date(2026, DEC, 21), datetime.date(2026, DEC, 31))
+
+
+def _daily(from_day, to_day, amount, qty, days, shifts):
+    return SimpleNamespace(
+        from_date=datetime.date(2026, DEC, from_day),
+        to_date=datetime.date(2026, DEC, to_day),
+        amount=Decimal(str(amount)),
+        qty=Decimal(str(qty)),
+        net_value=Decimal("0"),
+        no_of_pouring_days=days,
+        no_of_pouring_shift=shifts,
+        is_final=False,
+    )
+
+
+def _zrpaytm(amount, qty, net):
+    return SimpleNamespace(
+        from_date=CYCLE_11_20[0],
+        to_date=CYCLE_11_20[1],
+        amount=Decimal(str(amount)),
+        qty=Decimal(str(qty)),
+        net_value=Decimal(str(net)),
+        no_of_pouring_days=0,
+        no_of_pouring_shift=0,
+        is_final=True,
+    )
+
+
+def test_daily_11_to_23_minus_zrpaytm_11_to_20_is_the_open_21_to_23_milk():
+    # REETA DEVI's real shape: the Sarthak report 11th→23rd (₹1,056.23, 14.63 L, 10 days) was
+    # pulled after the 11th–20th cycle closed and its ZRPAYTM landed. Before, the overshooting
+    # report sat behind the ZRPAYTM and the 21st–23rd milk vanished: she read as settled.
+    periods = [
+        _daily(11, 23, "1056.23", "14.63", 10, 10),
+        _zrpaytm("820.10", "11.40", "820.10"),
+    ]
+    assert current_cycle_window(periods) == CYCLE_21_31
+    assert open_cycle_amount(periods) == Decimal("236.13")
+    assert open_cycle_qty(periods) == Decimal("3.23")
+
+    groups = _group_into_cycles(periods)
+    # The settled cycle is the ZRPAYTM alone — the report is not counted against it again.
+    assert [row.amount for row in groups[CYCLE_11_20]] == [Decimal("820.10")]
+    (remainder,) = groups[CYCLE_21_31]
+    assert remainder.no_of_pouring_days == 3  # never more days than 21st–23rd holds
+    assert remainder.no_of_pouring_shift == 6
+
+
+def test_a_member_missing_from_a_settled_zrpaytm_started_pouring_after_it():
+    # 846 members are on the 11th→23rd report with ≤ 3 pouring days and no ZRPAYTM row: they
+    # first poured on the 21st. With the cycle settled for the dairy, all of it is new milk.
+    periods = [_daily(11, 23, "450.00", "6.00", 3, 5)]
+    groups = _group_into_cycles(periods, settled=frozenset({CYCLE_11_20}))
+    assert CYCLE_11_20 not in groups
+    assert [row.amount for row in groups[CYCLE_21_31]] == [Decimal("450.00")]
+
+
+def test_with_no_zrpaytm_on_record_the_overshoot_keeps_its_old_place():
+    # The ZRPAYTM for 11th–20th has not come yet: nothing to subtract, so nothing moves.
+    periods = [_daily(11, 23, "450.00", "6.00", 3, 5)]
+    groups = _group_into_cycles(periods, settled=frozenset())
+    assert list(groups) == [CYCLE_11_20]
+
+
+def test_a_zrpaytm_gross_above_the_daily_report_floors_the_remainder_at_zero():
+    # 55 members' ZRPAYTM gross sits a few rupees above the daily report after a rate correction.
+    periods = [
+        _daily(11, 23, "7244.48", "129.38", 10, 20),
+        _zrpaytm("8069.04", "129.38", "8069.04"),
+    ]
+    assert open_cycle_amount(periods) == Decimal("0")
+    assert open_cycle_qty(periods) == Decimal("0")
+
+
+def test_a_real_21st_report_wins_over_the_derived_remainder():
+    # Once the 21st→24th report is uploaded it is the figure counted, not the derived 21st→23rd.
+    periods = [
+        _daily(21, 24, "400.00", "5.50", 4, 8),
+        _daily(11, 23, "1056.23", "14.63", 10, 10),
+        _zrpaytm("820.10", "11.40", "820.10"),
+    ]
+    assert open_cycle_amount(periods) == Decimal("400.00")
+    # …and on the same end day the uploaded row beats the derived one.
+    periods[0] = _daily(21, 23, "240.00", "3.30", 3, 6)
+    assert open_cycle_amount(periods) == Decimal("240.00")
+
+
+def test_a_mid_cycle_report_with_nothing_to_subtract_is_left_alone():
+    # An 18th→24th weekly report: there is no 18th–20th figure to take off, so the 21st–24th
+    # milk cannot be told apart exactly and the settled cycle stays settled.
+    periods = [_daily(18, 24, "534.66", "7.69", 5, 5), _zrpaytm("820.10", "11.40", "820.10")]
+    assert open_cycle_amount(periods) is None
+    assert current_cycle_window(periods) is None
+
+
+@pytest.mark.django_db
+def test_history_and_eligibility_read_the_carried_milk(member):
+    from apps.masterdata.models import MemberProcurement
+
+    for row in (
+        {"from_date": CYCLE_11_20[0], "to_date": datetime.date(2026, DEC, 23),
+         "amount": "1056.23", "qty": "14.63", "no_of_pouring_days": 10, "no_of_pouring_shift": 10},
+        {"from_date": CYCLE_11_20[0], "to_date": CYCLE_11_20[1], "amount": "820.10",
+         "qty": "11.40", "net_value": "800.00", "is_final": True},
+    ):
+        MemberProcurement.objects.create(member=member, **row)
+
+    cycles = procurement_cycles(member)
+    assert [(c["from_date"], c["status"], c["amount"]) for c in cycles] == [
+        ("2026-12-21", "open", "236.13"),
+        ("2026-12-11", "settled", "820.10"),
+    ]
+    assert cycles[1]["net_value"] == "800.00"
+    assert procurement.eligibility_for(member).amount == Decimal("236.13") - estimated_share(
+        Decimal("3.23")
+    )

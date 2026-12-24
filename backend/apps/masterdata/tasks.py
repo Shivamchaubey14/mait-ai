@@ -986,6 +986,11 @@ def _import_procurement_fast(upload: DataUploadLog, workbook, context: ImportCon
             _report_progress(upload, processed, success, 0, failed)
 
     flush()
+    # A ZRPAYTM just landed (or a daily sheet un-settled a window): the cycle split reads which
+    # cycles are settled, so drop its cached copy now rather than wait out the TTL.
+    from .procurement import forget_settled_cycles
+
+    forget_settled_cycles()
 
     upload.total_rows = processed
     upload.processed_rows = processed
