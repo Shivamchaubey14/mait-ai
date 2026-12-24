@@ -87,6 +87,16 @@ class SemenBatchFactory(factory.django.DjangoModelFactory):
 # Fixtures
 # --------------------------------------------------------------------------------------
 @pytest.fixture(autouse=True)
+def _fresh_settled_cycles():
+    """Forget the cached set of ZRPAYTM-settled cycles, so one test's uploads never leak into the
+    next test's cycle split (the test cache is in-process memory that outlives each test)."""
+    from apps.masterdata.procurement import forget_settled_cycles
+
+    forget_settled_cycles()
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _blank_reference_catalogue(request):
     """
     Start every database test with an empty breed, consumable and SAP catalogue.

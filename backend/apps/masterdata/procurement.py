@@ -109,7 +109,92 @@ def _cycle_bounds(day: date) -> tuple[date, date]:
     return day.replace(day=21), day.replace(day=last)
 
 
-def _group_into_cycles(periods: list) -> dict[tuple[date, date], list]:
+#: Cache key for the set of decadal cycles a ZRPAYTM has been uploaded for (``settled_cycles``).
+SETTLED_CYCLES_CACHE_KEY = "procurement:settled-cycles:v1"
+SETTLED_CYCLES_TTL = 300
+
+
+def settled_cycles() -> frozenset[tuple[date, date]]:
+    """
+    The decadal cycles some member's final payment (ZRPAYTM) has been uploaded for.
+
+    A ZRPAYTM is generated for **every** member who poured in the cycle, so once one is on record
+    for 11–20 Dec, a member who is *not* in it poured nothing in 11–20 — any milk her daily
+    report shows past the 20th is all the next cycle's (``_split_overshoot``). One small query,
+    cached for a few minutes and dropped as soon as a procurement upload lands
+    (``forget_settled_cycles``).
+    """
+    from django.core.cache import cache
+
+    cached = cache.get(SETTLED_CYCLES_CACHE_KEY)
+    if cached is None:
+        windows = (
+            MemberProcurement.objects.filter(is_final=True)
+            .values_list("from_date", "to_date")
+            .distinct()
+        )
+        cached = frozenset(
+            _cycle_bounds(start) for start, end in windows if end <= _cycle_bounds(start)[1]
+        )
+        cache.set(SETTLED_CYCLES_CACHE_KEY, cached, SETTLED_CYCLES_TTL)
+    return cached
+
+
+def forget_settled_cycles() -> None:
+    """Drop the cached ``settled_cycles`` — called when a procurement upload has been applied."""
+    from django.core.cache import cache
+
+    cache.delete(SETTLED_CYCLES_CACHE_KEY)
+
+
+@dataclass(frozen=True)
+class _Remainder:
+    """
+    The part of an overshooting window that falls **after** its cycle closed — derived, not stored.
+
+    The daily Sarthak report is cumulative and can run past a cycle boundary (11th→23rd) while the
+    cycle itself is paid by the ZRPAYTM (11th–20th). The 21st–23rd milk is then the report minus
+    the settled part; this carries it into the next cycle so it is neither lost nor counted twice.
+    It quacks like a ``MemberProcurement`` row for everything the cycle maths reads.
+    """
+
+    from_date: date
+    to_date: date
+    qty: Decimal
+    amount: Decimal
+    no_of_pouring_days: int = 0
+    no_of_pouring_shift: int = 0
+    net_value: Decimal = Decimal("0")
+    is_final: bool = False
+    derived: bool = True
+
+
+def _split_overshoot(window, cycle_end: date, base) -> _Remainder:
+    """``window`` minus ``base`` (the same member's row covering up to ``cycle_end``), from the day
+    after the cycle to the window's end. Money and litres floor at zero — a ZRPAYTM gross can sit a
+    few rupees above the daily report's for the same days after a rate correction."""
+    span = (window.to_date - cycle_end).days
+    days = getattr(window, "no_of_pouring_days", 0) or 0
+    shifts = getattr(window, "no_of_pouring_shift", 0) or 0
+    if base is None:
+        qty, amount = window.qty, window.amount
+    else:
+        # A ZRPAYTM row carries no pouring days (0), so the window's own count is the ceiling.
+        days -= getattr(base, "no_of_pouring_days", 0) or 0
+        shifts -= getattr(base, "no_of_pouring_shift", 0) or 0
+        qty = max(Decimal("0"), window.qty - base.qty)
+        amount = max(Decimal("0"), window.amount - base.amount)
+    return _Remainder(
+        from_date=cycle_end + timedelta(days=1),
+        to_date=window.to_date,
+        qty=qty,
+        amount=amount,
+        no_of_pouring_days=max(0, min(days, span)),
+        no_of_pouring_shift=max(0, min(shifts, span * 2)),
+    )
+
+
+def _group_into_cycles(periods: list, settled=None) -> dict[tuple[date, date], list]:
     """
     Group a member's windows into decadal cycles, by the cycle their **from_date** falls in.
 
@@ -130,14 +215,60 @@ def _group_into_cycles(periods: list) -> dict[tuple[date, date], list]:
     so it is set aside and used for its cycle only when nothing cleanly bounded is on record — a
     cycle with data is never empty, yet an overshooting snapshot never inflates it.
 
+    **The milk past the boundary is not dropped: it is carried into the next cycle** whenever it
+    can be told apart exactly (``_split_overshoot``). The daily report is cumulative and is often
+    pulled after a cycle closes (11th→23rd) while that cycle is paid by its ZRPAYTM (11th–20th):
+
+    - if she has a row from the same start ending exactly on the cycle's last day — her ZRPAYTM,
+      or an 11th–20th daily snapshot — the next cycle gets the window **minus** that row
+      (11th→23rd minus 11th–20th = the 21st–23rd milk);
+    - if the cycle is settled (``settled``: a ZRPAYTM is on record for it) and she has no row in it
+      at all, she poured nothing that cycle, so the **whole** window is the next cycle's milk;
+    - otherwise (an 18th→24th report with no 18th–20th to subtract) the split cannot be made
+      exactly, and the window stays an overshoot of its own cycle, as before.
+
+    A real window always wins over a derived one ending the same day (``_cycle_total``).
+
+    ``settled`` is the set of settled cycle bounds; ``None`` reads it (``settled_cycles``) only
+    when a window actually needs it.
+
     Returns ``{(start, end): [rows]}``; empty in, empty out.
     """
     contained: dict[tuple[date, date], list] = {}
     overshoot: dict[tuple[date, date], list] = {}
     for period in periods:
         bounds = _cycle_bounds(period.from_date)
-        target = contained if period.to_date <= bounds[1] else overshoot
-        target.setdefault(bounds, []).append(period)
+        if period.to_date <= bounds[1]:
+            contained.setdefault(bounds, []).append(period)
+
+    # Overshooting windows, worked through as a queue: a remainder can itself cross the next
+    # boundary (a 21st→Dec-12th pull), and is then split again on the same rules.
+    pending = [p for p in periods if p.to_date > _cycle_bounds(p.from_date)[1]]
+    while pending:
+        period = pending.pop(0)
+        bounds = _cycle_bounds(period.from_date)
+        if period.to_date <= bounds[1]:
+            contained.setdefault(bounds, []).append(period)
+            continue
+        in_cycle = contained.get(bounds, [])
+        base = next(
+            (
+                row
+                for row in sorted(in_cycle, key=lambda r: not getattr(r, "is_final", False))
+                if row.from_date == period.from_date and row.to_date == bounds[1]
+            ),
+            None,
+        )
+        if base is None and not in_cycle:
+            if settled is None:
+                settled = settled_cycles()
+            if bounds in settled:
+                pending.append(_split_overshoot(period, bounds[1], None))
+                continue
+        if base is not None:
+            pending.append(_split_overshoot(period, bounds[1], base))
+            continue
+        overshoot.setdefault(bounds, []).append(period)
     return {
         bounds: contained.get(bounds) or overshoot.get(bounds)
         for bounds in (*contained, *overshoot)
@@ -195,7 +326,9 @@ def _cycle_total(rows: list, field: str) -> Decimal:
     collapse to their widest; genuinely disjoint pieces of the cycle still sum, because a gap
     starts a fresh run.
     """
-    windows = sorted(rows, key=lambda r: (r.from_date, r.to_date))
+    # A real row sorts before a derived remainder with the same dates, so on a tie the uploaded
+    # figure is the one counted (the first widest window wins below).
+    windows = sorted(rows, key=lambda r: (r.from_date, r.to_date, getattr(r, "derived", False)))
     total = Decimal("0")
     reach = None  # the last day already counted; None before the first pick and across a gap
     index, count = 0, len(windows)
