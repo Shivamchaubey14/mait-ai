@@ -3310,19 +3310,104 @@ paths:
           description: ''
   /api/v1/ai-events/:
     get:
-      operationId: ai_events_retrieve
+      operationId: ai_events_list
       description: |-
         Scoped to the caller: a Mait sees their own captures, an admin sees all of them. Filter with `status`, `mpp`, `mait` (id) or `mait_code`, `date_from` and `date_to`, or `search` — one box that matches the event number, the farmer by name, member code or mobile, the MPP code, the straw number, and the Mait by name or code — so one term and a date range answers 'this event' or 'this person's events for this period'.
 
         Alongside the page, `summary` carries the status split of the **whole** filtered set, not just the rows on this page: `completed`, `unfinished` (the captures still waiting on a Mait) and `cancelled`. The dashboard counts only the completed ones, so this is what reconciles the two — a day the dashboard calls seven and this list shows eight is seven completed and one still unfinished.
       summary: List AI events
+      parameters:
+      - in: query
+        name: date_from
+        schema:
+          type: string
+          format: date
+      - in: query
+        name: date_to
+        schema:
+          type: string
+          format: date
+      - in: query
+        name: farmer_check
+        schema:
+          type: string
+          enum:
+          - office_call
+          - office_call_unmatched
+        description: |-
+          How the farmer was checked, where the phone did it with no signal: against a code the office phoned her, proved on arrival against what the office issued. Blank for a check the server did itself, by SMS or the office's code.
+
+          * `office_call` - Office code, checked with no signal
+          * `office_call_unmatched` - Code the office never issued
+      - name: limit
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: mait
+        schema:
+          type: number
+      - in: query
+        name: mait_code
+        schema:
+          type: string
+      - in: query
+        name: mpp
+        schema:
+          type: string
+      - name: offset
+        required: false
+        in: query
+        description: The initial index from which to return the results.
+        schema:
+          type: integer
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum:
+          - cancelled
+          - completed
+          - draft
+          - payment_pending
+          - photo_captured
+          - straw_verified
+        description: |-
+          * `draft` - Draft
+          * `straw_verified` - Straw verified
+          * `photo_captured` - Photo captured
+          * `payment_pending` - Payment pending
+          * `completed` - Completed
+          * `cancelled` - Cancelled
+      - in: query
+        name: unfinished
+        schema:
+          type: boolean
       tags:
       - ai-events
       security:
       - jwtAuth: []
       responses:
         '200':
-          description: No response body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedAIEventList'
+          description: ''
     post:
       operationId: ai_events_create
       description: |-
@@ -3363,7 +3448,7 @@ paths:
           description: ''
   /api/v1/ai-events/{id}/:
     get:
-      operationId: ai_events_retrieve_2
+      operationId: ai_events_retrieve
       description: Capture and read AI events (SRS §6.3, §11).
       parameters:
       - in: path
@@ -3378,7 +3463,11 @@ paths:
       - jwtAuth: []
       responses:
         '200':
-          description: No response body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AIEventDetail'
+          description: ''
     delete:
       operationId: ai_events_destroy
       description: |-
@@ -3553,6 +3642,43 @@ paths:
         required: true
       tags:
       - ai-events
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AIEvent'
+          description: ''
+  /api/v1/ai-events/{id}/office-photo/:
+    post:
+      operationId: ai_events_office_photo_create
+      description: |-
+        The alternative to completing without a photo: the office **supplies** the evidence the handset never got to the server — the Mait sent the picture another way. Multipart: `photo` only.
+
+        Only for an **unfinished** capture (`straw_verified`, `photo_captured` or `payment_pending`) that has **no proof photo** on file. A `straw_verified` capture steps to `photo_captured`, so it can then be completed as usual; it is not completed here. Member or non-member alike — a photo moves no money and no stock.
+
+        The photo is stored, thumbnailed, checksummed and fingerprinted exactly as the handset's is, and checked by evidence verification and the selfie check in the background. It is recorded as a chosen picture (`photo_source=gallery`) with no GPS pin, and the event's `performed_at` is left as the Mait recorded it. A photo already on file is never replaced (`400`); a draft, completed or cancelled event is refused (`409`). Audited with the acting admin, and on the event's own timeline.
+      summary: Upload the missing proof photo for an unfinished event (office)
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this ai event.
+        required: true
+      tags:
+      - ai-events
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AIEventOfficePhotoRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AIEventOfficePhotoRequest'
+        required: true
       security:
       - jwtAuth: []
       responses:
@@ -5053,7 +5179,7 @@ paths:
           description: ''
   /api/v1/members/:
     get:
-      operationId: members_retrieve
+      operationId: members_list
       description: |-
         Member search (SRS §9.3).
 
@@ -5061,6 +5187,30 @@ paths:
         unindexed search here would be the slowest thing a Mait does all day.
       summary: Search members
       parameters:
+      - in: query
+        name: activation_status
+        schema:
+          type: string
+      - name: limit
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: mobile_no
+        schema:
+          type: string
+      - in: query
+        name: mobile_source
+        schema:
+          type: string
+          enum:
+          - office
+          - sap
+        description: |-
+          * `sap` - SAP master
+          * `office` - Set by the office
       - in: query
         name: mpp__mpp_code
         schema:
@@ -5071,6 +5221,18 @@ paths:
         schema:
           type: boolean
         description: '`true` for only the members with no usable number on file.'
+      - name: offset
+        required: false
+        in: query
+        description: The initial index from which to return the results.
+        schema:
+          type: integer
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
       - in: query
         name: search
         schema:
@@ -5082,10 +5244,14 @@ paths:
       - jwtAuth: []
       responses:
         '200':
-          description: No response body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedMemberListList'
+          description: ''
   /api/v1/members/{member_code}/:
     get:
-      operationId: members_retrieve_2
+      operationId: members_retrieve
       description: |-
         Member search (SRS §9.3).
 
@@ -5103,7 +5269,11 @@ paths:
       - jwtAuth: []
       responses:
         '200':
-          description: No response body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemberDetail'
+          description: ''
   /api/v1/members/{member_code}/aadhaar/:
     get:
       operationId: members_aadhaar_retrieve
@@ -7269,7 +7439,7 @@ components:
           description: Generated on the device before the first sync attempt.
         status:
           allOf:
-          - $ref: '#/components/schemas/AIEventStatusEnum'
+          - $ref: '#/components/schemas/StatusA5cEnum'
           readOnly: true
         status_display:
           type: string
@@ -7621,6 +7791,290 @@ components:
       - animal_id
       - client_uuid
       - mpp_code
+    AIEventDetail:
+      type: object
+      description: |-
+        One event, with the question of whether it worked.
+
+        An insemination is not finished when the straw is used — it is finished when somebody
+        finds out whether it took, and that answer lives on a chain of pregnancy checks rather
+        than on the event (docs/API_CONTRACT.md §9.11). The detail screen is where a dispute is
+        settled from, so it is the one place that trail belongs.
+
+        Detail only, and deliberately not on ``AIEventSerializer`` itself: the list renders 25
+        events at a time and the app renders it offline, so a reverse lookup per row would be 25
+        extra queries to show something no list column has room for.
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        client_uuid:
+          type: string
+          format: uuid
+          readOnly: true
+          description: Generated on the device before the first sync attempt.
+        status:
+          allOf:
+          - $ref: '#/components/schemas/StatusA5cEnum'
+          readOnly: true
+        status_display:
+          type: string
+          readOnly: true
+        mpp:
+          type: integer
+          readOnly: true
+        mpp_code:
+          type: string
+          readOnly: true
+        mpp_name:
+          type: string
+          readOnly: true
+        mait:
+          type: integer
+          readOnly: true
+        mait_name:
+          type: string
+          readOnly: true
+        mait_code:
+          type: string
+          readOnly: true
+        mait_mobile:
+          type: string
+          readOnly: true
+          default: ''
+        payment:
+          allOf:
+          - $ref: '#/components/schemas/PaymentSummary'
+          nullable: true
+          readOnly: true
+        owner_type:
+          allOf:
+          - $ref: '#/components/schemas/OwnerTypeEnum'
+          readOnly: true
+        member:
+          type: integer
+          readOnly: true
+          nullable: true
+        member_code:
+          type: string
+          readOnly: true
+          default: ''
+        sap_vendor_code:
+          type: string
+          readOnly: true
+          default: ''
+        other_member_codes:
+          type: array
+          items:
+            type: object
+            additionalProperties: {}
+          readOnly: true
+        non_member:
+          type: integer
+          readOnly: true
+          nullable: true
+        owner_name:
+          type: string
+          readOnly: true
+        animal:
+          type: integer
+          readOnly: true
+        animal_type:
+          type: string
+          readOnly: true
+        breed:
+          type: string
+          readOnly: true
+        ear_tag_no:
+          type: string
+          readOnly: true
+        semen_breed:
+          type: string
+          readOnly: true
+          default: ''
+        doses:
+          type: integer
+          readOnly: true
+          description: How many straws of the breed this insemination used. Two in
+            one visit is ordinary practice on a difficult animal, and both come off
+            the Mait's flask — so the count is the event's, not an assumption of one
+            held anywhere else.
+        consumables:
+          type: array
+          items:
+            $ref: '#/components/schemas/AIEventConsumable'
+          readOnly: true
+        amount_due:
+          type: string
+          nullable: true
+          readOnly: true
+        procurement:
+          type: object
+          additionalProperties: {}
+          nullable: true
+          readOnly: true
+        straw_unique_no:
+          type: string
+          readOnly: true
+          description: Denormalised from the batch so history survives any master-data
+            cleanup.
+        stock_deducted:
+          type: boolean
+          readOnly: true
+          description: False on a record closed without a stock movement, because
+            the straw it holds had already left the Mait's holding — used by another
+            event, or corrected away underneath it. The insemination happened and
+            the straw is spent either way; what this says is that the count cannot
+            account for this event, so a report comparing straws against completions
+            has the answer on the record.
+        ai_photo_url:
+          type: string
+          readOnly: true
+        ai_photo_thumbnail_url:
+          type: string
+          readOnly: true
+          description: A small variant of the proof photo, generated server-side on
+            upload, for lists and the portal to show without pulling the full image.
+            Blank where generation failed — the full photo is the record; the thumbnail
+            is only a convenience.
+        ai_photo_checksum:
+          type: string
+          readOnly: true
+          description: SHA-256 of the uploaded photo bytes, so a stored image can
+            be proved to be the one the handset sent. Blank on records uploaded before
+            this was recorded.
+        photo_source:
+          allOf:
+          - $ref: '#/components/schemas/PhotoSourceEnum'
+          readOnly: true
+          description: |-
+            Whether the proof photo was taken through the app's own camera or chosen from the handset's gallery. A live capture is evidence that this animal was served at this place and time; a chosen one is a photograph of something, and the record has to be able to tell an auditor which it is holding.
+
+            * `camera` - Taken on the handset
+            * `gallery` - Chosen from the gallery
+        gps_lat:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,3}(?:\.\d{0,7})?$
+          readOnly: true
+          nullable: true
+        gps_lng:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,3}(?:\.\d{0,7})?$
+          readOnly: true
+          nullable: true
+        gps_source:
+          allOf:
+          - $ref: '#/components/schemas/GpsSourceEnum'
+          readOnly: true
+          description: |-
+            Where the pin came from: the handset's own position at the moment of capture, or the coordinates written into a chosen photograph's EXIF. The second can be anywhere and any time, so it is never quietly presented as the first.
+
+            * `device` - The handset's own position
+            * `photo` - Written into the photograph
+        performed_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+          description: When the AI was actually performed — set at photo capture,
+            not at sync, so an offline event reports the real time.
+        completed_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        cancelled_reason:
+          type: string
+          readOnly: true
+        farmer_check:
+          allOf:
+          - $ref: '#/components/schemas/FarmerCheckEnum'
+          readOnly: true
+          description: |-
+            How the farmer was checked, where the phone did it with no signal: against a code the office phoned her, proved on arrival against what the office issued. Blank for a check the server did itself, by SMS or the office's code.
+
+            * `office_call` - Office code, checked with no signal
+            * `office_call_unmatched` - Code the office never issued
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        pregnancy_checks:
+          type: array
+          items: {}
+          readOnly: true
+        owner_detail:
+          type: object
+          additionalProperties: {}
+          nullable: true
+          readOnly: true
+        animal_detail:
+          type: object
+          additionalProperties: {}
+          nullable: true
+          readOnly: true
+      required:
+      - ai_photo_checksum
+      - ai_photo_thumbnail_url
+      - ai_photo_url
+      - amount_due
+      - animal
+      - animal_detail
+      - animal_type
+      - breed
+      - cancelled_reason
+      - client_uuid
+      - completed_at
+      - consumables
+      - created_at
+      - doses
+      - ear_tag_no
+      - farmer_check
+      - gps_lat
+      - gps_lng
+      - gps_source
+      - id
+      - mait
+      - mait_code
+      - mait_mobile
+      - mait_name
+      - member
+      - member_code
+      - mpp
+      - mpp_code
+      - mpp_name
+      - non_member
+      - other_member_codes
+      - owner_detail
+      - owner_name
+      - owner_type
+      - payment
+      - performed_at
+      - photo_source
+      - pregnancy_checks
+      - procurement
+      - sap_vendor_code
+      - semen_breed
+      - status
+      - status_display
+      - stock_deducted
+      - straw_unique_no
+    AIEventOfficePhotoRequest:
+      type: object
+      description: |-
+        The proof photo the office uploads for a capture the Mait left without one.
+
+        Only the picture. A file handed to the office carries no handset fix and no capture time the
+        record should trust over the Mait's own, so neither is accepted — the event keeps the
+        ``performed_at`` it was recorded with and no pin (see ``office_attach_photo``).
+      properties:
+        photo:
+          type: string
+          format: binary
+      required:
+      - photo
     AIEventPhotoRequest:
       type: object
       description: |-
@@ -7703,22 +8157,6 @@ components:
       - performed_at
       - photo_uploaded
       - status
-    AIEventStatusEnum:
-      enum:
-      - draft
-      - straw_verified
-      - photo_captured
-      - payment_pending
-      - completed
-      - cancelled
-      type: string
-      description: |-
-        * `draft` - Draft
-        * `straw_verified` - Straw verified
-        * `photo_captured` - Photo captured
-        * `payment_pending` - Payment pending
-        * `completed` - Completed
-        * `cancelled` - Cancelled
     AIEventTimeline:
       type: object
       description: One step of the audit trail, served by ``GET /ai-events/{id}/timeline/``.
@@ -9997,6 +10435,136 @@ components:
           writeOnly: true
       required:
       - file
+    MemberDetail:
+      type: object
+      description: |-
+        A member's milk procurement and the insemination-code eligibility it decides.
+
+        Shared by the picker row (the pill) and the member detail (the milk panel), so both read
+        eligibility the one way the backend defines it (``masterdata.procurement``). The threshold
+        and whether the gate is live are computed once per request and handed in through the
+        serializer context (``procurement_threshold`` / ``procurement_gated``), so a page of members
+        costs no extra query for them. The latest period is read from the prefetched
+        ``procurements`` (ordered newest-first), so there is no per-row query either.
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        member_code:
+          type: string
+          readOnly: true
+        sap_vendor_code:
+          type: string
+          readOnly: true
+        member_name:
+          type: string
+          readOnly: true
+        father_husband_name:
+          type: string
+          readOnly: true
+        gender:
+          type: string
+          readOnly: true
+        age:
+          type: integer
+          readOnly: true
+          nullable: true
+        category:
+          type: string
+          readOnly: true
+        education:
+          type: string
+          readOnly: true
+        mobile_no:
+          type: string
+          readOnly: true
+          description: Payment authorisation OTPs are sent here (SRS §6.5).
+        aadhar_no:
+          type: string
+          readOnly: true
+        cattle_holding:
+          type: integer
+          readOnly: true
+          nullable: true
+        bank_name:
+          type: string
+          readOnly: true
+        ifsc_code:
+          type: string
+          readOnly: true
+        folio_no:
+          type: string
+          readOnly: true
+        activation_status:
+          type: string
+          readOnly: true
+        activation_date:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        mpp_code:
+          type: string
+          readOnly: true
+        mpp_name:
+          type: string
+          readOnly: true
+        can_receive_otp:
+          type: boolean
+          description: |-
+            Whether a payment can be authorised for this member (SRS §6.5).
+
+            1.5% of members have an unusable number. The app checks this before starting the
+            flow, rather than stranding the Mait at the payment step with a completed
+            insemination and no way to close the event (docs/DATA_FINDINGS.md §2).
+          readOnly: true
+        procurement_eligible:
+          type: boolean
+          readOnly: true
+        procurement_eligible_sexed:
+          type: boolean
+          description: |-
+            Eligible for a **sex-sorted** insemination: the same open-cycle credit, measured
+            against the sexed member rate (₹500) instead of the conventional bar. True while the gate
+            is off, exactly like the conventional verdict.
+          readOnly: true
+        procurement:
+          type: string
+          readOnly: true
+        procurement_history:
+          type: string
+          readOnly: true
+        animals:
+          type: array
+          items:
+            $ref: '#/components/schemas/Animal'
+          readOnly: true
+      required:
+      - aadhar_no
+      - activation_date
+      - activation_status
+      - age
+      - animals
+      - bank_name
+      - can_receive_otp
+      - category
+      - cattle_holding
+      - education
+      - father_husband_name
+      - folio_no
+      - gender
+      - id
+      - ifsc_code
+      - member_code
+      - member_name
+      - mobile_no
+      - mpp_code
+      - mpp_name
+      - procurement
+      - procurement_eligible
+      - procurement_eligible_sexed
+      - procurement_history
+      - sap_vendor_code
     MemberFeed:
       type: object
       properties:
@@ -10053,6 +10621,83 @@ components:
       - mpp_code
       - mpp_id
       - updated_at
+    MemberList:
+      type: object
+      description: |-
+        Trimmed for the mobile app's member picker (SRS §6.3 step 2).
+
+        A Mait standing at an MPP needs a name, a code and a number to confirm identity — not 54
+        columns over a rural connection.
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        member_code:
+          type: string
+          readOnly: true
+        sap_vendor_code:
+          type: string
+          readOnly: true
+        member_name:
+          type: string
+          readOnly: true
+        father_husband_name:
+          type: string
+          readOnly: true
+        aadhar_masked:
+          type: string
+          readOnly: true
+        mobile_no:
+          type: string
+          readOnly: true
+          description: Payment authorisation OTPs are sent here (SRS §6.5).
+        mobile_source:
+          allOf:
+          - $ref: '#/components/schemas/MobileSourceEnum'
+          readOnly: true
+        mobile_updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        mobile_updated_by_name:
+          type: string
+          readOnly: true
+        mpp_code:
+          type: string
+          readOnly: true
+        activation_status:
+          type: string
+          readOnly: true
+        procurement_eligible:
+          type: boolean
+          readOnly: true
+        procurement_eligible_sexed:
+          type: boolean
+          description: |-
+            Eligible for a **sex-sorted** insemination: the same open-cycle credit, measured
+            against the sexed member rate (₹500) instead of the conventional bar. True while the gate
+            is off, exactly like the conventional verdict.
+          readOnly: true
+        procurement:
+          type: string
+          readOnly: true
+      required:
+      - aadhar_masked
+      - activation_status
+      - father_husband_name
+      - id
+      - member_code
+      - member_name
+      - mobile_no
+      - mobile_source
+      - mobile_updated_at
+      - mobile_updated_by_name
+      - mpp_code
+      - procurement
+      - procurement_eligible
+      - procurement_eligible_sexed
+      - sap_vendor_code
     MemberMobileChangeRequest:
       type: object
       properties:
@@ -10070,6 +10715,14 @@ components:
       required:
       - mobile_no
       - reason
+    MobileSourceEnum:
+      enum:
+      - sap
+      - office
+      type: string
+      description: |-
+        * `sap` - SAP master
+        * `office` - Set by the office
     ModeAe4Enum:
       enum:
       - ONLINE
@@ -10519,6 +11172,29 @@ components:
       description: |-
         * `member` - Member
         * `non_member` - Non-member
+    PaginatedAIEventList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?offset=400&limit=100
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?offset=200&limit=100
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/AIEvent'
     PaginatedAIEventTimelineList:
       type: object
       required:
@@ -10818,6 +11494,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/MemberFeed'
+    PaginatedMemberListList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?offset=400&limit=100
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?offset=200&limit=100
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/MemberList'
     PaginatedMppFeedList:
       type: object
       required:
@@ -12383,6 +13082,22 @@ components:
         * `pending` - Pending
         * `verified` - Verified
         * `failed` - Failed
+    StatusA5cEnum:
+      enum:
+      - draft
+      - straw_verified
+      - photo_captured
+      - payment_pending
+      - completed
+      - cancelled
+      type: string
+      description: |-
+        * `draft` - Draft
+        * `straw_verified` - Straw verified
+        * `photo_captured` - Photo captured
+        * `payment_pending` - Payment pending
+        * `completed` - Completed
+        * `cancelled` - Cancelled
     StockUpdateModeEnum:
       enum:
       - receive

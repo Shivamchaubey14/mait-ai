@@ -532,6 +532,26 @@ class AIEventPhotoSerializer(serializers.Serializer):
         return value
 
 
+class AIEventOfficePhotoSerializer(serializers.Serializer):
+    """
+    The proof photo the office uploads for a capture the Mait left without one.
+
+    Only the picture. A file handed to the office carries no handset fix and no capture time the
+    record should trust over the Mait's own, so neither is accepted — the event keeps the
+    ``performed_at`` it was recorded with and no pin (see ``office_attach_photo``).
+    """
+
+    photo = serializers.ImageField()
+
+    def validate_photo(self, value):
+        if value.size > MAX_PHOTO_BYTES:
+            raise serializers.ValidationError(
+                f"The photo is {value.size // 1024 // 1024} MB. "
+                f"Keep it under {MAX_PHOTO_BYTES // 1024 // 1024} MB."
+            )
+        return value
+
+
 class AIEventCreateSerializer(serializers.Serializer):
     """
     Start a capture (SRS §6.3 steps 1–4).

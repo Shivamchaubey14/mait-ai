@@ -17,6 +17,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.core.exceptions import (
+    DomainError,
     InsufficientStock,
     InvalidStateTransition,
     MPPNotAssigned,
@@ -610,6 +611,87 @@ def office_force_complete(event: AIEvent, *, amount, actor=None, reason: str = "
         )
         event.save(update_fields=["status", "updated_at"])
     return finalize_member_capture(event, amount=amount, actor=actor)
+
+
+@transaction.atomic
+def office_attach_photo(
+    event: AIEvent,
+    *,
+    photo_url: str,
+    thumbnail_url: str = "",
+    checksum: str = "",
+    ahash: str = "",
+    dhash: str = "",
+    actor=None,
+) -> AIEvent:
+    """
+    Attach the proof photo the office received for a capture the Mait left without one.
+
+    The kinder sibling of ``office_force_complete``: rather than waive the evidence, the office
+    supplies it — the Mait sent the picture another way (WhatsApp, a card reader, a colleague's
+    phone) because the handset never got it to the server. The photo goes on the record exactly as
+    the handset's would — same storage, thumbnail, checksum and fingerprints — and a capture still
+    at ``straw_verified`` steps to ``photo_captured``, so it can then be completed normally.
+
+    What it deliberately does **not** take from the upload:
+
+    - ``performed_at`` stays as it is. The insemination happened when the Mait recorded it; the
+      moment an operator uploads a file in the office is not when the animal was served.
+    - No GPS. A file handed to the office carries no trustworthy handset fix, so the pin stays
+      empty ("No location recorded") rather than inventing one.
+    - ``photo_source`` is ``gallery``: a chosen picture, never passed off as a live capture.
+
+    Locked and re-read like every other transition. Refused when a photo is already on file (the
+    record's evidence is never overwritten), and on any event that is not unfinished — a draft
+    has no checked straw, and a completed or cancelled record is closed.
+    """
+    event = AIEvent.objects.select_for_update().get(pk=event.pk)
+
+    if event.ai_photo_url:
+        raise DomainError("This capture already has its proof photo. It is never replaced.")
+    unfinished = (
+        AIEvent.Status.STRAW_VERIFIED,
+        AIEvent.Status.PHOTO_CAPTURED,
+        AIEvent.Status.PAYMENT_PENDING,
+    )
+    if event.status not in unfinished:
+        raise InvalidStateTransition(
+            "A proof photo can only be added to an unfinished capture whose straw has been "
+            "checked — not to a draft, or to a completed or cancelled event."
+        )
+
+    note = "AI proof photo uploaded by the office"
+    if event.status == AIEvent.Status.STRAW_VERIFIED:
+        _transition(event, AIEvent.Status.PHOTO_CAPTURED, actor=actor, note=note)
+    else:
+        # Already past the photo step without one (a capture moved on with the photo lost): no
+        # status change, but the trail still says the evidence arrived, when and from whom.
+        AIEventTimeline.objects.create(
+            ai_event=event,
+            from_status=event.status,
+            to_status=event.status,
+            note=note,
+            actor=actor,
+        )
+
+    event.ai_photo_url = photo_url
+    event.ai_photo_thumbnail_url = thumbnail_url
+    event.ai_photo_checksum = checksum
+    event.photo_source = AIEvent.PhotoSource.GALLERY
+    event.save(
+        update_fields=[
+            "ai_photo_url",
+            "ai_photo_thumbnail_url",
+            "ai_photo_checksum",
+            "photo_source",
+            "status",
+            "updated_at",
+        ]
+    )
+    # Fingerprinted in the same transaction, as on the handset's path, so the office's photo
+    # takes part in duplicate detection like any other.
+    upsert_fingerprint(event, checksum=checksum, ahash=ahash, dhash=dhash)
+    return event
 
 
 @transaction.atomic
