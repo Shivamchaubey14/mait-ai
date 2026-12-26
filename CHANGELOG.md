@@ -238,6 +238,17 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **The office can upload a missing AI proof photo (AI event detail).** An unfinished capture
+  with no proof photo now shows **Upload proof photo** in the Office completion panel, above
+  *Complete without photo*: when the Mait sends the picture another way, an Admin attaches it
+  instead of closing the record with no evidence. The photo is stored, thumbnailed and
+  fingerprinted like the handset's, checked in the background for the AI Verification
+  dashboard, recorded as a chosen picture with no GPS pin, and keeps the Mait's recorded time.
+  A `straw_verified` capture moves to *Photo captured* and the panel then offers *Complete this
+  event*. A photo already on file is never replaced. Admin-only (`POST
+  /ai-events/{id}/office-photo/`), audited, and written to the event's trail as "AI proof photo
+  uploaded by the office".
+
 - **An account's sign-in can be corrected from its row (Users & roles).** Clicking a
   **username** opens a credentials panel — the same "click the field to change it" pattern the
   Pages and Scope columns already use — where an Admin can rename the account and/or set a new

@@ -105,6 +105,23 @@
   width: 100%;
 }
 
+/* Up to two presses at once — Upload proof photo above Complete without photo — stacked with a
+   gap. A flex column rather than a margin between siblings, so a hidden button leaves no hole. */
+.office-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+/* What the upload accepts, and that it is final, under the buttons: the press is the decision,
+   so its terms sit beside it rather than only in the confirm that follows. */
+.panel--action .panel__hint {
+  margin: var(--space-3) 0 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-caption);
+  line-height: 1.5;
+}
+
 /* The rules between lines go. They were drawn for a white panel; on the wash the grey reads
    as a cool line across a warm ground, and a tomato one is a shout between two sheaths. The
    app's copy of this card has never had them — the padding separates the rows well enough at
