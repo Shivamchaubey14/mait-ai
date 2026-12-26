@@ -734,6 +734,24 @@ window.MaitAI = window.MaitAI || {};
     },
 
     /**
+     * Upload the proof photo an unfinished capture never got — the office supplying the
+     * evidence instead of waiving it.
+     *
+     * Only for an unfinished event with no photo on file; a straw_verified capture steps to
+     * photo_captured and can then be completed as usual. The server keeps the Mait's recorded
+     * time, sets no GPS pin, and never replaces a photo already on file.
+     */
+    uploadOfficeAiEventPhoto: function (id, file) {
+      const form = new FormData();
+      form.append('photo', file);
+      return request({
+        path: '/ai-events/' + id + '/office-photo/',
+        method: 'POST',
+        body: form,
+      });
+    },
+
+    /**
      * Maits from SAP who have no mobile number and so cannot sign in.
      *
      * 93% of the roster arrives in this state, which is why activation is a screen of its

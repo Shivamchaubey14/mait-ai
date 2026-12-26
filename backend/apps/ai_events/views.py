@@ -41,6 +41,7 @@ from .serializers import (
     AIEventCompleteSerializer,
     AIEventCreateSerializer,
     AIEventDetailSerializer,
+    AIEventOfficePhotoSerializer,
     AIEventPhotoSerializer,
     AIEventPhotoStatusSerializer,
     AIEventSerializer,
@@ -53,6 +54,7 @@ from .services import (
     complete_ai_event,
     finalize_member_capture,
     mark_payment_pending,
+    office_attach_photo,
     office_force_complete,
     photo_already_attached,
     start_ai_event,
@@ -331,8 +333,15 @@ class AIEventViewSet(
         # endpoint as an admin does, but deletion is the single thing that role withholds.
         # Completing from the office is a back-office correction, like deleting: it closes a
         # capture the Mait left stuck, so it is gated to a real admin holding the section — not
-        # to a Normal User, and never to the field — exactly as the delete routes are.
-        if self.action in ("destroy", "bulk_delete", "office_complete", "force_complete"):
+        # to a Normal User, and never to the field — exactly as the delete routes are. Supplying
+        # the missing proof photo is the same correction from the other side, so it is gated alike.
+        if self.action in (
+            "destroy",
+            "bulk_delete",
+            "office_complete",
+            "force_complete",
+            "office_photo",
+        ):
             return [CanDeleteAIEvent(), in_section(PortalSection.AI_EVENTS)()]
         # Reading is where the portal comes in, and two of its screens read this: the AI
         # events roster and the Reports query builder, which runs the same filters.
@@ -980,6 +989,88 @@ class AIEventViewSet(
                 "stock_deducted": event.stock_deducted,
             },
         )
+        return Response(AIEventSerializer(event).data)
+
+    @extend_schema(
+        summary="Upload the missing proof photo for an unfinished event (office)",
+        description=(
+            "The alternative to completing without a photo: the office **supplies** the evidence "
+            "the handset never got to the server — the Mait sent the picture another way. "
+            "Multipart: `photo` only.\n\n"
+            "Only for an **unfinished** capture (`straw_verified`, `photo_captured` or "
+            "`payment_pending`) that has **no proof photo** on file. A `straw_verified` capture "
+            "steps to `photo_captured`, so it can then be completed as usual; it is not "
+            "completed here. Member or non-member alike — a photo moves no money and no stock.\n\n"
+            "The photo is stored, thumbnailed, checksummed and fingerprinted exactly as the "
+            "handset's is, and checked by evidence verification and the selfie check in the "
+            "background. It is recorded as a chosen picture (`photo_source=gallery`) with no GPS "
+            "pin, and the event's `performed_at` is left as the Mait recorded it. A photo already "
+            "on file is never replaced (`400`); a draft, completed or cancelled event is refused "
+            "(`409`). Audited with the acting admin, and on the event's own timeline."
+        ),
+        request=AIEventOfficePhotoSerializer,
+        responses={200: AIEventSerializer},
+    )
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="office-photo",
+        parser_classes=[MultiPartParser, FormParser],
+    )
+    def office_photo(self, request, pk=None):
+        event = self.get_object()  # scoped by get_queryset, so an admin's zone still binds
+
+        # Refused before the upload is written, so a doomed request leaves no orphan in storage.
+        # office_attach_photo re-checks both under the row lock.
+        if event.ai_photo_url:
+            raise DomainError("This capture already has its proof photo. It is never replaced.")
+        if event.status not in (
+            AIEvent.Status.STRAW_VERIFIED,
+            AIEvent.Status.PHOTO_CAPTURED,
+            AIEvent.Status.PAYMENT_PENDING,
+        ):
+            raise InvalidStateTransition(
+                "A proof photo can only be added to an unfinished capture whose straw has been "
+                "checked — not to a draft, or to a completed or cancelled event."
+            )
+
+        serializer = AIEventOfficePhotoSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        photo = serializer.validated_data["photo"]
+
+        # The selfie gate is not enforced here: the office is the verifier, and refusing its own
+        # upload would only send it back to "Complete without photo". The check still runs in the
+        # background below, so a poor picture lands on the AI Verification dashboard.
+        stored = store_photo_with_meta(event, photo)
+        from_status = event.status
+        event = office_attach_photo(
+            event,
+            photo_url=stored.url,
+            thumbnail_url=stored.thumbnail_url,
+            checksum=stored.checksum,
+            ahash=stored.ahash,
+            dhash=stored.dhash,
+            actor=request.user,
+        )
+
+        record_audit(
+            action="state_change",
+            entity_type="ai_event",
+            entity_id=event.id,
+            request=request,
+            meta={
+                "from": from_status,
+                "to": event.status,
+                # Kept distinct so a later reviewer can find every photo the office supplied
+                # rather than the handset captured.
+                "office_photo": True,
+                "mait_id": event.mait_id,
+                "mpp_code": event.mpp.mpp_code,
+            },
+        )
+
+        run_in_background(verify_ai_event_evidence, event.pk)
+        run_in_background(check_proof_photo, event.pk)
         return Response(AIEventSerializer(event).data)
 
     # -- read ----------------------------------------------------------------------------

@@ -3562,6 +3562,43 @@ paths:
               schema:
                 $ref: '#/components/schemas/AIEvent'
           description: ''
+  /api/v1/ai-events/{id}/office-photo/:
+    post:
+      operationId: ai_events_office_photo_create
+      description: |-
+        The alternative to completing without a photo: the office **supplies** the evidence the handset never got to the server — the Mait sent the picture another way. Multipart: `photo` only.
+
+        Only for an **unfinished** capture (`straw_verified`, `photo_captured` or `payment_pending`) that has **no proof photo** on file. A `straw_verified` capture steps to `photo_captured`, so it can then be completed as usual; it is not completed here. Member or non-member alike — a photo moves no money and no stock.
+
+        The photo is stored, thumbnailed, checksummed and fingerprinted exactly as the handset's is, and checked by evidence verification and the selfie check in the background. It is recorded as a chosen picture (`photo_source=gallery`) with no GPS pin, and the event's `performed_at` is left as the Mait recorded it. A photo already on file is never replaced (`400`); a draft, completed or cancelled event is refused (`409`). Audited with the acting admin, and on the event's own timeline.
+      summary: Upload the missing proof photo for an unfinished event (office)
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this ai event.
+        required: true
+      tags:
+      - ai-events
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AIEventOfficePhotoRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AIEventOfficePhotoRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AIEvent'
+          description: ''
   /api/v1/ai-events/{id}/photo/:
     patch:
       operationId: ai_events_photo_partial_update
@@ -7621,6 +7658,20 @@ components:
       - animal_id
       - client_uuid
       - mpp_code
+    AIEventOfficePhotoRequest:
+      type: object
+      description: |-
+        The proof photo the office uploads for a capture the Mait left without one.
+
+        Only the picture. A file handed to the office carries no handset fix and no capture time the
+        record should trust over the Mait's own, so neither is accepted — the event keeps the
+        ``performed_at`` it was recorded with and no pin (see ``office_attach_photo``).
+      properties:
+        photo:
+          type: string
+          format: binary
+      required:
+      - photo
     AIEventPhotoRequest:
       type: object
       description: |-

@@ -87,29 +87,88 @@
     );
   }
 
-  /* Draw the office-completion panel in one of two modes, or not at all. A capture with its
-     photo and verified payment gets the ordinary "Complete this event"; one the Mait can never
-     finish from the phone gets "Complete without photo", with a note that says what is being
-     waived. Hidden everywhere else, including the moment after a completion lands — the vanished
-     panel is itself the confirmation. */
+  /* An unfinished capture with no proof photo on file, which the office may supply the photo
+     for — the Mait sent it another way because the handset never got it to the server. Member
+     or non-member alike: a photo moves no money and no stock. The server enforces the same
+     test (and never replaces a photo already on file); this only decides whether to draw it. */
+  function uploadable(event) {
+    return (
+      canComplete &&
+      !event.ai_photo_url &&
+      (event.status === 'straw_verified' ||
+        event.status === 'photo_captured' ||
+        event.status === 'payment_pending')
+    );
+  }
+
+  /* The photo the upload needs, checked before anything is sent so a wrong file is told apart
+     at once rather than after an 8 MB round trip. The server checks both again. */
+  const MAX_PHOTO_BYTES = 8 * 1024 * 1024;
+
+  /* The event the panel was last drawn for: the force button's label and its confirm depend on
+     whether a photo is on file, and the click handler is bound once at boot. */
+  let current = null;
+
+  /* Draw the office panel: any of Upload proof photo, Complete this event and the force close,
+     or nothing. A capture with its photo and verified payment gets the ordinary "Complete this
+     event"; one with no photo gets "Upload proof photo" first — supplying the evidence is the
+     press to prefer — and, for a member, "Complete without photo" beneath it, with a note that
+     says what each one does. Once a photo is on file the force close no longer waives anything,
+     so it reads as a plain solid "Complete this event". Hidden everywhere else, including the
+     moment after a completion lands — the vanished panel is itself the confirmation. */
   function renderAction(event) {
+    current = event;
     const normal = completable(event);
     const force = !normal && forceable(event);
-    $('#office-action').prop('hidden', !(normal || force));
+    const upload = uploadable(event);
+    const hasPhoto = !!event.ai_photo_url;
+
+    $('#office-action').prop('hidden', !(normal || force || upload));
+    $('#office-upload').prop('hidden', !upload);
+    $('#office-upload-hint').prop('hidden', !upload);
     $('#office-complete').prop('hidden', !normal);
-    $('#office-force').prop('hidden', !force);
-    if (normal || force) {
-      $('#office-action-note').text(
-        force
-          ? 'This capture never got its proof photo, and cannot be finished from the phone. ' +
-              'Completing it here records the insemination with no photo — do this only when ' +
-              "the Mait genuinely cannot send one. It still deducts the straw from the Mait's " +
-              'stock and books the pregnancy check.'
-          : 'This member capture reached payment but never got its final close. Completing it ' +
-              "here deducts the straw from the Mait's stock, records the insemination as done " +
-              'and books its pregnancy check.'
-      );
+    $('#office-force')
+      .prop('hidden', !force)
+      .toggleClass('btn--warn', hasPhoto)
+      .toggleClass('btn--warn-outline', !hasPhoto)
+      .text(forceLabel(event));
+
+    if (!(normal || force || upload)) {
+      return;
     }
+
+    let note;
+    if (normal) {
+      note =
+        'This member capture reached payment but never got its final close. Completing it ' +
+        "here deducts the straw from the Mait's stock, records the insemination as done " +
+        'and books its pregnancy check.' +
+        (upload ? ' It has no proof photo: if the Mait has sent one, upload it first.' : '');
+    } else if (upload && force) {
+      note =
+        'This capture never got its proof photo. If the Mait has sent it another way, upload ' +
+        'it here — the record keeps it as its proof and the capture can then be completed. ' +
+        'Complete without photo only when no photo will ever come: that records the ' +
+        "insemination with no evidence, still deducts the straw from the Mait's stock and " +
+        'books the pregnancy check.';
+    } else if (upload) {
+      note =
+        'This capture never got its proof photo. If the Mait has sent it another way, upload ' +
+        'it here — the record keeps it as its proof and the capture moves on to its payment.';
+    } else {
+      // A member capture with its photo whose deduction was never recorded: the force close
+      // records it, so nothing is being waived.
+      note =
+        'This member capture has its proof photo but was never closed. Completing it here ' +
+        "records the deduction, deducts the straw from the Mait's stock, records the " +
+        'insemination as done and books its pregnancy check.';
+    }
+    $('#office-action-note').text(note);
+  }
+
+  /** The force button's words: it only waives the photo when there is none to keep. */
+  function forceLabel(event) {
+    return event && event.ai_photo_url ? 'Complete this event' : 'Complete without photo';
   }
 
   /**
@@ -152,29 +211,100 @@
    * and reads Completed, and the panel hides itself.
    */
   function runForce(id) {
-    if (
-      !window.confirm(
-        'Complete event ' +
-          id +
-          ' WITHOUT a proof photo? This records the insemination with no photo evidence, ' +
-          "deducts the straw from the Mait's stock and books the pregnancy check. Do this only " +
-          'when the photo can never come from the phone.'
-      )
-    ) {
+    const hasPhoto = !!(current && current.ai_photo_url);
+    const question = hasPhoto
+      ? 'Complete event ' +
+        id +
+        "? This records the deduction, deducts the straw from the Mait's stock, records the " +
+        'insemination as done and books its pregnancy check.'
+      : 'Complete event ' +
+        id +
+        ' WITHOUT a proof photo? This records the insemination with no photo evidence, ' +
+        "deducts the straw from the Mait's stock and books the pregnancy check. Do this only " +
+        'when the photo can never come from the phone.';
+    if (!window.confirm(question)) {
       return;
     }
 
     const $btn = $('#office-force');
     $btn.prop('disabled', true).text('Completing…');
+    $('#office-upload').prop('disabled', true);
 
     MaitAI.api
       .forceCompleteAiEvent(id)
       .done(function () {
-        load(id, 'Event ' + id + ' completed without a photo.');
+        load(id, 'Event ' + id + (hasPhoto ? ' completed.' : ' completed without a photo.'));
       })
       .fail(function (problem) {
-        $btn.prop('disabled', false).text('Complete without photo');
+        $btn.prop('disabled', false).text(forceLabel(current));
+        $('#office-upload').prop('disabled', false);
         MaitAI.shell.alert(problem.detail);
+      });
+  }
+
+  /**
+   * Upload the proof photo the office was sent for a capture that never got one.
+   *
+   * Opened by the button through the visually hidden file input; the chosen file is checked
+   * here (an image, under 8 MB), then one confirm that names the file and says the photo is
+   * final, because the server never replaces a photo once it is on file. On success the event
+   * is re-read: the proof card shows the photo, the trail gains its "uploaded by the office"
+   * line, and the panel redraws for what is left — usually "Complete this event".
+   */
+  function runUpload(id, file) {
+    if (!file) {
+      return;
+    }
+    if (file.type && file.type.indexOf('image/') !== 0) {
+      MaitAI.shell.alert('"' + file.name + '" is not a photo. Choose a JPEG, PNG or HEIC image.');
+      return;
+    }
+    if (file.size > MAX_PHOTO_BYTES) {
+      MaitAI.shell.alert(
+        'The photo is ' +
+          Math.floor(file.size / 1024 / 1024) +
+          ' MB. Keep it under ' +
+          MAX_PHOTO_BYTES / 1024 / 1024 +
+          ' MB.'
+      );
+      return;
+    }
+    if (
+      !window.confirm(
+        'Upload "' +
+          file.name +
+          '" as the AI proof photo for event ' +
+          id +
+          "? It is kept as this record's evidence and cannot be replaced afterwards. The " +
+          'insemination keeps the time the Mait recorded, and no location is added.'
+      )
+    ) {
+      return;
+    }
+
+    const $btn = $('#office-upload');
+    const $label = $btn.find('.office-upload__label');
+    $btn.prop('disabled', true);
+    $label.text('Uploading…');
+    $('#office-force, #office-complete').prop('disabled', true);
+
+    MaitAI.api
+      .uploadOfficeAiEventPhoto(id, file)
+      .done(function (event) {
+        // Re-enabled before the redraw: the panel may show these again for the next step.
+        $('#office-force, #office-complete').prop('disabled', false);
+        $btn.prop('disabled', false);
+        $label.text('Upload proof photo');
+        const next =
+          event && event.owner_type === 'member' && canComplete ? ' It can now be completed.' : '';
+        load(id, 'Proof photo uploaded for event ' + id + '.' + next);
+      })
+      .fail(function (problem) {
+        $btn.prop('disabled', false);
+        $label.text('Upload proof photo');
+        $('#office-force, #office-complete').prop('disabled', false);
+        const photoErrors = problem.errors && problem.errors.photo;
+        MaitAI.shell.alert(photoErrors && photoErrors.length ? photoErrors[0] : problem.detail);
       });
   }
 
@@ -761,6 +891,16 @@
     });
     $('#office-force').on('click', function () {
       runForce(id);
+    });
+    // The upload button opens the hidden picker; the picker's change runs the upload. The
+    // input is cleared at once, so choosing the same file again after a refusal still fires.
+    $('#office-upload').on('click', function () {
+      $('#office-photo-file').trigger('click');
+    });
+    $('#office-photo-file').on('change', function () {
+      const file = this.files && this.files[0];
+      $(this).val('');
+      runUpload(id, file);
     });
 
     // Warm the breed-name cache first so the semen and the animal's breed render by name, not
