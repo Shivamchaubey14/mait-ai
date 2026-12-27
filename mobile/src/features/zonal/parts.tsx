@@ -493,3 +493,23 @@ export function Leader({
     </View>
   );
 }
+
+/** The first human-readable line out of a DRF field-error body, or a fallback. */
+export function messageOf(error: unknown, fallback: string): string {
+  const data = (error as { data?: unknown })?.data;
+  if (data && typeof data === 'object') {
+    const body = data as Record<string, unknown>;
+    if (typeof body.detail === 'string') {
+      return body.detail;
+    }
+    for (const value of Object.values(body)) {
+      if (Array.isArray(value) && typeof value[0] === 'string') {
+        return value[0];
+      }
+      if (typeof value === 'string') {
+        return value;
+      }
+    }
+  }
+  return fallback;
+}

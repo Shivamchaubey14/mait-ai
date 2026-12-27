@@ -99,6 +99,11 @@ import type {
   ZonalHome,
   ZonalMait,
   ZonalLookup,
+  ZonalMapFilter,
+  ZonalMapPage,
+  ZonalMember,
+  ZonalPointDetail,
+  ZonalHolder,
   AssignResult,
   ZoneStock,
   ZonePerformance,
@@ -974,6 +979,76 @@ export const maitaiApi = api.injectEndpoints({
         body: { sahayak_vendor_code: sahayakVendorCode, mpp_code: mppCode },
       }),
       invalidatesTags: ['Zonal', 'MPP'],
+    }),
+
+    /**
+     * The zone's coverage map: every live point, each with the Mait it is mapped to — the
+     * portal's MPPs screen on a handset. `summary` counts the whole zone for the chips.
+     */
+    listZonalMpps: builder.query<
+      ZonalMapPage,
+      { q?: string; filter?: ZonalMapFilter; offset?: number; limit?: number }
+    >({
+      query: ({ q, filter, offset, limit }) => ({
+        url: '/zonal/mpps/',
+        params: {
+          ...(q ? { q } : {}),
+          ...(filter && filter !== 'all' ? { filter } : {}),
+          offset: offset ?? 0,
+          limit: limit ?? 30,
+        },
+      }),
+      providesTags: ['Zonal', 'MPP'],
+    }),
+
+    /** One point's sheet: who holds it and its members with their numbers. */
+    getZonalMpp: builder.query<ZonalPointDetail, { code: string; q?: string }>({
+      query: ({ code, q }) => ({
+        url: `/zonal/mpps/${encodeURIComponent(code)}/`,
+        params: q ? { q } : {},
+      }),
+      providesTags: ['Zonal', 'MPP'],
+    }),
+
+    /** Take a point off whoever holds it, so it shows as needing a Mait. */
+    unassignZonalMpp: builder.mutation<
+      {
+        moved_from: { sahayak_vendor_code: string; name: string } | null;
+        already_unassigned: boolean;
+      },
+      string
+    >({
+      query: code => ({
+        url: `/zonal/mpps/${encodeURIComponent(code)}/unassign/`,
+        method: 'POST',
+      }),
+      invalidatesTags: ['Zonal', 'MPP'],
+    }),
+
+    /** Correct a Mait's number — their sign-in, so the server checks it the portal's way. */
+    setZonalMaitMobile: builder.mutation<
+      { mait: ZonalHolder; before: string },
+      { vendorCode: string; mobileNo: string; expectedMobile: string }
+    >({
+      query: ({ vendorCode, mobileNo, expectedMobile }) => ({
+        url: `/zonal/maits/${encodeURIComponent(vendorCode)}/mobile/`,
+        method: 'POST',
+        body: { mobile_no: mobileNo, expected_mobile: expectedMobile },
+      }),
+      invalidatesTags: ['Zonal', 'MPP'],
+    }),
+
+    /** Correct a member's number, with a reason — locked against SAP once the office sets it. */
+    setZonalMemberMobile: builder.mutation<
+      { member: ZonalMember; shared_with: { member_code: string; member_name: string }[] },
+      { memberCode: string; mobileNo: string; expectedMobile: string; reason: string }
+    >({
+      query: ({ memberCode, mobileNo, expectedMobile, reason }) => ({
+        url: `/zonal/members/${encodeURIComponent(memberCode)}/mobile/`,
+        method: 'POST',
+        body: { mobile_no: mobileNo, expected_mobile: expectedMobile, reason },
+      }),
+      invalidatesTags: ['Zonal', 'MPP', 'Member'],
     }),
 
     getAiEvent: builder.query<AdminAiEventDetail, number>({
@@ -1964,6 +2039,11 @@ export const {
   useLazyListZonalMaitsQuery,
   useZonalLookupQuery,
   useAssignZonalMppMutation,
+  useListZonalMppsQuery,
+  useGetZonalMppQuery,
+  useUnassignZonalMppMutation,
+  useSetZonalMaitMobileMutation,
+  useSetZonalMemberMobileMutation,
   usePasswordLoginMutation,
   usePasswordResetRequestMutation,
   usePasswordResetVerifyMutation,

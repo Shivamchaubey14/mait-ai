@@ -7229,6 +7229,182 @@ paths:
                 type: object
                 additionalProperties: {}
           description: ''
+  /api/v1/zonal/maits/{vendor_code}/mobile/:
+    post:
+      operationId: zonal_mait_mobile
+      description: 'The number is the Mait''s sign-in — their OTP goes to it — so
+        it is checked as the portal checks it: ten digits starting 6–9, and never
+        a number another Mait already uses. Send `expected_mobile`, the number on
+        screen; if it has changed since, the answer is `409`. Only a Mait covering
+        at least one MPP in the manager''s zone can be corrected here; anyone else
+        is a `404`. Audited with both numbers.'
+      summary: Correct a Mait's mobile number
+      parameters:
+      - in: path
+        name: vendor_code
+        schema:
+          type: string
+        required: true
+      tags:
+      - zonal
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MaitMobileRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MaitMobileRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MaitMobileRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/zonal/members/{member_code}/mobile/:
+    post:
+      operationId: zonal_member_mobile
+      description: 'The portal''s Members-screen change, from the handset: a `reason`
+        is required, send `expected_mobile` (the number on screen; `409` if it has
+        changed since), and the number becomes `mobile_source: office`, which no member-master
+        upload replaces. Audited with both numbers masked. `shared_with` lists other
+        members already on the number — a warning, since a household often shares
+        a phone. A member outside the manager''s zone is a `404`.'
+      summary: Correct a member's mobile number
+      parameters:
+      - in: path
+        name: member_code
+        schema:
+          type: string
+        required: true
+      tags:
+      - zonal
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemberMobileChangeRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MemberMobileChangeRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MemberMobileChangeRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/zonal/mpps/:
+    get:
+      operationId: zonal_mpps_list
+      description: |-
+        The handset twin of the portal's MPPs screen: the zone's live collection points, a page at a time, each with the Mait who holds it (or `null`) and how many members it has.
+
+        `filter` is `all` (default), `unassigned` (held by nobody) or `blocked` (held by a Mait who has never been activated, so nothing can be recorded there). `q` matches the MPP's TR code or name, or the holder's name or vendor code. `summary` counts the whole zone, whatever the filter, so the chips can carry their numbers.
+      summary: Every MPP in the zone, with the Mait it is mapped to
+      parameters:
+      - in: query
+        name: filter
+        schema:
+          type: string
+          enum:
+          - all
+          - blocked
+          - unassigned
+      - in: query
+        name: limit
+        schema:
+          type: integer
+      - in: query
+        name: offset
+        schema:
+          type: integer
+      - in: query
+        name: q
+        schema:
+          type: string
+      tags:
+      - zonal
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/zonal/mpps/{mpp_code}/:
+    get:
+      operationId: zonal_mpp_retrieve
+      description: 'Everything the point''s sheet shows: the point, the Mait who holds
+        it, and its members with their mobile numbers (at most 200; `q` narrows by
+        name, code or number). Outside the zone is a `404`.'
+      summary: 'One MPP in the zone: its Mait and its members'
+      parameters:
+      - in: path
+        name: mpp_code
+        schema:
+          type: string
+        required: true
+      - in: query
+        name: q
+        schema:
+          type: string
+      tags:
+      - zonal
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/zonal/mpps/{mpp_code}/unassign/:
+    post:
+      operationId: zonal_mpp_unassign
+      description: 'Leaves the point with no Mait, so it shows as needing one rather
+        than sitting on the wrong round. Its members leave the previous Mait''s app
+        with it. Audited, naming who held it. A point already held by nobody answers
+        `already_unassigned: true`.'
+      summary: Take an MPP off whoever holds it
+      parameters:
+      - in: path
+        name: mpp_code
+        schema:
+          type: string
+        required: true
+      tags:
+      - zonal
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
   /api/v1/zonal/stock/:
     get:
       operationId: zonal_stock_retrieve
@@ -10005,6 +10181,20 @@ components:
       - qty_available
       - straw_unique_no
       - updated_at
+    MaitMobileRequest:
+      type: object
+      description: A Mait's number, by the portal editor's rules — it is the number
+        their OTP goes to.
+      properties:
+        mobile_no:
+          type: string
+          minLength: 1
+          maxLength: 20
+        expected_mobile:
+          type: string
+          maxLength: 20
+      required:
+      - mobile_no
     MaitStockCreditRequest:
       type: object
       description: |-
