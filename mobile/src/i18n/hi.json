@@ -3716,7 +3716,7 @@
     "assignHeldBy": "{{name}} के पास",
     "assignFree": "किसी को नहीं सौंपा",
     "assignAlreadyTheirs": "पहले से इनके पास",
-    "assignNoMatch": "“{{query}}” से आपके ज़ोन में कोई MPP नहीं मिला",
+    "assignNoMatch": "“{{query}}” से कोई MPP नहीं मिला",
     "assignPickedLabel": "सौंपने के लिए",
     "assignRemove": "{{mpp}} हटाएँ",
     "assignButtonCount_one": "{{count}} MPP सौंपें",

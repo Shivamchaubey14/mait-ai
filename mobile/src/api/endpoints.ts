@@ -245,10 +245,18 @@ export const maitaiApi = api.injectEndpoints({
     // ---- master data ---------------------------------------------------------------
     // The server already scopes these to the signed-in Mait, so the app never sends a
     // "which Mait am I" filter — one that could be omitted or altered.
-    listMpps: builder.query<Paginated<MPP>, { search?: string } | void>({
+    /**
+     * The MPP directory. `network` searches every zone rather than the caller's own — the Mait
+     * editor's picker, honoured by the server only for an account holding Maits or Assignment.
+     */
+    listMpps: builder.query<Paginated<MPP>, { search?: string; network?: boolean } | void>({
       query: args => ({
         url: '/mpp/',
-        params: { limit: 100, ...(args?.search ? { search: args.search } : {}) },
+        params: {
+          limit: 100,
+          ...(args?.search ? { search: args.search } : {}),
+          ...(args?.network ? { network: 1 } : {}),
+        },
       }),
       providesTags: ['MPP'],
     }),

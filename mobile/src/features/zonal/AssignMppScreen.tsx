@@ -11,9 +11,8 @@
  * here yet. Then *which point* — the MPP (TR) code, typed, because a manager reads it off a
  * crate and a picker of three thousand points is slower than a keyboard.
  *
- * **The server owns the scope.** A code outside the manager's zone comes back "no such MPP in
- * your zone", the same answer a code that is pure fiction gets — the screen never has to know
- * the rule, only to show what the server said. And the move is absolute: the point leaves
+ * **Any MPP, any zone**, as a Super Admin sees it: a Mait's round crosses zone boundaries, so
+ * the suggestions search the whole network and each says who holds the point now. And the move is absolute: the point leaves
  * whoever held it, which is why the answer names them, so a manager sees whose round changed.
  */
 
@@ -76,7 +75,7 @@ export default function AssignMppScreen(): React.JSX.Element {
   const [assign] = useAssignZonalMppMutation();
 
   /**
-   * The zone's points matching what is typed, with whoever holds each — asked as the manager
+   * Every point matching what is typed, in any zone, with whoever holds each — asked as the manager
    * types, a moment after they pause, so the list keeps up without a request per keystroke.
    * It used to be a code typed blind and assigned to find out whose it had been.
    */

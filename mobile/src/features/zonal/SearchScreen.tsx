@@ -13,9 +13,8 @@
  *
  * Read-only on purpose. Moving a point is a decision with farmers on the end of it, and it has
  * its own screen; this one is for the manager working out what the situation *is* before they
- * change it. Scoped by the server to the manager's own zones for points, and across every
- * active Mait for people — a manager may want to read back the coverage of one who holds
- * nothing here yet.
+ * change it. Across the whole network for both points and people, as a Super Admin sees it —
+ * a Mait's round crosses zone boundaries.
  */
 
 import React, { useEffect, useState } from 'react';

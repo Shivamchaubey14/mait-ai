@@ -21,7 +21,8 @@ So this is the third app on the same handset login, beside the Mait's and the st
 * ``GET /zonal/events/{id}/`` — one insemination, whole: the portal's AI event detail (W6)
   as one answer rather than three, for a manager standing in the village it happened in.
 * ``GET /zonal/maits/`` — the Maits a manager can assign a collection point to.
-* ``POST /zonal/assignments/`` — hand one MPP to one Mait, by the codes on a screen (W19).
+* ``POST /zonal/assignments/`` — hand one MPP (from any zone) to one Mait, by the codes on a
+  screen (W19).
 
 **The only write here is assignment, and it earns the exception.** Approving and rejecting
 still stay on ``/indents/{id}/approve|reject/`` — that decision's state machine, store routing
@@ -86,7 +87,7 @@ def _mait_row(mait) -> dict:
 
 
 def _mpp_row(mpp) -> dict:
-    """A collection point as the search screen draws it: its name, where it sits, and who holds it."""
+    """A collection point as the search screen draws it: its name, plant, and who holds it."""
     return {
         "mpp_code": mpp.mpp_code,
         "mpp_name": mpp.mpp_name,
@@ -466,11 +467,10 @@ def zonal_maits(request):
         "collection point they hold — its TR code and its name — so a manager can read back "
         "the round. **Type an MPP's TR code** (or part of its name) and `mpps` carries the "
         "point with the Mait it is assigned to, or `null` where it is held by nobody.\n\n"
-        "The point lookup is scoped to the manager's own zones — a code outside them simply "
-        "does not appear, the same silence the assign screen gives it. The Mait lookup is "
-        "across every active Mait, because a manager may want to read back the coverage of one "
-        "who holds nothing here yet. An empty `q` returns two empty lists rather than the "
-        "whole network."
+        "Both halves search the whole network, as a Super Admin sees it: a Mait's round "
+        "crosses zone boundaries, so a manager can type any MPP code and read back who holds "
+        "it, and read back the coverage of a Mait who holds nothing in their zone yet. An "
+        "empty `q` returns two empty lists rather than the whole network."
     ),
     parameters=[
         OpenApiParameter(
@@ -485,7 +485,6 @@ def zonal_maits(request):
 @api_view(["GET"])
 @permission_classes([IsZonalManager])
 def zonal_lookup(request):
-    codes = scope_of(request)
     query = (request.query_params.get("q") or "").strip()
     if not query:
         return Response({"maits": [], "mpps": [], "scope": scope_note(request)})
@@ -499,14 +498,14 @@ def zonal_lookup(request):
         .order_by("name")[:25]
     )
 
-    # Which point, by its TR code or its name — scoped to this manager's zones. A code outside
-    # them does not appear, which is the same answer the assign screen gives a foreign code.
-    points = MPP.objects.select_related("mait").filter(
-        Q(mpp_code__icontains=query) | Q(mpp_name__icontains=query)
+    # Which point, by its TR code or its name — across every zone, as a Super Admin sees it.
+    # A Mait's round crosses zone boundaries, so a manager must be able to type any code and
+    # read back who holds it; the portal's Mait editor searches the network the same way.
+    points = (
+        MPP.objects.select_related("mait")
+        .filter(Q(mpp_code__icontains=query) | Q(mpp_name__icontains=query))
+        .order_by("mpp_code")[:25]
     )
-    if codes is not None:
-        points = points.filter(plant_code__in=codes)
-    points = points.order_by("mpp_code")[:25]
 
     return Response(
         {
@@ -524,10 +523,9 @@ def zonal_lookup(request):
         "Assign one MPP, by its code, to one Mait, by their Sahayak vendor code — the "
         "phone-side of the portal's Assignment screen (W19), one point at a time rather than "
         "a workbook.\n\n"
-        "**Scoped to the MPP, not the Mait.** A manager may only move a collection point that "
-        "reports into their own zone; a code outside it is a `404`, because whether a point "
-        "exists in the next zone along is not this account's to learn. The Mait on the other "
-        "end may be any active Mait — a point is a thing of the zone, a Mait is not.\n\n"
+        "**Any MPP, any active Mait.** As in the portal's Mait editor, a manager may hand a "
+        "point from any zone, because a Mait's round crosses zone boundaries. An unknown code "
+        "is a `404`.\n\n"
         "The move is absolute: the point leaves whoever held it before and its members go "
         "with it (SRS §6.2.2–6.2.3). The previous holder is named back in `moved_from` so the "
         "screen can say whose round just changed."
@@ -543,8 +541,6 @@ def zonal_assign(request):
     vendor_code = serializer.validated_data["sahayak_vendor_code"]
     mpp_code = serializer.validated_data["mpp_code"]
 
-    codes = scope_of(request)
-
     try:
         mait = Mait.objects.get(sahayak_vendor_code__iexact=vendor_code, is_active=True)
     except Mait.DoesNotExist:
@@ -553,17 +549,14 @@ def zonal_assign(request):
             status=status.HTTP_404_NOT_FOUND,
         )
 
-    # The MPP is looked up inside the manager's scope. A code outside their zone is reported
-    # as "not found" rather than "forbidden": the same answer a code that is pure fiction
-    # gets, so neither one tells a manager a point exists in a zone that is not theirs.
-    mpps = MPP.objects.select_related("mait")
-    if codes is not None:
-        mpps = mpps.filter(plant_code__in=codes)
+    # Any MPP in the network, as the portal's Mait editor allows: a manager hands a village
+    # across a zone boundary when a Mait's round crosses it. The move is audited below with
+    # who held it before, so a point taken from the next zone along is on the record.
     try:
-        mpp = mpps.get(mpp_code__iexact=mpp_code)
+        mpp = MPP.objects.select_related("mait").get(mpp_code__iexact=mpp_code)
     except MPP.DoesNotExist:
         return Response(
-            {"mpp_code": ["No such MPP in your zone."]},
+            {"mpp_code": ["No MPP with this code."]},
             status=status.HTTP_404_NOT_FOUND,
         )
 

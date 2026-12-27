@@ -16,7 +16,7 @@ from django.http import FileResponse, Http404, HttpResponse
 from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import OpenApiParameter, extend_schema
+from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from rest_framework import filters, mixins, serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.parsers import FormParser, MultiPartParser
@@ -35,8 +35,7 @@ from apps.payments.models import OTPLog
 from apps.payments.services import issue_otp, verify_otp
 
 from . import columns as cols
-from . import sap_order
-from . import sugam_compile
+from . import sap_order, sugam_compile
 from .exports import COLUMNS as export_columns
 from .exports import non_member_workbook_response, with_last_known_position
 from .identity import aadhaar_clash, mobile_clash
@@ -505,6 +504,22 @@ class MasterUploadViewSet(
 
 
 @extend_schema(tags=["master-data"])
+@extend_schema_view(
+    list=extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="network",
+                type=bool,
+                required=False,
+                description=(
+                    "`1` to search every zone rather than the caller's own — the Mait "
+                    "editor's MPP picker. Honoured only for an office account holding the "
+                    "Maits or Assignment section; ignored for anyone else."
+                ),
+            )
+        ]
+    )
+)
 class MPPViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
     """MPP directory (SRS §9.3)."""
 
@@ -532,8 +547,11 @@ class MPPViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
         if mait is not None and not user.is_admin:
             queryset = queryset.filter(mait=mait)
         # And an office account to its zones. `plant_code` on the MPP itself, so this is the
-        # one model where the scope needs no join at all.
-        queryset = apply_scope(queryset, self.request, "plant_code")
+        # one model where the scope needs no join at all — unless the Mait editor is asking
+        # (`_network_wide`): coverage can be handed out across zones, so its picker must be
+        # able to find an MPP in any of them.
+        if not self._network_wide():
+            queryset = apply_scope(queryset, self.request, "plant_code")
         if self.action in ("retrieve", "list"):
             # A Mait sees the count of *active* members, matching the active-only member list
             # the field app opens for an MPP; an admin sees the full count for management.
@@ -545,6 +563,25 @@ class MPPViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gene
                 member_filter = Count("members")
             queryset = queryset.annotate(member_count=member_filter)
         return queryset
+
+    def _network_wide(self) -> bool:
+        """
+        Whether this read skips the zone scope: ``?network=1``, from an account that assigns.
+
+        The Mait editor (Maits and Assignment screens) already saves any MPP code, whatever
+        zone it reports into — a zonal user hands a village across the boundary when a Mait's
+        round crosses it. Its picker was scoped all the same, so an MPP in another zone could
+        be typed but never found. Only an office account holding Maits or Assignment may ask,
+        and only for reading the directory; everything else stays zone-scoped.
+        """
+        if self.request.query_params.get("network") not in ("1", "true"):
+            return False
+        user = self.request.user
+        return bool(
+            user.is_authenticated
+            and user.is_admin
+            and user.can_view_section(PortalSection.MAITS, PortalSection.ASSIGNMENTS)
+        )
 
     def get_serializer_class(self):
         if self.action == "assign_mait":
