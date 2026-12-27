@@ -29,6 +29,7 @@ import { RouteTransitionHost, useRouteTransition } from '@/components/routeTrans
 import AllEventsScreen from '@/features/zonal/AllEventsScreen';
 import ApprovalScreen from '@/features/zonal/ApprovalScreen';
 import AssignMppScreen from '@/features/zonal/AssignMppScreen';
+import CoverageScreen from '@/features/zonal/CoverageScreen';
 import DashboardScreen from '@/features/zonal/DashboardScreen';
 import EventScreen from '@/features/zonal/EventScreen';
 import HistoryScreen from '@/features/zonal/HistoryScreen';
@@ -74,6 +75,10 @@ export default function ZonalNavigator(): React.JSX.Element {
   const [assigning, setAssigning] = useState(false);
   /** Over *Profile* as well: the read-only lookup, a Mait to their points and back. */
   const [searching, setSearching] = useState(false);
+  /** Over *Profile* too: the zone's coverage map — every MPP, its Mait, and the numbers. */
+  const [mapping, setMapping] = useState(false);
+  /** Over the map: one MPP's sheet. Back closes it before the map. */
+  const [mapPoint, setMapPoint] = useState<string | null>(null);
 
   // The badge on Indents is live like every screen, and the whole app is marked stale the
   // moment it comes back to the front — see `features/zonal/live`.
@@ -113,12 +118,20 @@ export default function ZonalNavigator(): React.JSX.Element {
       transition.back(() => setSearching(false));
       return true;
     }
+    if (mapPoint !== null) {
+      setMapPoint(null);
+      return true;
+    }
+    if (mapping) {
+      transition.back(() => setMapping(false));
+      return true;
+    }
     if (tab !== 'zonalHome') {
       transition.back(() => setTab('zonalHome'));
       return true;
     }
     return false;
-  }, [allEvents, assigning, searching, event, open, tab, transition]);
+  }, [allEvents, assigning, searching, mapping, mapPoint, event, open, tab, transition]);
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', goBack);
@@ -146,6 +159,10 @@ export default function ZonalNavigator(): React.JSX.Element {
     screen = <AssignMppScreen />;
   } else if (searching) {
     screen = <SearchScreen />;
+  } else if (mapping) {
+    screen = (
+      <CoverageScreen point={mapPoint} onOpen={setMapPoint} onClose={() => setMapPoint(null)} />
+    );
   } else if (open) {
     screen = (
       <ApprovalScreen
@@ -177,6 +194,7 @@ export default function ZonalNavigator(): React.JSX.Element {
         onOpenEvents={() => transition.go('zonalEvents', () => setAllEvents(true))}
         onOpenAssign={() => transition.go('zonalAssign', () => setAssigning(true))}
         onOpenSearch={() => transition.go('zonalSearch', () => setSearching(true))}
+        onOpenCoverage={() => transition.go('zonalCoverage', () => setMapping(true))}
       />
     );
   } else {
@@ -200,7 +218,15 @@ export default function ZonalNavigator(): React.JSX.Element {
         pending={home.data?.waiting ?? 0}
         active={pendingTab ?? tab}
         onChange={next => {
-          if (next === tab && !open && event === null && !allEvents && !assigning && !searching) {
+          if (
+            next === tab &&
+            !open &&
+            event === null &&
+            !allEvents &&
+            !assigning &&
+            !searching &&
+            !mapping
+          ) {
             return;
           }
           transition.go(TAB_ROUTE[next], () => {
@@ -209,6 +235,8 @@ export default function ZonalNavigator(): React.JSX.Element {
             setAllEvents(false);
             setAssigning(false);
             setSearching(false);
+            setMapping(false);
+            setMapPoint(null);
             setTab(next);
           });
         }}

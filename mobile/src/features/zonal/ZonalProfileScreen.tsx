@@ -107,6 +107,7 @@ export default function ZonalProfileScreen({
   onOpenEvents,
   onOpenAssign,
   onOpenSearch,
+  onOpenCoverage,
 }: {
   /** The list of every insemination in the zone, by date. */
   onOpenEvents: () => void;
@@ -114,6 +115,8 @@ export default function ZonalProfileScreen({
   onOpenAssign: () => void;
   /** The read-only lookup: a Mait to their points, a point to its Mait. */
   onOpenSearch: () => void;
+  /** The coverage map: every MPP in the zone with its Mait, and the numbers behind them. */
+  onOpenCoverage: () => void;
 }): React.JSX.Element {
   const { t } = useTranslation();
   const dispatch = useAppDispatch();
@@ -165,6 +168,25 @@ export default function ZonalProfileScreen({
             <AppText style={styles.doorText}>{t('zonal.allEventsBody')}</AppText>
           </View>
           <Ionicons name="chevron-forward" size={18} color={colors.info} />
+        </Pressable>
+
+        {/* The zone's coverage map: every MPP with the Mait it is mapped to — reassign a point,
+            take it off a Mait, correct a Mait's or a member's number. The manager's green, as
+            the other write beside it. */}
+        <Pressable
+          accessibilityRole="button"
+          onPress={onOpenCoverage}
+          style={({ pressed }) => [styles.assignDoor, pressed && styles.doorPressed]}
+          testID="zonal-profile-coverage"
+        >
+          <View style={styles.assignChip}>
+            <Ionicons name="map" size={20} color={colors.surface} />
+          </View>
+          <View style={styles.rowBody}>
+            <AppText style={styles.assignTitle}>{t('zonal.coverageTitle')}</AppText>
+            <AppText style={styles.doorText}>{t('zonal.coverageDoorBody')}</AppText>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color={colors.primary} />
         </Pressable>
 
         {/* The read-only lookup beside the write: a Mait to the points they hold, a point to the

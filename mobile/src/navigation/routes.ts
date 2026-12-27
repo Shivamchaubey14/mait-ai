@@ -59,6 +59,7 @@ export type RouteKey =
   | 'zonalEvents'
   | 'zonalAssign'
   | 'zonalSearch'
+  | 'zonalCoverage'
   | 'zonalProfile';
 
 export interface RouteMeta {
@@ -138,6 +139,11 @@ export const ROUTES: Record<RouteKey, RouteMeta> = {
     title: 'route.zonalSearch',
     context: 'route.zonalSearchContext',
   },
+  zonalCoverage: {
+    icon: 'map',
+    title: 'route.zonalCoverage',
+    context: 'route.zonalCoverageContext',
+  },
   zonalProfile: { icon: 'person', title: 'nav.settings', context: 'route.zonalProfileContext' },
 };
 
@@ -191,6 +197,8 @@ const ANNOUNCED: readonly RouteKey[] = [
   'zonalEvents',
   // The assign screen, opened from Profile like the events list.
   'zonalAssign',
+  // The coverage map, opened from Profile the same way.
+  'zonalCoverage',
 ];
 
 export function announces(key: RouteKey): boolean {

@@ -8,6 +8,13 @@ away from it. The manager's decisions themselves post to ``indents/`` — see ``
 
 from django.urls import path
 
+from .coverage import (
+    zonal_mait_mobile,
+    zonal_member_mobile,
+    zonal_mpp,
+    zonal_mpps,
+    zonal_unassign,
+)
 from .views import (
     zonal_approvals,
     zonal_assign,
@@ -36,4 +43,14 @@ urlpatterns = [
     path("zonal/maits/", zonal_maits, name="zonal-maits"),
     path("zonal/lookup/", zonal_lookup, name="zonal-lookup"),
     path("zonal/assignments/", zonal_assign, name="zonal-assign"),
+    # The zone's coverage map and the numbers behind it — see ``coverage``.
+    path("zonal/mpps/", zonal_mpps, name="zonal-mpps"),
+    path("zonal/mpps/<str:mpp_code>/", zonal_mpp, name="zonal-mpp"),
+    path("zonal/mpps/<str:mpp_code>/unassign/", zonal_unassign, name="zonal-unassign"),
+    path("zonal/maits/<str:vendor_code>/mobile/", zonal_mait_mobile, name="zonal-mait-mobile"),
+    path(
+        "zonal/members/<str:member_code>/mobile/",
+        zonal_member_mobile,
+        name="zonal-member-mobile",
+    ),
 ]
