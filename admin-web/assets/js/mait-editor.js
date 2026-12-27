@@ -294,7 +294,9 @@ window.MaitAI = window.MaitAI || {};
 
   function suggestRow(mpp, index) {
     const taken = state.codes.indexOf(mpp.mpp_code) >= 0;
-    const where = [mpp.village_code, mpp.tehsil_code].filter(Boolean).join(' · ');
+    // The plant first: with every zone searchable, which dairy a point reports into is what
+    // tells two villages of the same name apart.
+    const where = [mpp.plant_name, mpp.village_code, mpp.tehsil_code].filter(Boolean).join(' · ');
     return (
       '<button class="suggest__row" type="button" role="option" aria-selected="' +
       (index === state.suggestAt) +
@@ -368,7 +370,10 @@ window.MaitAI = window.MaitAI || {};
 
     const mine = (state.suggestSeq = (state.suggestSeq || 0) + 1);
     MaitAI.api
-      .mpps({ search: text, limit: SUGGEST_LIMIT })
+      // Every zone, not only the caller's: coverage is handed across zone boundaries (a
+      // zonal user giving a Mait a village that reports into the next plant), and the save
+      // already accepts any code — so the picker must be able to find any of them.
+      .mpps({ search: text, limit: SUGGEST_LIMIT, network: 1 })
       .done(function (page) {
         if (mine !== state.suggestSeq || !state.mait) {
           return;

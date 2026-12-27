@@ -5316,6 +5316,13 @@ paths:
         name: mait
         schema:
           type: integer
+      - in: query
+        name: network
+        schema:
+          type: boolean
+        description: '`1` to search every zone rather than the caller''s own — the
+          Mait editor''s MPP picker. Honoured only for an office account holding the
+          Maits or Assignment section; ignored for anyone else.'
       - name: offset
         required: false
         in: query
@@ -7003,7 +7010,7 @@ paths:
       description: |-
         Assign one MPP, by its code, to one Mait, by their Sahayak vendor code — the phone-side of the portal's Assignment screen (W19), one point at a time rather than a workbook.
 
-        **Scoped to the MPP, not the Mait.** A manager may only move a collection point that reports into their own zone; a code outside it is a `404`, because whether a point exists in the next zone along is not this account's to learn. The Mait on the other end may be any active Mait — a point is a thing of the zone, a Mait is not.
+        **Any MPP, any active Mait.** As in the portal's Mait editor, a manager may hand a point from any zone, because a Mait's round crosses zone boundaries. An unknown code is a `404`.
 
         The move is absolute: the point leaves whoever held it before and its members go with it (SRS §6.2.2–6.2.3). The previous holder is named back in `moved_from` so the screen can say whose round just changed.
       summary: Hand a collection point to a Mait
@@ -7177,7 +7184,7 @@ paths:
 
         **Search a Mait** by name or Sahayak vendor code and `maits` carries them with every collection point they hold — its TR code and its name — so a manager can read back the round. **Type an MPP's TR code** (or part of its name) and `mpps` carries the point with the Mait it is assigned to, or `null` where it is held by nobody.
 
-        The point lookup is scoped to the manager's own zones — a code outside them simply does not appear, the same silence the assign screen gives it. The Mait lookup is across every active Mait, because a manager may want to read back the coverage of one who holds nothing here yet. An empty `q` returns two empty lists rather than the whole network.
+        Both halves search the whole network, as a Super Admin sees it: a Mait's round crosses zone boundaries, so a manager can type any MPP code and read back who holds it, and read back the coverage of a Mait who holds nothing in their zone yet. An empty `q` returns two empty lists rather than the whole network.
       summary: Look up a Mait's points, or a point's Mait
       parameters:
       - in: query

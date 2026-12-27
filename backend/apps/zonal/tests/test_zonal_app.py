@@ -589,15 +589,15 @@ class TestLookup:
         assert hit["mpp_name"] == mpp.mpp_name
         assert hit["mait"]["name"] == "Ayodhya Mait"
 
-    def test_a_point_in_another_zone_does_not_appear(self, network):
+    def test_a_point_in_another_zone_is_found_with_its_holder(self, network):
+        """Like a Super Admin: any code, any zone, and who holds it."""
         manager = office_account("zonal-ayodhya", zone=network["AYODHYA"]["zone"])
         other = network["BAHRAICH"]["mait"].mpps.get()
 
         body = auth(manager).get(LOOKUP, {"q": other.mpp_code}).json()
 
-        # The point is real, but not in this manager's zone — so it is simply not there, the
-        # same silence the assign screen gives a foreign code.
-        assert all(p["mpp_code"] != other.mpp_code for p in body["mpps"])
+        hit = next(p for p in body["mpps"] if p["mpp_code"] == other.mpp_code)
+        assert hit["mait"]["name"] == "Bahraich Mait"
 
     def test_an_empty_query_returns_nothing_rather_than_the_network(self, network):
         manager = office_account("zonal-ayodhya", zone=network["AYODHYA"]["zone"])
@@ -658,7 +658,8 @@ class TestAssignment:
         mpp.refresh_from_db()
         assert mpp.mait_id == target.id
 
-    def test_a_manager_cannot_reach_a_point_in_another_zone(self, network):
+    def test_a_manager_can_take_a_point_from_another_zone(self, network):
+        """As in the portal's Mait editor: a Mait's round may cross a zone boundary."""
         manager = office_account("zonal-ayodhya", zone=network["AYODHYA"]["zone"])
         other = network["BAHRAICH"]["mait"].mpps.get()
         target = MaitFactory(name="New Ayodhya Mait")
@@ -667,11 +668,18 @@ class TestAssignment:
             ASSIGN,
             {"sahayak_vendor_code": target.sahayak_vendor_code, "mpp_code": other.mpp_code},
         )
-        # A 404, not a 403: the manager never learns the point exists elsewhere, and nothing
-        # moved.
-        assert response.status_code == 404
+        assert response.status_code == 200
+        assert response.json()["moved_from"]["name"] == "Bahraich Mait"
         other.refresh_from_db()
-        assert other.mait_id == network["BAHRAICH"]["mait"].id
+        assert other.mait_id == target.id
+
+    def test_an_unknown_mpp_is_refused(self, network):
+        manager = office_account("zonal-ayodhya", zone=network["AYODHYA"]["zone"])
+        target = MaitFactory(name="New Ayodhya Mait")
+        response = auth(manager).post(
+            ASSIGN, {"sahayak_vendor_code": target.sahayak_vendor_code, "mpp_code": "NOPE99"}
+        )
+        assert response.status_code == 404
 
     def test_an_unknown_mait_is_refused(self, network):
         manager = office_account("zonal-ayodhya", zone=network["AYODHYA"]["zone"])

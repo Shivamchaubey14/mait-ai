@@ -9,6 +9,14 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Zonal users find any MPP, in any zone, when assigning.** The Mait editor's MPP search (on
+  Maits and Assignment, web and mobile admin) used to show only the user's own zone, so a
+  Bahraich user typing another zone's code (e.g. 011148) got nothing even though saving it
+  would have worked. It now searches every zone and shows the plant and who holds each MPP,
+  the way a Super Admin sees it (`/mpp/?network=1`, honoured only for an account holding Maits
+  or Assignment). The zonal manager app's Search and Assign screens do the same: any MPP code,
+  any zone, with its current Mait; assigning it moves it, audited with who held it.
+
 - **MPPs & Maits in the zonal manager app.** A new door on the zonal doctor's Profile opens
   the zone's coverage map: every live MPP in their zone with the Mait it is mapped to, coloured
   by state (green working, red held by a Mait who was never activated, yolk needing a Mait),
