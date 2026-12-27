@@ -3703,7 +3703,7 @@
     "assignHeldBy": "With {{name}}",
     "assignFree": "Not assigned to anyone",
     "assignAlreadyTheirs": "Already theirs",
-    "assignNoMatch": "No MPP in your zone matches “{{query}}”",
+    "assignNoMatch": "No MPP matches “{{query}}”",
     "assignPickedLabel": "To assign",
     "assignRemove": "Remove {{mpp}}",
     "assignButtonCount_one": "Assign {{count}} MPP",

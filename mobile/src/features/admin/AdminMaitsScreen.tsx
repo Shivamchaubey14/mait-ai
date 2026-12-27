@@ -368,7 +368,8 @@ export function Editor({
   // A code says nothing about which village it is, and the admin on the phone is working from a
   // name — so typing asks the server what matches, and every row says who holds it today.
   const term = useDebounced(adding.trim(), 220);
-  const lookup = useListMppsQuery(term.length >= 2 ? { search: term } : undefined, {
+  // Every zone: coverage can cross a zone boundary, and the save accepts any code.
+  const lookup = useListMppsQuery(term.length >= 2 ? { search: term, network: true } : undefined, {
     skip: term.length < 2,
   });
   const suggestions = term.length >= 2 ? (lookup.data?.results ?? []).slice(0, SUGGEST_LIMIT) : [];
@@ -609,6 +610,7 @@ export function Editor({
                     </AppText>
                     <AppText style={styles.suggestMeta}>
                       {[
+                        mpp.plant_name,
                         mpp.village_code,
                         mpp.tehsil_code,
                         t('admin.maits.members', {

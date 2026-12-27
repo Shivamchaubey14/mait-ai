@@ -1603,7 +1603,7 @@ describe('AssignMppScreen', () => {
         return jsonResponse(HITS);
       }
       if (input.url.includes('/zonal/assignments/')) {
-        return jsonResponse({ mpp_code: ['No such MPP in your zone.'] }, 404);
+        return jsonResponse({ mpp_code: ['No MPP with this code.'] }, 404);
       }
       return undefined;
     });
@@ -1616,9 +1616,7 @@ describe('AssignMppScreen', () => {
     fireEvent.press(screen.getByTestId('assign-submit'));
 
     await waitFor(() => expect(screen.getByTestId('assign-result-009002')).toBeTruthy());
-    expect(screen.getByTestId('assign-result-009002')).toHaveTextContent(
-      /No such MPP in your zone/,
-    );
+    expect(screen.getByTestId('assign-result-009002')).toHaveTextContent(/No MPP with this code/);
     // Still a chip, to be put right and sent again.
     expect(screen.getByTestId('assign-chips')).toHaveTextContent(/009002/);
   });
