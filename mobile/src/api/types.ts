@@ -1874,6 +1874,56 @@ export interface AssignResult {
   already_assigned: boolean;
 }
 
+/** Who holds a point on the coverage map, and whether they can sign in to work it. */
+export interface ZonalHolder {
+  id: number;
+  name: string;
+  sahayak_vendor_code: string;
+  mobile_no: string;
+  /** A login exists. A point held by a Mait without one records nothing — "blocked". */
+  activated: boolean;
+}
+
+/** One collection point on the zone's coverage map (GET /zonal/mpps/). */
+export interface ZonalMapPoint {
+  mpp_code: string;
+  mpp_name: string;
+  plant_name: string;
+  mobile_no: string;
+  sahayak_name: string;
+  member_count: number | null;
+  mait: ZonalHolder | null;
+}
+
+export type ZonalMapFilter = 'all' | 'unassigned' | 'blocked';
+
+/** A page of the zone's coverage map; `summary` counts the whole zone, whatever the filter. */
+export interface ZonalMapPage {
+  count: number;
+  offset: number;
+  limit: number;
+  summary: { total: number; unassigned: number; blocked: number };
+  results: ZonalMapPoint[];
+  scope: { scoped: boolean; zones: string[]; plant_codes: string[] | null };
+}
+
+/** A member under one point, with the number payment and verification OTPs go to. */
+export interface ZonalMember {
+  id: number;
+  member_code: string;
+  member_name: string;
+  father_husband_name: string;
+  mobile_no: string;
+  mobile_source: string;
+}
+
+/** One point's sheet: the point, its Mait and its members (GET /zonal/mpps/{code}/). */
+export interface ZonalPointDetail {
+  mpp: ZonalMapPoint;
+  members: ZonalMember[];
+  members_shown_max: number;
+}
+
 /** One day of the trend, already bucketed by the server so the chart does no arithmetic. */
 export interface ZonalTrendDay {
   date: string;

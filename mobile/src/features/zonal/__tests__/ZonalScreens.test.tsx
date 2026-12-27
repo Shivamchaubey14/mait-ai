@@ -20,6 +20,8 @@ import type {
   ZonalHistory,
   ZonalHome,
   ZonalMait,
+  ZonalMapPage,
+  ZonalPointDetail,
   ZoneStock,
 } from '@api/types';
 import { isoDate } from '@/components/dateRange';
@@ -29,6 +31,7 @@ import { colors, ink, yolk } from '@theme/tokens';
 import AllEventsScreen from '../AllEventsScreen';
 import ApprovalScreen from '../ApprovalScreen';
 import AssignMppScreen from '../AssignMppScreen';
+import CoverageScreen, { cleanMobile } from '../CoverageScreen';
 import DashboardScreen from '../DashboardScreen';
 import EventScreen from '../EventScreen';
 import HistoryScreen from '../HistoryScreen';
@@ -1434,6 +1437,7 @@ describe('ZonalProfileScreen', () => {
         onOpenEvents={jest.fn()}
         onOpenAssign={jest.fn()}
         onOpenSearch={jest.fn()}
+        onOpenCoverage={jest.fn()}
       />,
     );
 
@@ -1458,6 +1462,7 @@ describe('ZonalProfileScreen', () => {
         onOpenEvents={jest.fn()}
         onOpenAssign={onOpenAssign}
         onOpenSearch={jest.fn()}
+        onOpenCoverage={jest.fn()}
       />,
     );
 
@@ -1473,6 +1478,7 @@ describe('ZonalProfileScreen', () => {
         onOpenEvents={jest.fn()}
         onOpenAssign={jest.fn()}
         onOpenSearch={onOpenSearch}
+        onOpenCoverage={jest.fn()}
       />,
     );
 
@@ -1637,5 +1643,179 @@ describe('AssignMppScreen', () => {
     fireEvent.press(screen.getByTestId('assign-submit'));
 
     expect(assigned).not.toHaveBeenCalled();
+  });
+});
+
+describe('CoverageScreen', () => {
+  const HELD = {
+    mpp_code: '001302',
+    mpp_name: 'BARSANA',
+    plant_name: 'AYODHYA BMC',
+    mobile_no: '',
+    sahayak_name: 'Ram Lal',
+    member_count: 12,
+    mait: {
+      id: 4,
+      name: 'Sunil Kumar',
+      sahayak_vendor_code: '5500000054',
+      mobile_no: '9811100045',
+      activated: true,
+    },
+  };
+  const PAGE: ZonalMapPage = {
+    count: 3,
+    offset: 0,
+    limit: 30,
+    summary: { total: 3, unassigned: 1, blocked: 1 },
+    results: [
+      HELD,
+      { ...HELD, mpp_code: '001303', mpp_name: 'KOSI', mait: null },
+      {
+        ...HELD,
+        mpp_code: '001304',
+        mpp_name: 'NANDGAON',
+        mait: { ...HELD.mait, id: 5, name: 'Devi Prasad', activated: false },
+      },
+    ],
+    scope: { scoped: true, zones: ['Ayodhya Zone'], plant_codes: ['1101'] },
+  };
+  const DETAIL: ZonalPointDetail = {
+    mpp: HELD,
+    members: [
+      {
+        id: 1,
+        member_code: 'M0001',
+        member_name: 'Anita Devi',
+        father_husband_name: 'Ram',
+        mobile_no: '9876500001',
+        mobile_source: 'sap',
+      },
+    ],
+    members_shown_max: 200,
+  };
+
+  function route(sent: { url: string; body: unknown }[] = []) {
+    return async (input: Request) => {
+      const url = input.url;
+      if (input.method === 'POST') {
+        const body = await input
+          .clone()
+          .json()
+          .catch(() => null);
+        sent.push({ url, body });
+        if (url.includes('/unassign/')) {
+          return jsonResponse({
+            moved_from: { sahayak_vendor_code: '5500000054', name: 'Sunil Kumar' },
+            already_unassigned: false,
+          });
+        }
+        if (url.includes('/zonal/maits/')) {
+          return jsonResponse({ mait: { ...HELD.mait, mobile_no: '9988776655' }, before: '' });
+        }
+        if (url.includes('/zonal/members/')) {
+          return jsonResponse({ member: DETAIL.members[0], shared_with: [] });
+        }
+      }
+      if (url.includes('/zonal/mpps/001302/')) {
+        return jsonResponse(DETAIL);
+      }
+      if (url.includes('/zonal/mpps/')) {
+        return jsonResponse(PAGE);
+      }
+      return undefined;
+    };
+  }
+
+  it('maps every point to its Mait, in the colour of its state, with the zone counts', async () => {
+    mockApi(route());
+    renderWithStore(<CoverageScreen point={null} onOpen={jest.fn()} onClose={jest.fn()} />);
+
+    await waitFor(() => expect(screen.getByTestId('coverage-point-001302')).toBeTruthy());
+    expect(screen.getByTestId('coverage-holder-001302')).toHaveTextContent(/Sunil Kumar/);
+    expect(screen.getByTestId('coverage-holder-001302')).toHaveStyle({
+      backgroundColor: colors.primaryWash,
+    });
+    expect(screen.getByTestId('coverage-holder-001303')).toHaveTextContent(/Needs a Mait/);
+    expect(screen.getByTestId('coverage-holder-001304')).toHaveTextContent(/Not activated/);
+    expect(screen.getByTestId('coverage-filter-unassigned')).toHaveTextContent('No Mait 1');
+  });
+
+  it('asks the server for the filter that is chosen', async () => {
+    const asked: string[] = [];
+    mockApi(async (input: Request) => {
+      asked.push(input.url);
+      return route()(input);
+    });
+    renderWithStore(<CoverageScreen point={null} onOpen={jest.fn()} onClose={jest.fn()} />);
+    await waitFor(() => screen.getByTestId('coverage-filter-blocked'));
+    fireEvent.press(screen.getByTestId('coverage-filter-blocked'));
+    await waitFor(() => expect(asked.some(url => url.includes('filter=blocked'))).toBe(true));
+  });
+
+  it('opens a point from its card', async () => {
+    mockApi(route());
+    const onOpen = jest.fn();
+    renderWithStore(<CoverageScreen point={null} onOpen={onOpen} onClose={jest.fn()} />);
+    fireEvent.press(await screen.findByTestId('coverage-point-001302'));
+    expect(onOpen).toHaveBeenCalledWith('001302');
+  });
+
+  it('corrects the Mait’s number, sending the one that was on screen', async () => {
+    const sent: { url: string; body: unknown }[] = [];
+    mockApi(route(sent));
+    renderWithStore(<CoverageScreen point="001302" onOpen={jest.fn()} onClose={jest.fn()} />);
+
+    fireEvent.press(await screen.findByTestId('coverage-mait-edit'));
+    fireEvent.changeText(screen.getByTestId('coverage-mait-editor-input'), '12345');
+    fireEvent.press(screen.getByTestId('coverage-mait-editor-save'));
+    expect(screen.getByText(/Ten digits starting/)).toBeTruthy();
+
+    fireEvent.changeText(screen.getByTestId('coverage-mait-editor-input'), '+91 99887 76655');
+    fireEvent.press(screen.getByTestId('coverage-mait-editor-save'));
+
+    await waitFor(() => expect(screen.getByTestId('coverage-notice')).toBeTruthy());
+    expect(sent[0]?.url).toContain('/zonal/maits/5500000054/mobile/');
+    expect(sent[0]?.body).toEqual({ mobile_no: '9988776655', expected_mobile: '9811100045' });
+  });
+
+  it('will not change a member’s number without a reason', async () => {
+    const sent: { url: string; body: unknown }[] = [];
+    mockApi(route(sent));
+    renderWithStore(<CoverageScreen point="001302" onOpen={jest.fn()} onClose={jest.fn()} />);
+
+    fireEvent.press(await screen.findByTestId('coverage-member-edit-M0001'));
+    fireEvent.changeText(screen.getByTestId('coverage-member-editor-M0001-input'), '9123456780');
+    fireEvent.press(screen.getByTestId('coverage-member-editor-M0001-save'));
+    expect(sent).toHaveLength(0);
+
+    fireEvent.changeText(
+      screen.getByTestId('coverage-member-editor-M0001-reason'),
+      'Farmer rang the doctor',
+    );
+    fireEvent.press(screen.getByTestId('coverage-member-editor-M0001-save'));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]?.url).toContain('/zonal/members/M0001/mobile/');
+    expect(sent[0]?.body).toEqual({
+      mobile_no: '9123456780',
+      expected_mobile: '9876500001',
+      reason: 'Farmer rang the doctor',
+    });
+  });
+
+  it('takes a point off its Mait only after asking', async () => {
+    const sent: { url: string; body: unknown }[] = [];
+    mockApi(route(sent));
+    renderWithStore(<CoverageScreen point="001302" onOpen={jest.fn()} onClose={jest.fn()} />);
+
+    fireEvent.press(await screen.findByTestId('coverage-unassign'));
+    expect(sent).toHaveLength(0);
+    fireEvent.press(screen.getByTestId('coverage-confirm-unassign-confirm'));
+    await waitFor(() => expect(sent.some(call => call.url.includes('/unassign/'))).toBe(true));
+  });
+
+  it('reads a number the way the server does', () => {
+    expect(cleanMobile('+91 98765 43210')).toBe('9876543210');
+    expect(cleanMobile('5876543210')).toBeNull();
+    expect(cleanMobile('98765')).toBeNull();
   });
 });

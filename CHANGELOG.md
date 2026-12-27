@@ -7,6 +7,21 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **MPPs & Maits in the zonal manager app.** A new door on the zonal doctor's Profile opens
+  the zone's coverage map: every live MPP in their zone with the Mait it is mapped to, coloured
+  by state (green working, red held by a Mait who was never activated, yolk needing a Mait),
+  searchable by MPP or Mait, and filtered by All / No Mait / Blocked, with the zone's counts.
+  Opening an MPP lets the doctor reassign it to another Mait or take it off its Mait (each asked
+  first), correct the Mait's mobile number (their sign-in, so it gets the portal's checks: ten
+  digits starting 6–9 and not another Mait's number), and correct any member's number with a
+  reason. Member numbers go through the same service as the portal's Members screen, so they
+  are audited and SAP never takes them back. Works for Admin and Normal User zonal managers
+  alike, and never reaches past the doctor's own zone (`GET /zonal/mpps/`,
+  `GET /zonal/mpps/{code}/`, `POST /zonal/mpps/{code}/unassign/`,
+  `POST /zonal/maits/{vendor_code}/mobile/`, `POST /zonal/members/{member_code}/mobile/`).
+
 ### Changed
 
 - **The Mait's Home in the coloured pattern.** Today and Waiting tiles with their glyphs on
