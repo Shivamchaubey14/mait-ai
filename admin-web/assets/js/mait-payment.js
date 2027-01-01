@@ -45,16 +45,23 @@
      as far back as anybody re-opens a payout. */
   const MONTH_CHOICES = 18;
 
-  /* The four material columns, in the order the office's sheet reads them, with the label
-     each one carries there. `sheath` is spelled correctly here and "SHEETH" in the workbook,
-     which is the office's own spelling and not ours to correct in a file they have been
-     reading for years. */
+  /* The material columns, in the order the office's sheet reads them, with the label each one
+     carries there. `sheath` is spelled correctly here and "SHEETH" in the workbook, which is
+     the office's own spelling and not ours to correct in a file they have been reading for
+     years. The animal-husbandry products follow the original consumables, matching the order
+     of `QUANTITY_KEYS` in `payout_export.py` so the screen reads the same as the file. */
   const MATERIALS = [
     ['semen', 'Semen'],
     ['sexed_semen', 'Sexed'],
     ['ln2', 'LN2'],
     ['sheath', 'Sheath'],
     ['gloves', 'Gloves'],
+    ['min_mix_kemin', 'Mineral Mixture'],
+    ['calcium_ss', 'Calcium-SS'],
+    ['goudhara_shakti', 'Goudhara Shakti'],
+    ['dewormer_adult', 'Dewormer (Adult)'],
+    ['dewormer_calf', 'Dewormer (Calf)'],
+    ['tsc', 'TSC'],
   ];
 
   function monthLabel(value) {

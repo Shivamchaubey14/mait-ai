@@ -89,15 +89,30 @@ COLUMNS = [
     ("LN2", 9, "qty"),
     ("SHEETH", 9, "qty"),
     ("GLOVES", 9, "qty"),
+    # Animal-husbandry products (inventory migration 0006), recovered at their own rate just as
+    # the consumables to their left are. One issued column each, in `QUANTITY_KEYS` order, and
+    # mirrored one-for-one in the "(ADMIN)" block below.
+    ("MINERAL\nMIXTURE", 11, "qty"),
+    ("CALCIUM\nSS", 10, "qty"),
+    ("GOUDHARA\nSHAKTI", 11, "qty"),
+    ("DEWORMER\nADULT", 11, "qty"),
+    ("DEWORMER\nCALF", 11, "qty"),
+    ("TSC", 9, "qty"),
     # Added by the office by hand (a manual adjustment), not issued against an indent — so it
     # sits here, beside what was issued, and is recovered in the deduction to its right just as
     # the issued columns are: a Mait is charged for stock they hold however it reached them. One
-    # admin column per material, in the same order as the five above it.
+    # admin column per material, in the same order as the issued columns above it.
     ("SEMEN\n(ADMIN)", 10, "qty"),
     ("SEXED\n(ADMIN)", 10, "qty"),
     ("LN2\n(ADMIN)", 10, "qty"),
     ("SHEETH\n(ADMIN)", 10, "qty"),
     ("GLOVES\n(ADMIN)", 10, "qty"),
+    ("MINERAL MIXTURE\n(ADMIN)", 12, "qty"),
+    ("CALCIUM SS\n(ADMIN)", 11, "qty"),
+    ("GOUDHARA SHAKTI\n(ADMIN)", 12, "qty"),
+    ("DEWORMER ADULT\n(ADMIN)", 12, "qty"),
+    ("DEWORMER CALF\n(ADMIN)", 12, "qty"),
+    ("TSC\n(ADMIN)", 10, "qty"),
     ("TOTAL DEDUCTION", 15, "money"),
     ("AFTER DEDUCTION", 15, "money"),
     ("TAGGING", 10, "money"),
@@ -110,7 +125,19 @@ COLUMNS = [
 
 #: Which material column each quantity heading is fed by, in the sheet's own order. The same
 #: keys feed the "(ADMIN)" block, which mirrors these.
-QUANTITY_KEYS = ["semen", "sexed_semen", "ln2", "sheath", "gloves"]
+QUANTITY_KEYS = [
+    "semen",
+    "sexed_semen",
+    "ln2",
+    "sheath",
+    "gloves",
+    "min_mix_kemin",
+    "calcium_ss",
+    "goudhara_shakti",
+    "dewormer_adult",
+    "dewormer_calf",
+    "tsc",
+]
 
 
 def _col(title: str) -> int:
@@ -306,6 +333,14 @@ def _legend(sheet, line: int, scheme, rates: dict) -> None:
     materials = [("SEMEN", rates.get("semen")), ("SEXED", rates.get("sexed_semen"))]
     materials += [("SHEETH", rates.get("sheath")), ("GLOVES", rates.get("gloves"))]
     materials += [("LN2", rates.get("ln2"))]
+    materials += [
+        ("MINERAL MIXTURE", rates.get("min_mix_kemin")),
+        ("CALCIUM SS", rates.get("calcium_ss")),
+        ("GOUDHARA SHAKTI", rates.get("goudhara_shakti")),
+        ("DEWORMER ADULT", rates.get("dewormer_adult")),
+        ("DEWORMER CALF", rates.get("dewormer_calf")),
+        ("TSC", rates.get("tsc")),
+    ]
     for offset, (label, rate) in enumerate(materials, start=1):
         _write(sheet, line + offset, 6, label, fill=LEGEND_FILL)
         _write(sheet, line + offset, 7, float(rate or 0), kind="money", fill=LEGEND_FILL)
