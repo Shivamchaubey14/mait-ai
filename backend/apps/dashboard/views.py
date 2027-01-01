@@ -39,7 +39,6 @@ from .exception_details import (
     overdue_checks,
     pending_payments,
     stale_indents,
-    unsettled_ai_ledgers,
 )
 from .models import AGGREGATE_LOOKBACK_DAYS, DailyAIAggregate, PlatformMilestone
 from .otp_failures import WINDOW_DAYS as OTP_WINDOW_DAYS
@@ -194,7 +193,7 @@ _CARRY_FORWARD_TTL_SECONDS = 180
         "the heaviest as sample lines. On its own endpoint rather than in `/dashboard/summary/` "
         "because it is a seconds-long computation and must not hold up the headline tiles. It is "
         "informational (a carry-forward is normal operation, not a fault), so it is kept out of "
-        "the red \"needs attention\" exception badge. Global, not scoped."
+        'the red "needs attention" exception badge. Global, not scoped.'
     ),
     responses={200: dict},
 )
@@ -217,23 +216,25 @@ def _carry_forward() -> dict:
 def _carry_forward_compute() -> dict:
     """The unsettled-AI panel: who is carrying an unrecovered AI balance, and how much in all.
 
-    The count, the total owed and the three heaviest as sample lines, read from the one ledger
-    `exception_details.unsettled_ai_ledgers` defines — so this panel, the dialog behind it and
-    the SUGAM carry-forward rows can never disagree about who still owes.
+    The count, the total owed and the three heaviest as sample lines, read from the one definition
+    `exception_details.office_unsettled_ledgers` gives — the milk carry-forward net of what Finance
+    has settled from the MAITs' payment — so this panel, the dialog behind it and the Unsettled AI
+    export can never disagree about who still owes. (The SUGAM demand and the MAIT Payment Summary
+    read the milk balance *raw*, by design; see `office_unsettled_ledgers`.)
 
     Not scoped, like the exception queues beside it: a balance is somebody's to settle whoever
     is looking, and the scope line under the title already says which figures were narrowed.
     """
+    from apps.dashboard.exception_details import office_unsettled_ledgers
     from apps.masterdata.models import Member
     from apps.masterdata.procurement import outstanding_balance
 
-    ledgers = unsettled_ai_ledgers()
+    ledgers = office_unsettled_ledgers()
     balances = {mid: outstanding_balance(led) for mid, led in ledgers.items()}
     total = sum(balances.values(), Decimal("0"))
     top = sorted(balances.items(), key=lambda item: item[1], reverse=True)[:MAX_EXCEPTION_ROWS]
     members = {
-        m.id: m
-        for m in Member.objects.filter(id__in=[mid for mid, _ in top]).select_related("mpp")
+        m.id: m for m in Member.objects.filter(id__in=[mid for mid, _ in top]).select_related("mpp")
     }
 
     rows = []
@@ -613,7 +614,11 @@ MAX_GEO_DAYS = 365
         "with no GPS (a photo taken with location off) simply is not on the map."
     ),
     parameters=[
-        OpenApiParameter("days", description=f"Window, up to {MAX_GEO_DAYS}. Default {GEO_DEFAULT_DAYS}.", type=int),
+        OpenApiParameter(
+            "days",
+            description=f"Window, up to {MAX_GEO_DAYS}. Default {GEO_DEFAULT_DAYS}.",
+            type=int,
+        ),
     ],
     responses={200: dict},
 )
@@ -633,16 +638,13 @@ def ai_geo(request):
     # instead of null, so it is excluded alongside the nulls — a cluster of events pinned to the
     # Atlantic off Africa (0,0) is not a belt. Bounded by instants, never `completed_at__date`,
     # which is a CONVERT_TZ that returns nothing on a MySQL without timezone tables.
-    qs = (
-        AIEvent.objects.filter(
-            status=AIEvent.Status.COMPLETED,
-            completed_at__gte=start_of_day(start),
-            completed_at__lt=end_of_day(end),
-            gps_lat__isnull=False,
-            gps_lng__isnull=False,
-        )
-        .exclude(gps_lat=0, gps_lng=0)
-    )
+    qs = AIEvent.objects.filter(
+        status=AIEvent.Status.COMPLETED,
+        completed_at__gte=start_of_day(start),
+        completed_at__lt=end_of_day(end),
+        gps_lat__isnull=False,
+        gps_lng__isnull=False,
+    ).exclude(gps_lat=0, gps_lng=0)
     if scope is not None:
         qs = qs.filter(mpp__plant_code__in=scope)
 
@@ -826,9 +828,9 @@ def mait_performance(request):
         else []
     )
     for row in live_events:
-        slot(row["mait_id"], row["mait__name"], row["mait__sahayak_vendor_code"])["ai_count"] += (
-            row["n"]
-        )
+        slot(row["mait_id"], row["mait__name"], row["mait__sahayak_vendor_code"])[
+            "ai_count"
+        ] += row["n"]
 
     # The same split the aggregate keeps, computed the same way as `_money_for_slice`: only
     # verified payments count, because an unconfirmed one is money nobody has yet agreed

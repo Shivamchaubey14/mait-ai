@@ -1000,6 +1000,28 @@ window.MaitAI = window.MaitAI || {};
     },
 
     /**
+     * Upload Finance's "settled from MAIT payment" sheet — the Unsettled AI export with the
+     * balances Finance recovered from the MAITs. The members on it drop off the Unsettled list.
+     * Re-uploading a sheet of the same filename replaces it rather than doubling the credit.
+     * Resolves to `{ rows, matched, unmatched: [codes], total }`.
+     */
+    uploadSettledFromMait: function (file, onProgress) {
+      const form = new FormData();
+      form.append('file', file);
+      return request({
+        path: '/reports/unsettled/settlements/',
+        method: 'POST',
+        body: form,
+        ajax: sending(onProgress),
+      });
+    },
+
+    /** What has been settled from the MAITs' payment: the running total and the uploaded sheets. */
+    settledFromMait: function () {
+      return request({ path: '/reports/unsettled/settlements/' });
+    },
+
+    /**
      * The catalogue a Mait can ask for, straws aside.
      *
      * It is what names an indent: a request raised against a product that is not here reads

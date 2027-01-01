@@ -442,9 +442,9 @@ def _unsettled_rows(ledgers, members, ai_facts):
 @api_view(["GET"])
 @permission_classes([IsAdmin, in_section(PortalSection.REPORTS, PortalSection.EXCEPTIONS)])
 def unsettled_export(request):
-    from .exception_details import unsettled_ai_ledgers
+    from .exception_details import office_unsettled_ledgers
 
-    ledgers = unsettled_ai_ledgers()
+    ledgers = office_unsettled_ledgers()
     members = {m.id: m for m in Member.objects.filter(id__in=list(ledgers)).select_related("mpp")}
     ai_facts = _latest_ai_by_member(list(ledgers))
 
@@ -465,6 +465,88 @@ def unsettled_export(request):
         # Materialised so the workbook's auto-filter covers exactly the rows, not the 100k ceiling.
         rows=list(_unsettled_rows(ledgers, members, ai_facts)),
         filename=f"unsettled-ai-{timezone.localdate().isoformat()}.xlsx",
+    )
+
+
+# --------------------------------------------------------------------------------------
+# Settled from MAIT payment — the other side of the Unsettled AI card
+# --------------------------------------------------------------------------------------
+#
+# The AI Finance recovered by docking the MAITs' payment, uploaded from Finance's sheet
+# (``payments.mait_settlement``). These have left the Unsettled list — the member's balance is
+# settled, the MAIT takes the cash from her directly — and this is the record of what was settled,
+# behind the card's second download button. One row per uploaded settlement, the snapshot Finance
+# sent, so the file reads whole even for a code that matched no member.
+
+SETTLED_COLUMNS = [
+    ("Member code", 19, TEXT),
+    ("Member name", 24, PLAIN),
+    ("SAP vendor", 13, TEXT),
+    ("MPP code", 11, TEXT),
+    ("MPP name", 22, PLAIN),
+    ("AI done by (Mait)", 22, PLAIN),
+    ("Settled amount", 13, NUMBER),
+    # Whether the code resolved to a member on this platform — an unmatched row settles the balance
+    # of nobody, so the office can see which codes on Finance's sheet need a second look.
+    ("Matched member", 14, PLAIN),
+    ("Recorded at", 17, WHEN),
+    ("Source sheet", 26, PLAIN),
+]
+
+
+def _settled_rows(queryset):
+    for row in queryset.iterator(chunk_size=2000):
+        yield [
+            row.member_code,
+            row.member_name,
+            row.sap_vendor,
+            row.mpp_code,
+            row.mpp_name,
+            row.mait_name,
+            row.amount,
+            "Yes" if row.member_id else "No",
+            _local(row.created_at),
+            row.source_filename,
+        ]
+
+
+@extend_schema(
+    tags=["reports"],
+    summary="Export the AI settled from MAIT payment as an Excel workbook",
+    description=(
+        "Every member balance Finance recovered by docking the MAITs' payment, uploaded from "
+        "Finance's sheet — the other side of the dashboard's Unsettled AI card. These no longer "
+        "appear on the Unsettled list: the balance is settled and the MAIT collects the cash from "
+        "the member directly.\n\n"
+        "Codes are text cells, so a member code keeps its leading zero. `Matched member` is **No** "
+        "where a code on Finance's sheet resolved to no member on this platform. Audit-logged "
+        "against the admin who ran it."
+    ),
+    responses={200: bytes},
+)
+@api_view(["GET"])
+@permission_classes([IsAdmin, in_section(PortalSection.REPORTS, PortalSection.EXCEPTIONS)])
+def settled_export(request):
+    from apps.payments.models import MaitAISettlement
+
+    queryset = MaitAISettlement.objects.order_by("-created_at", "member_code")
+
+    record_audit(
+        action=AuditLog.Action.PII_ACCESS,
+        entity_type="report",
+        entity_id="settled_from_mait_export",
+        request=request,
+        meta={
+            "rows": queryset.count(),
+            "columns": [title for title, _w, _k in SETTLED_COLUMNS],
+        },
+    )
+
+    return workbook_response(
+        sheet_title="Settled from MAIT payment",
+        columns=SETTLED_COLUMNS,
+        rows=list(_settled_rows(queryset)),
+        filename=f"settled-from-mait-{timezone.localdate().isoformat()}.xlsx",
     )
 
 
