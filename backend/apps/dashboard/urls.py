@@ -32,6 +32,7 @@ from apps.ai_events.verification_views import (
     summary as verification_summary,
 )
 from apps.masterdata.zones import zone_performance
+from apps.payments.mait_settlement_views import settlements
 from apps.payments.payment_summary_views import (
     payment_summaries,
     payment_summary_detail,
@@ -42,7 +43,13 @@ from apps.payments.reports import mait_payment, mait_payment_export, payout_sche
 from .exception_details import exception_detail
 from .otp_failures import otp_failures
 from .otp_pipeline import otp_pipeline
-from .reports import export_csv, export_pregnancy_csv, sugam_export, unsettled_export
+from .reports import (
+    export_csv,
+    export_pregnancy_csv,
+    settled_export,
+    sugam_export,
+    unsettled_export,
+)
 from .views import (
     activation_readiness,
     ai_geo,
@@ -122,6 +129,19 @@ urlpatterns = [
     # The Unsettled AI panel's download — every member carrying a carry-forward balance, the
     # whole list behind the three sample lines the dashboard card shows.
     path("reports/unsettled/", unsettled_export, name="reports-unsettled"),
+    # The other side of the same card: the AI Finance settled from the MAITs' payment. Uploading
+    # Finance's sheet records it (and drops those members off the Unsettled list); the export is
+    # the record of what was settled, behind the card's second download button.
+    path(
+        "reports/unsettled/settlements/",
+        settlements,
+        name="reports-unsettled-settlements",
+    ),
+    path(
+        "reports/unsettled/settlements/export/",
+        settled_export,
+        name="reports-unsettled-settlements-export",
+    ),
     # Computed in `apps.payments`, where the money lives, but routed here with the rest of
     # `/reports/` — one file says what the reports surface is, rather than three apps each
     # adding a path to it and nobody able to see the whole list.

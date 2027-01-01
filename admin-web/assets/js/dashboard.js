@@ -1324,9 +1324,12 @@
       $('#carry-fill').css('width', Math.round(fraction * 100) + '%');
     }
 
-    $('#carry-export').on('click', function () {
-      const $btn = $('#carry-export');
-      const $label = $('#carry-export-label');
+    // Both of the card's downloads — the Unsettled list and the Settled-from-MAIT list — run the
+    // same way (the only difference is the path, the filename and the button's idle label), so one
+    // function drives either. `opts`: { $btn, $label, idleLabel, path, filename, errorMsg }.
+    function runCarryDownload(opts) {
+      const $btn = opts.$btn;
+      const $label = opts.$label;
       const $status = $('#carry-status');
 
       if ($btn.prop('disabled')) {
@@ -1341,7 +1344,7 @@
       $('#carry-progress').prop('hidden', false);
 
       api
-        .download('/reports/unsettled/', 'unsettled-ai.xlsx', function (progress) {
+        .download(opts.path, opts.filename, function (progress) {
           if (progress.phase === 'preparing') {
             $('#carry-bar').addClass('is-indeterminate');
             $status.text('Building the workbook on the server…');
@@ -1365,15 +1368,97 @@
           $('#carry-fill').css('width', '100%');
           $status.text('Saved — check your browser’s downloads folder.');
           $btn.prop('disabled', false).removeAttr('aria-busy');
-          $label.text('Export Excel');
+          $label.text(opts.idleLabel);
         })
         .catch(function () {
           $('#carry-bar').removeClass('is-indeterminate').addClass('is-error');
           $('#carry-fill').css('width', '100%');
           $status.text('The export could not be produced. Nothing was downloaded.');
-          MaitAI.shell.alert('The unsettled AI export could not be produced.');
+          MaitAI.shell.alert(opts.errorMsg);
           $btn.prop('disabled', false).removeAttr('aria-busy');
-          $label.text('Export Excel');
+          $label.text(opts.idleLabel);
+        });
+    }
+
+    $('#carry-export').on('click', function () {
+      runCarryDownload({
+        $btn: $('#carry-export'),
+        $label: $('#carry-export-label'),
+        idleLabel: 'Export Excel',
+        path: '/reports/unsettled/',
+        filename: 'unsettled-ai.xlsx',
+        errorMsg: 'The unsettled AI export could not be produced.',
+      });
+    });
+
+    // The card's second download: what Finance has settled from the MAITs' payment — the members
+    // that have left the Unsettled list, with the rupees settled for each.
+    $('#carry-settled-export').on('click', function () {
+      runCarryDownload({
+        $btn: $('#carry-settled-export'),
+        $label: $('#carry-settled-label'),
+        idleLabel: 'Settled list',
+        path: '/reports/unsettled/settlements/export/',
+        filename: 'settled-from-mait.xlsx',
+        errorMsg: 'The settled-from-MAIT export could not be produced.',
+      });
+    });
+
+    // Import Finance's settled sheet. The button only opens the picker; the upload runs when a
+    // file is chosen, and the card is reloaded after so the settled members drop off at once.
+    $('#carry-import').on('click', function () {
+      if ($('#carry-import').prop('disabled')) {
+        return;
+      }
+      // Cleared first so choosing the same file twice still fires `change`.
+      $('#carry-import-file').val('').trigger('click');
+    });
+
+    $('#carry-import-file').on('change', function (event) {
+      const file = event.target.files && event.target.files[0];
+      if (!file) {
+        return;
+      }
+      const $btn = $('#carry-import');
+      const $label = $('#carry-import-label');
+      const $status = $('#carry-status');
+
+      MaitAI.shell.clearAlert();
+      $btn.prop('disabled', true).attr('aria-busy', 'true');
+      $label.text('Uploading…');
+      $('#carry-bar').addClass('is-indeterminate').removeClass('is-done is-error');
+      $('#carry-fill').css('width', '0%');
+      $status.text('Reading Finance’s settled sheet…');
+      $('#carry-progress').prop('hidden', false);
+
+      api
+        .uploadSettledFromMait(file, function (pct) {
+          carrySetFraction(pct / 100);
+          $status.text('Uploading… ' + pct + '%');
+        })
+        .then(function (res) {
+          $('#carry-bar').removeClass('is-indeterminate').addClass('is-done');
+          $('#carry-fill').css('width', '100%');
+          const unmatched = (res.unmatched || []).length;
+          let msg = res.matched + ' of ' + res.rows + ' settled (₹' + (res.total || '0') + ')';
+          if (unmatched) {
+            msg += ' · ' + unmatched + ' code(s) matched no member';
+          }
+          $status.text(msg + '. Now off the Unsettled list.');
+          $btn.prop('disabled', false).removeAttr('aria-busy');
+          $label.text('Import settled');
+          // The server has already dropped its cache; refetch so the card reflects the settlement.
+          api.dashboardCarryForward().done(function (data) {
+            renderCarryForward(data.carry_forward || {});
+          });
+        })
+        .catch(function (err) {
+          $('#carry-bar').removeClass('is-indeterminate').addClass('is-error');
+          $('#carry-fill').css('width', '100%');
+          $status.text('That sheet could not be read. Nothing was settled.');
+          MaitAI.shell.alert((err && err.detail) || 'The settled sheet could not be read.');
+          $btn.prop('disabled', false).removeAttr('aria-busy');
+          $label.text('Import settled');
         });
     });
   });

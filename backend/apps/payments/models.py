@@ -341,3 +341,56 @@ class MaitPaymentLine(models.Model):
     @property
     def has_payment_record(self) -> bool:
         return self.finance_paid is not None
+
+
+class MaitAISettlement(TimeStampedModel):
+    """One member's unsettled AI cleared by docking the MAIT's payment — a row of Finance's
+    "settled from MAIT payment" sheet.
+
+    The office downloads the Unsettled AI list, Finance marks the balances it recovered from the
+    MAITs (the MAIT then takes the cash from the member directly), and uploads the sheet back
+    here. Each row records the rupees settled for one member.
+
+    **It does not touch the milk carry-forward ledger.** The SUGAM demand and the MAIT Payment
+    Summary still read the raw milk balance — the summary must, or it would credit a held-back
+    commission back to the very MAIT that covered the charge. What this nets down is only what the
+    Unsettled AI card and its export show (``office_unsettled_ledgers``): a member whose balance is
+    now covered drops off, and one who has taken fresh AI beyond it shows only the new shortfall.
+
+    **Grouped by ``source_filename``.** Re-uploading the same sheet replaces that sheet's rows
+    rather than doubling the credit; a different sheet adds to it, so successive periods accumulate.
+    """
+
+    member = models.ForeignKey(
+        "masterdata.Member", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    # Snapshots, so the settled list downloads whole even when a code matched no member, or a
+    # member later moves MPP and her codes change.
+    member_code = models.CharField(max_length=20, db_index=True)
+    member_name = models.CharField(max_length=150, blank=True, default="")
+    sap_vendor = models.CharField(max_length=20, blank=True, default="")
+    mpp_code = models.CharField(max_length=15, blank=True, default="")
+    mpp_name = models.CharField(max_length=120, blank=True, default="")
+    mait_name = models.CharField(max_length=150, blank=True, default="")
+    #: Rupees settled for the member — the outstanding balance Finance recovered from the MAIT.
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    source_filename = models.CharField(max_length=255, blank=True, default="", db_index=True)
+    recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+
+    class Meta:
+        db_table = "mait_ai_settlement"
+        ordering = ["-created_at", "member_code"]
+
+    def __str__(self) -> str:
+        return f"{self.member_code} ₹{self.amount} (settled from MAIT payment)"
+
+    @property
+    def matched(self) -> bool:
+        """Whether this row's member code resolved to a member — an unmatched row credits nobody."""
+        return self.member_id is not None

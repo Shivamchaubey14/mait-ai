@@ -189,6 +189,29 @@ window.MaitAI = window.MaitAI || {};
     );
   }
 
+  /**
+   * The shape of what is coming, while it comes.
+   *
+   * The same idea the page's tables use (`portal.css .skeleton-row`): a blank "Loading…" reads
+   * as an empty dialog for the beat a slow queue takes, where a skeleton reads as "arriving".
+   * Eight rows built on the summary's own grid, so the real rows drop in with no jump. The rows
+   * are `aria-hidden` and the list carries `aria-busy`, so the shimmer is never read out — the
+   * "busy" is the part announced.
+   */
+  function skeleton() {
+    const row =
+      '<article class="queue__entry queue__entry--skeleton" aria-hidden="true">' +
+      '<div class="queue__summary">' +
+      '<span class="queue__chevron"></span>' +
+      '<span class="queue__sk queue__sk--who"></span>' +
+      '<span class="queue__sk"></span>' +
+      '<span class="queue__sk queue__sk--pill"></span>' +
+      '<span class="queue__sk queue__sk--num"></span>' +
+      '<span class="queue__sk queue__sk--when"></span>' +
+      '</div></article>';
+    return new Array(8).join(row) + row;
+  }
+
   function renderChips(data) {
     const buckets = (data.buckets || []).filter(function (bucket) {
       // Only the causes actually present. A chip that answers empty is a chip that reads as
@@ -273,13 +296,28 @@ window.MaitAI = window.MaitAI || {};
     $list.html(state.rows.map(card).join(''));
   }
 
+  /** The view the request is for, so a slow response that lands after the operator has moved on
+   *  (to another queue, filter or window) is dropped rather than painted over what they now want. */
+  function viewKey() {
+    return state.queue + '|' + (state.filter || '') + '|' + (state.days || '');
+  }
+
   function load() {
     const $list = $(dialog).find('[data-q="list"]');
-    $list.attr('aria-busy', 'true').html('<p class="queue__empty">Loading…</p>');
+    $list.attr('aria-busy', 'true').html(skeleton());
 
+    const asked = viewKey();
     fetchQueue()
-      .done(render)
+      .done(function (data) {
+        if (!dialog.open || viewKey() !== asked) {
+          return;
+        }
+        render(data);
+      })
       .fail(function (problem) {
+        if (!dialog.open || viewKey() !== asked) {
+          return;
+        }
         $list
           .removeAttr('aria-busy')
           .html('<p class="queue__empty">' + ui.escapeHtml(problem.detail) + '</p>');
