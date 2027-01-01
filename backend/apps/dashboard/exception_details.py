@@ -45,6 +45,7 @@ from datetime import timedelta
 from decimal import Decimal
 
 from django.conf import settings
+from django.core.cache import cache
 from django.db.models import Count, Sum
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema
@@ -145,6 +146,62 @@ def unsettled_ai_ledgers() -> dict[int, list[dict]]:
         for mid, ledger in ai_balances(member_ids).items()
         if outstanding_balance(ledger) > 0
     }
+
+
+# The office's unsettled ledgers are the one expensive read on this surface — rebuilding every
+# member's balance from ~44k procurement rows takes seconds, not milliseconds. The dashboard panel
+# (`views._carry_forward`), this queue's dialog (`_queue_carry_forward`) and the Unsettled export
+# all read them, so the result is cached once here and shared: the panel's own load warms the cache,
+# and the dialog that opens a beat later lands instantly. Global and unscoped, like the panel, so a
+# single entry serves every open dashboard; a short TTL keeps it fresh, and the settlement upload
+# drops it so a just-settled member leaves the list at once (`forget_office_unsettled_ledgers`).
+_OFFICE_LEDGERS_CACHE_KEY = "dashboard:office_unsettled_ledgers:v1"
+_OFFICE_LEDGERS_TTL_SECONDS = 180
+
+
+def forget_office_unsettled_ledgers() -> None:
+    """Drop the cached office unsettled ledgers — call when a settlement upload changes who owes."""
+    cache.delete(_OFFICE_LEDGERS_CACHE_KEY)
+
+
+def office_unsettled_ledgers() -> dict[int, list[dict]]:
+    """Unsettled AI as the office reads it: the milk carry-forward, net of what Finance's "settled
+    from MAIT payment" sheet has since cleared. Cached (see the note above); computed by
+    ``_office_unsettled_ledgers_compute``.
+
+    ``unsettled_ai_ledgers`` answers "has her milk covered it". On top of it, a member's
+    MAIT-settled credit is applied oldest-first (``procurement.apply_settlement_credit``): a fully
+    covered member drops out, and one who took fresh AI beyond the settlement shows only the new
+    shortfall. The carry-forward ledger itself is untouched, so the SUGAM demand and — crucially —
+    the MAIT Payment Summary still read the raw milk balance (the summary must, or it would credit a
+    held-back commission back to the MAIT who was the one that covered the charge). This is the
+    definition the Unsettled AI card, its dialog and its export share.
+    """
+    cached = cache.get(_OFFICE_LEDGERS_CACHE_KEY)
+    if cached is not None:
+        return cached
+    result = _office_unsettled_ledgers_compute()
+    cache.set(_OFFICE_LEDGERS_CACHE_KEY, result, _OFFICE_LEDGERS_TTL_SECONDS)
+    return result
+
+
+def _office_unsettled_ledgers_compute() -> dict[int, list[dict]]:
+    from apps.masterdata.procurement import apply_settlement_credit, outstanding_balance
+    from apps.payments.mait_settlement import settled_credit_by_member
+
+    raw = unsettled_ai_ledgers()
+    if not raw:
+        return {}
+    credits = settled_credit_by_member(member_ids=raw.keys())
+    if not credits:
+        return raw
+    net: dict[int, list[dict]] = {}
+    for member_id, ledger in raw.items():
+        credit = credits.get(member_id)
+        ledger = apply_settlement_credit(ledger, credit) if credit else ledger
+        if outstanding_balance(ledger) > 0:
+            net[member_id] = ledger
+    return net
 
 
 # --------------------------------------------------------------------------------------
@@ -570,9 +627,7 @@ def _carry_forward_rows(ledgers: dict[int, list[dict]]):
     from apps.masterdata.models import Member
     from apps.masterdata.procurement import outstanding_balance
 
-    ordered = sorted(
-        ledgers.items(), key=lambda item: outstanding_balance(item[1]), reverse=True
-    )
+    ordered = sorted(ledgers.items(), key=lambda item: outstanding_balance(item[1]), reverse=True)
     members = {
         m.id: m
         for m in Member.objects.filter(
@@ -703,7 +758,7 @@ def _queue_declined_checks(_filter, days):
 
 
 def _queue_carry_forward(_filter, _days):
-    ledgers = unsettled_ai_ledgers()
+    ledgers = office_unsettled_ledgers()
     rows = _carry_forward_rows(ledgers)
     return {
         "title": "Unsettled AI",

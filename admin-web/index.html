@@ -284,6 +284,32 @@
             >
               <span id="carry-export-label">Export Excel</span>
             </button>
+            <!-- The other side of the card: the AI Finance settled from the MAITs' payment (the
+                 MAIT then takes the cash from the member). Importing Finance's sheet drops those
+                 members off the Unsettled list; the settled list downloads what was settled. Both
+                 carry `panel__link--action` so the card-wide Open overlay does not swallow them. -->
+            <button
+              class="panel__link panel__link--action"
+              type="button"
+              id="carry-import"
+              aria-label="Import Finance's settled-from-MAIT sheet"
+            >
+              <span id="carry-import-label">Import settled</span>
+            </button>
+            <input
+              type="file"
+              id="carry-import-file"
+              accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              hidden
+            />
+            <button
+              class="panel__link panel__link--action"
+              type="button"
+              id="carry-settled-export"
+              aria-label="Download the AI settled from MAIT payment as Excel"
+            >
+              <span id="carry-settled-label">Settled list</span>
+            </button>
             <button
               class="panel__link"
               type="button"

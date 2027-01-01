@@ -42,8 +42,10 @@ def _fresh_carry_forward_cache():
     from django.core.cache import cache
 
     cache.delete("dashboard:carry_forward:v1")
+    cache.delete("dashboard:office_unsettled_ledgers:v1")
     yield
     cache.delete("dashboard:carry_forward:v1")
+    cache.delete("dashboard:office_unsettled_ledgers:v1")
 
 
 @pytest.fixture

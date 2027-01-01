@@ -110,6 +110,13 @@
   display: block;
 }
 
+/* The Unsettled AI card carries more head actions than the others — Export, Import settled and
+ * the Settled list, beside Open — so its head wraps rather than squeezing them onto one line on a
+ * narrow column. The count and title still lead; the action links flow under them when they must. */
+#carry-panel .panel__head {
+  flex-wrap: wrap;
+}
+
 /* --- Unsettled AI export progress ------------------------------------------------------
  * The same track-and-fill construction the Backup screen uses (backup.css), scoped to the carry
  * panel: indeterminate stripe while the server builds the workbook, a filling bar once bytes
@@ -728,6 +735,67 @@
   padding: var(--space-7);
   text-align: center;
   color: var(--color-text-muted);
+}
+
+/* --- skeleton, while a queue loads ---------------------------------------------------------
+ * The shape of what is coming rather than a blank "Loading…", so a cold open reads as arriving.
+ * Built on the same `.queue__summary` grid as a real row (queue-modal.js `skeleton`), so nothing
+ * jumps when the data lands. A gentle shimmer says "working"; it stops for reduced-motion. */
+.queue__entry--skeleton .queue__summary {
+  cursor: default;
+}
+
+.queue__sk {
+  display: block;
+  height: 11px;
+  width: 80%;
+  border-radius: var(--radius-pill);
+  background-color: var(--color-background);
+  background-image: linear-gradient(90deg, transparent 0, var(--ink-100) 45%, transparent 90%);
+  background-repeat: no-repeat;
+  background-size: 160px 100%;
+  background-position: -160px 0;
+  animation: queue-shimmer 1.3s ease-in-out infinite;
+}
+
+/* The identity column is a name over its code in a real row, so two bars — wider over thinner. */
+.queue__sk--who {
+  width: 72%;
+}
+
+.queue__sk--who::after {
+  content: '';
+  display: block;
+  width: 46%;
+  height: 8px;
+  margin-top: 7px;
+  border-radius: var(--radius-pill);
+  background: var(--color-background);
+}
+
+.queue__sk--pill {
+  width: 5.5rem;
+  height: 20px;
+}
+
+.queue__sk--num {
+  width: 55%;
+}
+
+.queue__sk--when {
+  width: 68%;
+}
+
+@keyframes queue-shimmer {
+  to {
+    background-position: calc(100% + 160px) 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .queue__sk {
+    animation: none;
+  }
 }
 
 /* --- one code ------------------------------------------------------------------------------ */

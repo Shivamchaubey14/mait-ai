@@ -52,9 +52,9 @@ def standard_ai_rate() -> Decimal:
     ``rate = 0`` means *not priced* (see ``BreedConfig.rate``), so priced rates only are
     considered. Zero when nothing is priced — a floor that excludes nobody.
     """
-    lowest = (
-        BreedConfig.objects.filter(is_active=True, rate__gt=0).aggregate(low=Min("rate"))["low"]
-    )
+    lowest = BreedConfig.objects.filter(is_active=True, rate__gt=0).aggregate(low=Min("rate"))[
+        "low"
+    ]
     return lowest or Decimal("0")
 
 
@@ -667,6 +667,49 @@ def outstanding_balance(ledger: list[dict]) -> Decimal:
     return ledger[-1]["balance"] if ledger else Decimal("0")
 
 
+def apply_settlement_credit(ledger: list[dict], credit: Decimal) -> list[dict]:
+    """A copy of ``ledger`` with ``credit`` rupees applied as an extra recovery, oldest cycle first.
+
+    **For the office's Unsettled-AI view only.** A "settled from MAIT payment" credit clears a
+    member's carried balance *on top of* her milk, without altering the milk carry-forward itself —
+    the SUGAM demand and the MAIT Payment Summary still read the ledger raw (``_ledger_from``). This
+    re-walks her cycles the way ``_ledger_from`` does, but with an extra pool of ``credit`` rupees
+    that reduces what each cycle still owes after its milk, oldest first; a settled cycle (its
+    ZRPAYTM closed it) carries nothing and draws nothing from the pool. With ``credit`` zero or an
+    empty ledger it returns the ledger unchanged, so it is a no-op on the common path.
+    """
+    if credit <= 0 or not ledger:
+        return ledger
+    carried = Decimal("0")
+    pool = credit
+    out: list[dict] = []
+    for entry in ledger:
+        row = dict(entry)
+        if row["settled"]:
+            # Reconciled in SAP: nothing carries past it and the credit is left for the open run.
+            row["carried_in"] = Decimal("0")
+            row["balance"] = Decimal("0")
+            carried = Decimal("0")
+            out.append(row)
+            continue
+        carried_in = carried
+        demand = row["ai_charged"] + carried_in
+        recovered = min(demand, row["milk_credit"])
+        after_milk = demand - recovered
+        take = min(after_milk, pool)
+        after_milk -= take
+        pool -= take
+        row["carried_in"] = carried_in
+        row["demand"] = demand
+        # The MAIT credit recovered alongside the milk — so ``recovered`` still reads as the total
+        # taken off this cycle's demand, and ``balance`` as what genuinely remains owed.
+        row["recovered"] = recovered + take
+        row["balance"] = after_milk
+        out.append(row)
+        carried = after_milk
+    return out
+
+
 def carried_into(ledger: list[dict], cycle: tuple[date, date]) -> Decimal:
     """The balance a member brought **into** ``cycle`` — last cycle's unrecovered AI.
 
@@ -740,7 +783,9 @@ def decide_from_periods(
     gross = open_cycle_amount(periods)
     if gross is None:
         return decide(
-            amount=None, threshold=threshold, gated=gated,
+            amount=None,
+            threshold=threshold,
+            gated=gated,
             latest=periods[0] if periods else None,
         )
     share = estimated_share(open_cycle_qty(periods))
