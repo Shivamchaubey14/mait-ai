@@ -54,6 +54,16 @@ CONSUMABLE_COLUMNS = [
     ("ln2", "LN2"),
     ("sheath", "SHEATH"),
     ("gloves", "GLOVES"),
+    # Animal-husbandry products (``inventory`` migration 0006), introduced under the consumable
+    # category for now — a separate category is planned. Each is recovered in the deduction at
+    # its own ``Consumable.rate`` exactly as the three above are; the ``AH_`` code prefix keys
+    # them to the catalogue rows the migration seeds.
+    ("min_mix_kemin", "AH_MIN_MIX_KEMIN"),
+    ("calcium_ss", "AH_CALCIUM_SS"),
+    ("goudhara_shakti", "AH_GOUDHARA_SHAKTI"),
+    ("dewormer_adult", "AH_DEWORMER_ADULT"),
+    ("dewormer_calf", "AH_DEWORMER_CALF"),
+    ("tsc", "AH_TSC"),
     # Ear tags are the "Tagging" column, and it has been zero for as long as the office has
     # kept this sheet: tags are not issued through the indent system yet. Sourced rather than
     # hardcoded to zero so that the day they are, the report is already right.

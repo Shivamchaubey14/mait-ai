@@ -256,6 +256,12 @@ def test_reproduces_the_office_sheet(sheet, expected):
         "ln2": ln2,
         "sheath": sheath,
         "gloves": gloves,
+        "min_mix_kemin": 0,
+        "calcium_ss": 0,
+        "goudhara_shakti": 0,
+        "dewormer_adult": 0,
+        "dewormer_calf": 0,
+        "tsc": 0,
         "tagging": 0,
     }
     assert row.commission == Decimal(commission)
@@ -298,6 +304,12 @@ def test_admin_added_stock_is_shown_apart_but_still_recovered(scheme, mait_facto
         "ln2": 0,
         "sheath": 0,
         "gloves": 50,
+        "min_mix_kemin": 0,
+        "calcium_ss": 0,
+        "goudhara_shakti": 0,
+        "dewormer_adult": 0,
+        "dewormer_calf": 0,
+        "tsc": 0,
         "tagging": 0,
     }
     # And the hand-credited stock has its own figures.
@@ -307,6 +319,12 @@ def test_admin_added_stock_is_shown_apart_but_still_recovered(scheme, mait_facto
         "ln2": 4,
         "sheath": 0,
         "gloves": 0,
+        "min_mix_kemin": 0,
+        "calcium_ss": 0,
+        "goudhara_shakti": 0,
+        "dewormer_adult": 0,
+        "dewormer_calf": 0,
+        "tsc": 0,
         "tagging": 0,
     }
 
@@ -352,11 +370,13 @@ def test_admin_added_columns_carry_the_quantities_in_the_workbook(scheme, mait_f
         for row in payment.iter_rows(min_row=2, values_only=False)
         if row[2].value == "SHEET ADMIN"
     )
-    # Issued straws in column 10 (after the conventional and sex-sorted AI columns); the admin
-    # block starts at column 15: SEMEN (ADMIN) at 15, GLOVES (ADMIN) at 19.
+    # Issued straws in column 10 (after the conventional and sex-sorted AI columns). The issued
+    # block is eleven wide (semen, sexed, the three original consumables, six husbandry
+    # products), so the admin block starts at column 21: SEMEN (ADMIN) at 21, GLOVES (ADMIN) at
+    # 25.
     assert data[9].value == 10  # SEMEN (issued)
-    assert data[14].value == 3  # SEMEN (ADMIN)
-    assert data[18].value == 6  # GLOVES (ADMIN)
+    assert data[20].value == 3  # SEMEN (ADMIN)
+    assert data[24].value == 6  # GLOVES (ADMIN)
 
 
 # --------------------------------------------------------------------------------------
@@ -567,7 +587,7 @@ def test_workbook_has_both_tabs_and_the_rate_legend(sheet, scheme):
 
     # Row 1 is the column names, with nothing above them. A banner there made Excel guess the
     # wrong header row on every sort and filter.
-    headers = [payment.cell(row=1, column=i).value for i in range(1, 28)]
+    headers = [payment.cell(row=1, column=i).value for i in range(1, payment.max_column + 1)]
     assert headers[:9] == [
         "S.No.",
         "MCC NAME",
@@ -581,22 +601,38 @@ def test_workbook_has_both_tabs_and_the_rate_legend(sheet, scheme):
     ]
     assert headers[-4:] == ["Account No", "IFSC", "PANCARD", "VENDOR"]
 
-    # Sexed straws sit beside ordinary ones in the issued block.
+    # Sexed straws sit beside ordinary ones in the issued block, and the six husbandry products
+    # follow the three original consumables.
     assert headers[9:14] == ["SEMEN", "SEXED", "LN2", "SHEETH", "GLOVES"]
+    assert headers[14:20] == [
+        "MINERAL\nMIXTURE",
+        "CALCIUM\nSS",
+        "GOUDHARA\nSHAKTI",
+        "DEWORMER\nADULT",
+        "DEWORMER\nCALF",
+        "TSC",
+    ]
 
     # The "added by admin" block sits between the issued materials and the deduction, one column
-    # per issued material (sexed included).
-    assert headers[14:19] == [
+    # per issued material (sexed and the husbandry products included).
+    assert headers[20:31] == [
         "SEMEN\n(ADMIN)",
         "SEXED\n(ADMIN)",
         "LN2\n(ADMIN)",
         "SHEETH\n(ADMIN)",
         "GLOVES\n(ADMIN)",
+        "MINERAL MIXTURE\n(ADMIN)",
+        "CALCIUM SS\n(ADMIN)",
+        "GOUDHARA SHAKTI\n(ADMIN)",
+        "DEWORMER ADULT\n(ADMIN)",
+        "DEWORMER CALF\n(ADMIN)",
+        "TSC\n(ADMIN)",
     ]
 
     # Identifiers are written as text, or Excel eats the leading zeros and rounds the long
-    # ones into scientific notation on the way back in.
-    for column in (24, 25, 26, 27):
+    # ones into scientific notation on the way back in. The four sit at the far right of the
+    # now-wider sheet.
+    for column in range(payment.max_column - 3, payment.max_column + 1):
         assert payment.cell(row=2, column=column).number_format == "@"
 
     # What the banner used to say, where a sort cannot trip over it.
@@ -682,6 +718,40 @@ def test_rates_come_from_the_catalogue_not_from_the_code(scheme):
     scheme.straw_rate = Decimal("40")
     scheme.save()
     assert material_rates()["semen"] == Decimal("40")
+
+
+def test_husbandry_products_are_recovered_like_a_consumable(scheme, mait_factory):
+    """
+    A product from the new animal-husbandry range is charged at its own catalogue rate, in its
+    own column, exactly as a glove is — the only difference being which code it keys on.
+    """
+    product, _ = Consumable.objects.update_or_create(
+        code="AH_CALCIUM_SS",
+        defaults={"name": "Calcium-SS", "rate": Decimal("725"), "category": "consumable"},
+    )
+    mait, _mpp = mait_factory("HUSBANDRY")
+
+    inventory, _ = MaitInventory.objects.get_or_create(
+        mait=mait,
+        product_type=ProductType.CONSUMABLE,
+        product_ref_id=product.id,
+        defaults={"qty_available": 0},
+    )
+    inventory.qty_available += 2
+    inventory.save(update_fields=["qty_available"])
+    entry = MaitInventoryLedger.objects.create(
+        inventory=inventory,
+        txn_type=MaitInventoryLedger.TxnType.ISSUE,
+        qty=2,
+        balance_after=2,
+        ref_type=MaitInventoryLedger.RefType.INDENT,
+    )
+    MaitInventoryLedger.objects.filter(pk=entry.pk).update(created_at=in_month())
+
+    row = row_for(build_payout(YEAR, MONTH), "HUSBANDRY")
+    assert row.quantities["calcium_ss"] == 2
+    assert row.recoveries["calcium_ss"] == Decimal("1450")  # 2 × 725
+    assert row.deduction == Decimal("1450")
 
 
 # --------------------------------------------------------------------------------------
