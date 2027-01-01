@@ -358,6 +358,47 @@ def test_admin_added_totals_sum_the_rows(scheme, mait_factory):
     assert totals["admin_quantities"]["sheath"] == 12
 
 
+def test_a_manual_adjustment_lowers_the_recovered_admin_quantity(scheme, mait_factory):
+    """
+    The office's fix for a hand-credited count typed wrong when the straws are already consumed
+    and the ledger can no longer be unwound: it moves only the admin-added figure and the
+    recovery that follows from it — never the inventory, never an AI event.
+    """
+    from datetime import date
+
+    from apps.payments.models import MaitPayoutAdjustment
+
+    mait, _mpp = mait_factory("CORRECTED")
+    admin_add(mait, straws=8)  # 8 straws credited by hand @ ₹35
+
+    before = row_for(build_payout(YEAR, MONTH), "CORRECTED")
+    assert before.admin_quantities["semen"] == 8
+    assert before.deduction == Decimal("35") * 8
+
+    adjustment = MaitPayoutAdjustment.objects.create(
+        mait=mait,
+        month=date(YEAR, MONTH, 1),
+        material_key="semen",
+        quantity_delta=-3,
+        reason="duplicate admin entry",
+    )
+
+    after = row_for(build_payout(YEAR, MONTH), "CORRECTED")
+    assert after.admin_quantities["semen"] == 5
+    assert after.deduction == Decimal("35") * 5  # three fewer straws recovered
+
+    # Floored at zero: an over-correction never credits the MAIT a negative quantity.
+    adjustment.quantity_delta = -20
+    adjustment.save(update_fields=["quantity_delta"])
+    floored = row_for(build_payout(YEAR, MONTH), "CORRECTED")
+    assert floored.admin_quantities["semen"] == 0
+    assert floored.deduction == Decimal("0")
+
+    # Only the named month is touched — a correction for March does not reach into April.
+    other = row_for(build_payout(YEAR, MONTH + 1), "CORRECTED")
+    assert other.admin_quantities["semen"] == 0  # no admin stock added that month anyway
+
+
 def test_admin_added_columns_carry_the_quantities_in_the_workbook(scheme, mait_factory):
     mait, mpp = mait_factory("SHEET ADMIN")
     issue(mait, straws=10)

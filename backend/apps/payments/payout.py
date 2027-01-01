@@ -43,7 +43,7 @@ from apps.animals.models import BreedConfig
 from apps.core.timeframe import start_of_day
 from apps.inventory.models import Consumable, MaitInventoryLedger, ProductType, SemenBatch
 from apps.masterdata.models import MPP, Mait
-from apps.payments.models import MaitPayoutScheme, Payment
+from apps.payments.models import MaitPayoutAdjustment, MaitPayoutScheme, Payment
 from apps.payments.pricing import sex_sorted_member_rate
 
 #: The consumables this report recovers, in the order the office's own sheet lists them, and
@@ -370,6 +370,22 @@ def _admin_added_quantities(first: date, last: date) -> dict[int, dict[str, int]
     }
 
 
+def _payout_adjustments(first: date) -> dict[int, dict[str, int]]:
+    """
+    Manual recovery corrections for the month, by MAIT and material key.
+
+    Each is a signed delta applied to the hand-credited quantity before recovery — the office's
+    way to put right a stock count it typed wrong, when the straws behind it are already
+    consumed and the ledger can no longer be unwound (see ``MaitPayoutAdjustment``).
+    """
+    out: dict[int, dict[str, int]] = defaultdict(dict)
+    for row in MaitPayoutAdjustment.objects.filter(month=first).values(
+        "mait_id", "material_key", "quantity_delta"
+    ):
+        out[row["mait_id"]][row["material_key"]] = row["quantity_delta"]
+    return out
+
+
 def material_rates() -> dict[str, Decimal]:
     """
     The per-piece recovery rate for each material column.
@@ -430,6 +446,7 @@ def build_payout(year: int, month: int) -> dict:
     sexed_counts = _sexed_ai_counts(first, last)
     issued = _issued_quantities(first, last)
     admin_added = _admin_added_quantities(first, last)
+    adjustments = _payout_adjustments(first)
     mcc = _mcc_by_mait()
     roster = _roster(ai_counts, issued, admin_added)
 
@@ -439,6 +456,15 @@ def build_payout(year: int, month: int) -> dict:
         sexed_count = min(sexed_counts.get(mait.id, 0), count)
         given = issued.get(mait.id, {})
         added = admin_added.get(mait.id, {})
+        # A manual correction reduces (or raises) the hand-credited quantity before it is
+        # recovered, floored at zero — the office's fix for a stock count it typed wrong when
+        # the ledger can no longer be unwound. Only the admin-added figure moves; what was
+        # issued against an indent is untouched.
+        adjustment = adjustments.get(mait.id)
+        if adjustment:
+            added = {
+                key: max(0, added.get(key, 0) + adjustment.get(key, 0)) for key in MATERIAL_KEYS
+            }
         quantities = {key: given.get(key, 0) for key in MATERIAL_KEYS}
         # "At least this many", so a Mait sitting exactly on the threshold earns it. A
         # threshold of zero means the dairy is not running a retainer at all, which is not the

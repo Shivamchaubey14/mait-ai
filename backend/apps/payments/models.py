@@ -394,3 +394,55 @@ class MaitAISettlement(TimeStampedModel):
     def matched(self) -> bool:
         """Whether this row's member code resolved to a member — an unmatched row credits nobody."""
         return self.member_id is not None
+
+
+class MaitPayoutAdjustment(TimeStampedModel):
+    """
+    A manual correction to what a MAIT is recovered for one material in one month, applied on
+    the derived payout without touching the inventory ledger.
+
+    The payout recovers every straw and consumable a MAIT was issued or hand-credited in the
+    month. When the office credits stock by hand and gets the count wrong — a duplicate entry,
+    a figure typed twice — the straws are usually already consumed by real, paid inseminations
+    by the time anyone notices, so the ledger cannot be unwound to fix it: deleting the credit
+    would orphan those events and drive the never-negative balance below zero. This row is the
+    correction the payout can apply anyway. It adjusts the recovered *quantity* of one material,
+    for one MAIT, in one month, and leaves the inventory ledger and every AI event exactly as
+    they are.
+
+    ``quantity_delta`` is added to the hand-credited ("added by admin") quantity of
+    ``material_key`` before it is recovered — a negative value recovers fewer, floored at zero.
+    The rupee effect follows from the material's catalogue rate, so there is still one price.
+    """
+
+    mait = models.ForeignKey(
+        "masterdata.Mait", on_delete=models.CASCADE, related_name="payout_adjustments"
+    )
+    #: First day of the month the adjustment applies to.
+    month = models.DateField()
+    #: Which material column, keyed as in ``payout.MATERIAL_KEYS`` (e.g. "semen", "gloves").
+    material_key = models.CharField(max_length=30)
+    #: Added to the hand-credited quantity before recovery. Negative recovers fewer.
+    quantity_delta = models.IntegerField()
+    reason = models.CharField(max_length=255, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+
+    class Meta:
+        db_table = "mait_payout_adjustment"
+        ordering = ["-month", "mait_id"]
+        constraints = [
+            # One correction per MAIT, month and material — a second is an edit of the first,
+            # not a stack of deltas that nobody can read the net of.
+            models.UniqueConstraint(
+                fields=["mait", "month", "material_key"], name="uniq_payout_adjustment"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.mait_id} {self.month:%b %Y} {self.material_key} {self.quantity_delta:+d}"
