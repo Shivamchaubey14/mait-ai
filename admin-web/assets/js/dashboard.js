@@ -20,6 +20,16 @@
 
   const api = MaitAI.api;
 
+  /** Run work when the browser is idle, so a background warm-up never competes with first paint.
+   *  Falls back to a short timeout where `requestIdleCallback` is not available (Safari). */
+  function whenIdle(fn) {
+    if (typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback(fn, { timeout: 2000 });
+    } else {
+      window.setTimeout(fn, 400);
+    }
+  }
+
   // ------------------------------------------------------------------------------------
   // Formatting
   // ------------------------------------------------------------------------------------
@@ -1097,6 +1107,13 @@
       // computed. On its own beat the tiles land at once and this panel fills in when it is ready.
       api.dashboardCarryForward().done(function (data) {
         renderCarryForward(data.carry_forward || {});
+        // Warm the dialog behind the card so opening a record is instant rather than a spinner —
+        // carry-forward is the one queue whose detail is seconds to compute, and the same read that
+        // filled this panel has just warmed the server, so this lands cheaply. Deferred to idle so
+        // it never competes with the screen's own first paint.
+        whenIdle(function () {
+          MaitAI.queueModal.prefetch('carry-forward');
+        });
       }),
       api.dashboardTrends({ granularity: 'daily', days: days }).done(function (data) {
         renderChart(data.results || []);

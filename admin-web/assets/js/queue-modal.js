@@ -65,19 +65,44 @@ window.MaitAI = window.MaitAI || {};
     'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">';
 
   /** Failed OTPs keeps its own endpoint; the other five share one. */
-  function fetchQueue() {
+  function fetchFor(queue, filter, days) {
     const query = {};
-    if (state.filter) {
-      query.filter = state.filter;
+    if (filter) {
+      query.filter = filter;
     }
-    if (state.days) {
-      query.days = state.days;
+    if (days) {
+      query.days = days;
     }
-    if (state.queue === 'failed-otps') {
+    if (queue === 'failed-otps') {
       query.limit = 200;
       return MaitAI.api.otpFailures(query);
     }
-    return MaitAI.api.exceptionQueue(state.queue, query);
+    return MaitAI.api.exceptionQueue(queue, query);
+  }
+
+  function fetchQueue() {
+    return fetchFor(state.queue, state.filter, state.days);
+  }
+
+  /**
+   * A small client cache, so opening a queue whose detail is slow to compute is instant.
+   *
+   * Only the carry-forward (Unsettled AI) queue is cached and prefetched: it is the one queue
+   * whose server side rebuilds every member's balance from ~44k rows (seconds, not milliseconds),
+   * and its rows carry names, codes and rupees — the same fields the dashboard card already shows
+   * — but **no phone numbers**, so holding them briefly in memory does not widen what is on screen.
+   * The other queues are fast and stay fetch-on-open, and the OTP queue (which does carry mobile
+   * numbers) is deliberately never cached here.
+   *
+   * Stale-while-revalidate: a cached view paints at once, and is refreshed quietly in the
+   * background when it is older than `FRESH_MS`, so the list is both instant and never far stale.
+   */
+  const CACHEABLE = { 'carry-forward': true };
+  const FRESH_MS = 60000;
+  const cache = Object.create(null);
+
+  function cacheKeyFor(queue, filter, days) {
+    return queue + '|' + (filter || '') + '|' + (days || '');
   }
 
   function build() {
@@ -299,16 +324,30 @@ window.MaitAI = window.MaitAI || {};
   /** The view the request is for, so a slow response that lands after the operator has moved on
    *  (to another queue, filter or window) is dropped rather than painted over what they now want. */
   function viewKey() {
-    return state.queue + '|' + (state.filter || '') + '|' + (state.days || '');
+    return cacheKeyFor(state.queue, state.filter, state.days);
   }
 
   function load() {
     const $list = $(dialog).find('[data-q="list"]');
-    $list.attr('aria-busy', 'true').html(skeleton());
-
     const asked = viewKey();
+    const cached = CACHEABLE[state.queue] ? cache[asked] : null;
+
+    // Instant: a cached view paints with no wait, then revalidates quietly if it is going stale.
+    if (cached) {
+      render(cached.data);
+      if (Date.now() - cached.at > FRESH_MS) {
+        revalidate(asked);
+      }
+      return;
+    }
+
+    // Cold: the shape of what is coming, then the rows.
+    $list.attr('aria-busy', 'true').html(skeleton());
     fetchQueue()
       .done(function (data) {
+        if (CACHEABLE[state.queue]) {
+          cache[asked] = { data: data, at: Date.now() };
+        }
         if (!dialog.open || viewKey() !== asked) {
           return;
         }
@@ -322,6 +361,16 @@ window.MaitAI = window.MaitAI || {};
           .removeAttr('aria-busy')
           .html('<p class="queue__empty">' + ui.escapeHtml(problem.detail) + '</p>');
       });
+  }
+
+  /** Refresh a cached view in the background, repainting only if the dialog still shows it. */
+  function revalidate(key) {
+    fetchQueue().done(function (data) {
+      cache[key] = { data: data, at: Date.now() };
+      if (dialog && dialog.open && viewKey() === key) {
+        render(data);
+      }
+    });
   }
 
   function toggle($entry) {
@@ -413,6 +462,26 @@ window.MaitAI = window.MaitAI || {};
         dialog.showModal();
       }
       load();
+    },
+
+    /**
+     * Warm a cacheable queue's default view in the background, so the card that opens it lands
+     * instantly. A no-op for a queue that is not cached, or one already warm. Never touches the
+     * dialog or the page — it only fills the cache — so it is safe to call on idle after a screen
+     * has finished its own loads.
+     */
+    prefetch: function (queue) {
+      if (!CACHEABLE[queue]) {
+        return;
+      }
+      const key = cacheKeyFor(queue, '', null);
+      const entry = cache[key];
+      if (entry && Date.now() - entry.at < FRESH_MS) {
+        return;
+      }
+      fetchFor(queue, '', null).done(function (data) {
+        cache[key] = { data: data, at: Date.now() };
+      });
     },
 
     /** Wire every `[data-queue]` trigger on the page. */
